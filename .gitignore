@@ -1,0 +1,15 @@
+node_modules
+
+# Secrets — never commit
+.env
+
+# Browser profiles (contain cookies/session logins)
+profiles/
+Archive/
+
+# Client resumes and personal data
+uploads/
+results_*.json
+
+# Local editor/agent settings
+.claude/settings.local.json
