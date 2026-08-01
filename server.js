@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import dotenv from "dotenv";
 import { runAutomation, listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
+import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 
 dotenv.config();
 const app = express();
