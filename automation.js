@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { config } from "dotenv";
 import TwoCaptcha from "@2captcha/captcha-solver";
+import { logMemory, resetPeakRss } from "./memlog.js";
 
 config();
 
@@ -2259,6 +2260,8 @@ export async function runAutomation(cl, cfg, onLog){
     viewport: { width: 1280, height: 900 },
     args: ["--disable-blink-features=AutomationControlled", "--no-first-run", "--force-device-scale-factor=0.9"]
   };
+  resetPeakRss();
+  logMemory("Before browser launch");
   console.log("Launching browser...");
   console.log({
     userDataDir,
@@ -2271,6 +2274,7 @@ export async function runAutomation(cl, cfg, onLog){
   try {
     browser = await chromium.launchPersistentContext(userDataDir, launchOptions);
     console.log("Browser launched successfully");
+    logMemory("After Chrome launch");
   } catch (err) {
     console.error("Launch failed:", err);
     throw err;
@@ -2318,6 +2322,7 @@ export async function runAutomation(cl, cfg, onLog){
       }
     }
 
+    logMemory("After login");
     const mx = cfg.maxJobs || 50;
     try {
       let jobs = [];
@@ -2334,6 +2339,7 @@ export async function runAutomation(cl, cfg, onLog){
         log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
         res.push(await apply(pg, jobs[i], cl, log));
         await cleanup(pg);
+        if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (i < jobs.length - 1) {
           const d = _speed.jobMin + Math.floor(Math.random() * (_speed.jobMax - _speed.jobMin));
           log("  ...waiting " + (d / 1000).toFixed(1) + "s");
@@ -2351,6 +2357,7 @@ export async function runAutomation(cl, cfg, onLog){
         console.error("Error closing browser in finally:", closeErr);
       }
     }
+    logMemory("End of run");
   }
 }
 
