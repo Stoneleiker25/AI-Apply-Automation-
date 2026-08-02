@@ -107,6 +107,31 @@ async function isLoggedIn(pg){
   return false;
 }
 
+// Best-effort session diagnostics, logged before any login decision so the
+// dashboard shows whether the persistent profile actually carried cookies
+// across a restart/deploy.
+async function logSessionDiagnostics(pg, log){
+  try {
+    log("Profile path: " + getProfileDir(_cn));
+    const cookies = await pg.context().cookies();
+    const indeed = cookies.filter(c => (c.domain || "").includes("indeed.com"));
+    log("Cookie count: " + cookies.length);
+    log("Indeed cookies found: " + (indeed.length ? "YES (" + indeed.length + ")" : "NO"));
+    const account = await pg.evaluate(() => {
+      const el = document.querySelector('[data-gnav-element-name="AccountMenu"], [data-testid="AccountMenu"], [aria-label="account menu" i]');
+      if (!el) return "";
+      const label = (el.getAttribute("aria-label") || "") + " " + (el.textContent || "");
+      const mail = label.match(/[\w.+-]+@[\w.-]+\.\w+/);
+      if (mail) return mail[0];
+      const txt = label.replace(/account menu/i, "").trim();
+      return txt.length > 1 && txt.length < 60 ? txt : "";
+    }).catch(() => "");
+    log("Current Indeed account: " + (account || "not detected"));
+  } catch (e) {
+    log("Session diagnostics unavailable: " + e.message);
+  }
+}
+
 async function waitForLogin(pg, log){
   log("[8] waitForLogin entered");
   log(">> Please sign in to Indeed. Automation will resume automatically after login. <<");
@@ -2342,6 +2367,8 @@ export async function runAutomation(cl, cfg, onLog){
     log("[7] page.goto completed");
 
     await pg.waitForTimeout(3000); // let auth redirects settle
+
+    await logSessionDiagnostics(pg, log);
 
     if (await isLoggedIn(pg)) {
       log("Logged in with saved session.");
