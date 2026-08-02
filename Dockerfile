@@ -16,6 +16,10 @@ RUN npx playwright install chrome
 RUN apt-get update && apt-get install -y --no-install-recommends x11vnc fluxbox \
     && rm -rf /var/lib/apt/lists/*
 
+# Fluxbox: always give focus to newly created windows (Google/Indeed OAuth,
+# 2FA and CAPTCHA popups) and hide the taskbar so it never covers content.
+RUN mkdir -p /root/.fluxbox && printf 'session.screen0.focusNewWindows: true\nsession.screen0.toolbar.visible: false\n' > /root/.fluxbox/init
+
 COPY . .
 
 EXPOSE 3000
@@ -26,4 +30,14 @@ EXPOSE 3000
 # Remove any stale lock/socket left by a killed Xvfb after a container
 # restart, or the new Xvfb aborts with "Server is already active".
 ENV DISPLAY=:99
-CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop >/dev/null 2>&1 & exec node server.js"]
+# x11vnc flags:
+#   -xkb -add_keysyms  correct keysym->keycode mapping for shifted keys
+#                      (@ ! # $ % ...) and add any keysym missing from the
+#                      Xvfb keymap on the fly, so passwords type exactly
+#   -clear_mods        release stuck Shift/Ctrl/Alt left from a dead client
+#   -skip_dups         drop duplicate key events from laggy links
+#   -noxrecord         disable XRECORD scroll detection (stalls with Chrome)
+#   -wait 5 -defer 5   poll/coalesce at 5ms instead of ~20-30ms defaults:
+#                      higher frame rate + lower input latency (-nap still
+#                      idles the poller when nothing changes)
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop -xkb -add_keysyms -clear_mods -skip_dups -noxrecord -wait 5 -defer 5 >/dev/null 2>&1 & exec node server.js"]

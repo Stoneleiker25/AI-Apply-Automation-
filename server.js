@@ -134,7 +134,7 @@ app.get("/", (req, res) => {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#666;font-size:14px;margin-bottom:36px}.form-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #1e1e2e}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#4f8fff}input::placeholder{color:#444}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#ff4444,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#ccc}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#4f8fff}.upload-area{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#4f8fff}.upload-area.has-file{border-color:#4caf50;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#888}.upload-filename{font-size:13px;color:#4caf50;font-weight:600;margin-top:4px}.login-note{background:#1a1a2e;border:1px solid #2a2a4a;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#1e1e2e;color:#666}.status-running{background:#1a3a1a;color:#4caf50;animation:pulse 1.5s infinite}.status-done{background:#1a2a3a;color:#4f8fff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#aaa;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#4caf50}#logBox .error{color:#ff4444}#logBox .info{color:#4f8fff}#logBox .warn{color:#ff9800}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#4caf50}.result-number.yellow{color:#ff9800}.result-number.red{color:#ff4444}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#4caf50;display:none}.hint{font-size:11px;color:#555;margin-top:4px}
-    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}#vncScreen{height:560px;background:#000;border-radius:8px;overflow:hidden}
+    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}#viewerPanel{width:min(96vw,1460px);position:relative;left:50%;transform:translateX(-50%)}#vncScreen{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}#vncScreen.actual{aspect-ratio:auto;height:72vh;overflow:auto}.mini-btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:11px;font-family:'Space Grotesk',sans-serif;font-weight:600}.mini-btn:hover{background:#22344a}
   </style>
 </head>
 <body>
@@ -233,6 +233,11 @@ app.get("/", (req, res) => {
         </span>
       </div>
       <div class="login-banner" id="loginBanner">&#128272; <b>Manual login required</b> — sign in to Indeed in the browser below (email, password, 2FA, CAPTCHA). Automation resumes automatically once login is detected.</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+        <button class="mini-btn" id="scaleBtn" onclick="toggleScaleMode()">View: Fit</button>
+        <button class="mini-btn" onclick="fullscreenViewer()">Fullscreen</button>
+        <span style="font-size:11px;color:#555">Click inside the browser to type. Use 1:1 or Fullscreen for crisp text.</span>
+      </div>
       <div id="vncScreen"></div>
     </div>
 
@@ -580,6 +585,22 @@ app.get("/", (req, res) => {
     // all callers no-op.
     import RFB from '/vendor/novnc/core/rfb.js';
     let rfb = null;
+    let fitMode = true; // Fit = scale to panel; 1:1 = native pixels, scrollable
+
+    function applyScale() {
+      const screen = document.getElementById('vncScreen');
+      screen.classList.toggle('actual', !fitMode);
+      if (rfb) rfb.scaleViewport = fitMode;
+      document.getElementById('scaleBtn').textContent = fitMode ? 'View: Fit' : 'View: 1:1';
+    }
+
+    window.toggleScaleMode = function () { fitMode = !fitMode; applyScale(); };
+
+    window.fullscreenViewer = function () {
+      const screen = document.getElementById('vncScreen');
+      if (screen.requestFullscreen) screen.requestFullscreen();
+    };
+
     window.showViewer = function () {
       const panel = document.getElementById('viewerPanel');
       panel.style.display = 'block';
@@ -588,10 +609,18 @@ app.get("/", (req, res) => {
       const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       try {
         rfb = new RFB(document.getElementById('vncScreen'), proto + location.host + '/ws/vnc');
-        rfb.scaleViewport = true;
+        // Tight encoding tuning: qualityLevel 8 (default 6) = far fewer JPEG
+        // artifacts on images/gradients; compressionLevel 1 (default 2) =
+        // less zlib work per frame, so lower latency for slightly more
+        // bandwidth. Text areas use lossless palette encoding either way.
+        rfb.qualityLevel = 8;
+        rfb.compressionLevel = 1;
+        rfb.addEventListener('connect', function () { if (rfb) rfb.focus(); });
         rfb.addEventListener('disconnect', function () { rfb = null; });
+        applyScale();
       } catch (e) { rfb = null; }
     };
+
     window.hideViewer = function () {
       if (rfb) { try { rfb.disconnect(); } catch (e) {} rfb = null; }
       document.getElementById('viewerPanel').style.display = 'none';
@@ -834,7 +863,9 @@ const server = app.listen(PORT, () => {
 // x11vnc on 127.0.0.1:5900 (Render routes only one HTTP port, so the VNC
 // stream must ride the same server). Express never sees upgrades — handle
 // them on the raw http.Server.
-const wss = new WebSocketServer({ noServer: true });
+// VNC frames are already Tight/zlib-compressed; WS deflate would only add
+// CPU and latency per frame.
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
 server.on("upgrade", (req, socket, head) => {
   let pathname = "";
@@ -845,8 +876,10 @@ server.on("upgrade", (req, socket, head) => {
     socket.destroy();
     return;
   }
+  socket.setNoDelay(true); // flush key/mouse events immediately (no Nagle)
   wss.handleUpgrade(req, socket, head, (ws) => {
     const tcp = net.connect(VNC_PORT, "127.0.0.1");
+    tcp.setNoDelay(true);
     let counted = false;
     const teardown = () => {
       if (counted) { counted = false; viewerCount = Math.max(0, viewerCount - 1); }
