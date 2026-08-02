@@ -10,6 +10,18 @@ import { runAutomation, listProfiles, deleteProfile } from "./automation.js"; //
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 
 dotenv.config();
+
+// Keep the single-process server alive through stray async failures — e.g.
+// a pending Playwright promise rejecting after Stop closes the browser.
+// If the process died here, the container would restart and every dashboard
+// fetch would fail ("Failed to fetch") until it came back.
+process.on("unhandledRejection", (reason) => {
+  console.error("UnhandledRejection (server kept alive):", reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("UncaughtException (server kept alive):", err);
+});
+
 const app = express();
 app.use(express.json({ limit: "5mb" }));
 const upload = multer({ dest: "uploads/", limits: { fileSize: 10 * 1024 * 1024 } });
@@ -222,6 +234,7 @@ app.get("/", (req, res) => {
         <button class="btn btn-takectl" id="controlBtn" onclick="takeControl()">Take Control</button>
         <button class="btn btn-resume" id="resumeBtn" onclick="resumeAI()">Resume AI</button>
       </div>
+      <div id="uiMsg" style="display:none;margin-top:10px;padding:10px 12px;background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;font-size:13px;color:#ffb74d"></div>
     </div>
 
     <div class="form-section" id="viewerPanel" style="display:none">
@@ -265,6 +278,28 @@ app.get("/", (req, res) => {
     let poll;
     const clientResumeMap = {};
 
+    // All API calls go through here: network failures and non-JSON/non-2xx
+    // responses come back as {ok:false, error} instead of throwing, so the
+    // UI never surfaces a raw "Failed to fetch" alert.
+    async function api(path, opts) {
+      let r;
+      try { r = await fetch(path, opts); }
+      catch (e) { return { ok: false, netError: true, error: 'Cannot reach the server (it may be restarting). Please try again.' }; }
+      let d = null;
+      try { d = await r.json(); } catch {}
+      if (!r.ok) return { ok: false, status: r.status, error: (d && d.error) || ('Server error (HTTP ' + r.status + ')') };
+      return { ok: true, data: d || {} };
+    }
+
+    let uiMsgTimer;
+    function uiMsg(text) {
+      const el = document.getElementById('uiMsg');
+      el.textContent = text;
+      el.style.display = 'block';
+      clearTimeout(uiMsgTimer);
+      uiMsgTimer = setTimeout(function () { el.style.display = 'none'; }, 6000);
+    }
+
     function onNameChange() {
       const name = document.getElementById('clientName').value.trim();
       const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
@@ -293,15 +328,11 @@ app.get("/", (req, res) => {
       const fd = new FormData();
       fd.append('resume', input.files[0]);
       fd.append('clientName', name);
-      try {
-        const r = await fetch('/api/upload-resume', { method: 'POST', body: fd });
-        const d = await r.json();
-        if (d.success) {
-          const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
-          clientResumeMap[key] = input.files[0].name;
-          onNameChange();
-        }
-      } catch(e) { alert(e.message); }
+      const r = await api('/api/upload-resume', { method: 'POST', body: fd });
+      if (!r.ok || !r.data.success) { uiMsg('Upload failed: ' + (r.error || r.data.error || 'unknown error')); return; }
+      const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
+      clientResumeMap[key] = input.files[0].name;
+      onNameChange();
     }
 
     async function startApply() {
@@ -325,7 +356,7 @@ app.get("/", (req, res) => {
       document.getElementById('clientRunning').style.display = 'block';
       document.getElementById('runningName').textContent = name;
       try {
-        const r = await fetch('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const r = await api('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name, role, searchQuery: sq || role, location: loc, maxJobs: +mj, sources: src, speed: spd,
             profile: {
               gender: g,
@@ -352,35 +383,47 @@ app.get("/", (req, res) => {
               willingToTravel: travel
             }
           }) });
-        if (!r.ok) { alert((await r.json()).error); resetUI(); return; }
+        if (!r.ok) { uiMsg(r.error); resetUI(); return; }
         poll = setInterval(pollLogs, 800);
-      } catch(e) { alert(e.message); resetUI(); }
+      } catch(e) { uiMsg(e.message); resetUI(); }
     }
 
     async function stopApply() {
       if (!confirm('Stop the current automation run?')) return;
-      await fetch('/api/stop', { method: 'POST' });
-      document.getElementById('stopBtn').textContent = 'Stopping...';
+      const stopBtn = document.getElementById('stopBtn');
+      stopBtn.textContent = 'Stopping...';
+      stopBtn.disabled = true;
+      let r = await api('/api/stop', { method: 'POST' });
+      if (!r.ok && r.netError) {
+        // Server may be mid-restart; give it a moment and retry once.
+        await new Promise(function (res) { setTimeout(res, 1500); });
+        r = await api('/api/stop', { method: 'POST' });
+      }
+      stopBtn.disabled = false;
+      if (!r.ok) {
+        uiMsg('Stop failed: ' + r.error);
+        stopBtn.innerHTML = '&#9632; Stop';
+      }
     }
 
     async function continueAutomation() {
-      try {
-        const r = await fetch('/api/continue-automation', { method: 'POST' });
-        if (!r.ok) {
-          const d = await r.json();
-          alert(d.error || 'Could not continue automation.');
-          return;
-        }
-        document.getElementById('continueBtn').style.display = 'none';
-        document.getElementById('statusBadge').className = 'status-badge status-running';
-        document.getElementById('statusBadge').textContent = 'Running';
-      } catch (e) { alert(e.message); }
+      const r = await api('/api/continue-automation', { method: 'POST' });
+      if (!r.ok) { uiMsg(r.error); return; }
+      document.getElementById('continueBtn').style.display = 'none';
+      document.getElementById('statusBadge').className = 'status-badge status-running';
+      document.getElementById('statusBadge').textContent = 'Running';
     }
 
+    let pollFails = 0;
     async function pollLogs() {
       try {
         const r = await fetch('/api/status');
         const d = await r.json();
+        if (pollFails >= 2) { // recovered from a server restart
+          document.getElementById('statusBadge').className = 'status-badge status-running';
+          document.getElementById('statusBadge').textContent = d.running ? 'Running' : 'Idle';
+        }
+        pollFails = 0;
         document.getElementById('logBox').innerHTML = d.logs.map(colorize).join('<br>');
         document.getElementById('logBox').scrollTop = 9999;
         if (d.running && d.setupPending) {
@@ -398,7 +441,15 @@ app.get("/", (req, res) => {
           if (d.results) showResults(d.results);
           loadHistory(); loadProfiles();
         }
-      } catch {}
+      } catch {
+        // Server unreachable (restart/deploy) — keep polling and say so
+        // instead of failing silently or popping an alert.
+        pollFails++;
+        if (pollFails >= 2) {
+          document.getElementById('statusBadge').className = 'status-badge status-idle';
+          document.getElementById('statusBadge').textContent = 'Reconnecting...';
+        }
+      }
     }
 
     let manualLoginShown = false;
@@ -436,18 +487,14 @@ app.get("/", (req, res) => {
     }
 
     async function takeControl() {
-      try {
-        const r = await fetch('/api/pause', { method: 'POST' });
-        if (!r.ok) { alert((await r.json()).error || 'Could not pause'); return; }
-        if (window.showViewer) window.showViewer();
-      } catch (e) { alert(e.message); }
+      const r = await api('/api/pause', { method: 'POST' });
+      if (!r.ok) { uiMsg('Could not pause: ' + r.error); return; }
+      if (window.showViewer) window.showViewer();
     }
 
     async function resumeAI() {
-      try {
-        const r = await fetch('/api/resume', { method: 'POST' });
-        if (!r.ok) alert((await r.json()).error || 'Could not resume');
-      } catch (e) { alert(e.message); }
+      const r = await api('/api/resume', { method: 'POST' });
+      if (!r.ok) uiMsg('Could not resume: ' + r.error);
     }
 
     function colorize(l) {
@@ -473,7 +520,8 @@ app.get("/", (req, res) => {
       document.getElementById('startBtn').style.display = 'block';
       document.getElementById('stopBtn').style.display = 'none';
       document.getElementById('continueBtn').style.display = 'none';
-      document.getElementById('stopBtn').textContent = '&#9632; Stop';
+      document.getElementById('stopBtn').disabled = false;
+      document.getElementById('stopBtn').innerHTML = '&#9632; Stop';
       document.getElementById('statusBadge').className = 'status-badge status-done';
       document.getElementById('statusBadge').textContent = 'Done';
       document.getElementById('clientRunning').style.display = 'none';
@@ -521,12 +569,9 @@ app.get("/", (req, res) => {
 
     async function removeProfile(key, name) {
       if (!confirm('Remove the saved login for ' + name + '? They will need to sign in again next run.')) return;
-      try {
-        const r = await fetch('/api/profiles/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key }) });
-        const d = await r.json();
-        if (d.error) { alert(d.error); return; }
-        loadProfiles();
-      } catch (e) { alert(e.message); }
+      const r = await api('/api/profiles/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key }) });
+      if (!r.ok) { uiMsg(r.error); return; }
+      loadProfiles();
     }
 
     async function loadHistory() {
@@ -847,6 +892,15 @@ app.get("/api/status", (req, res) => {
     viewerAvailable: VIEWER_AVAILABLE,
     results: isRunning ? null : app._lastResults || null
   });
+});
+
+// Unknown API paths and thrown route errors must come back as JSON, never
+// Express's default HTML pages, so the dashboard can always parse responses.
+app.use("/api", (req, res) => res.status(404).json({ error: "Not found: " + req.path }));
+app.use((err, req, res, next) => {
+  console.error("Express error:", err);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({ error: err.message || "Server error" });
 });
 
 if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
