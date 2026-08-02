@@ -88,23 +88,31 @@ function cleanPhone(raw){
 async function isLoggedIn(pg){
   try {
     const u = pg.url();
-    if (u.includes("/account/login") || u.includes("secure.indeed.com/auth")) return false;
-    if (u.includes("indeed.com") && !u.includes("login")) return true;
+    if (u.includes("/account/login") || u.includes("secure.indeed.com")) return false;
+    if (!u.includes("indeed.com")) return false;
+    // URL looks fine — confirm with account indicators in the DOM. A page
+    // mid-navigation makes evaluate throw; the catch treats that as not
+    // logged in and the caller re-checks.
+    return await pg.evaluate(() => {
+      const title = (document.title || "").toLowerCase();
+      if (title.includes("just a moment") || document.querySelector("#challenge-running, #cf-challenge-running")) return false; // Cloudflare interstitial
+      if (document.querySelector('[data-gnav-element-name="AccountMenu"], [data-testid="AccountMenu"], [aria-label="account menu" i], img[data-testid="gnav-avatar"]')) return true;
+      const links = document.querySelectorAll('a[href*="secure.indeed.com"], [data-gnav-element-name="SignIn"], [data-testid="gnav-SignIn"]');
+      for (const el of links) if (/sign in/i.test(el.textContent || "")) return false;
+      // No sign-in prompt on a normal indeed.com page: session is live
+      // (pages needing auth, like My Jobs, redirect to secure.indeed.com).
+      return true;
+    });
   } catch {}
   return false;
 }
 
 async function waitForLogin(pg, log){
   log("[8] waitForLogin entered");
-  log("Opening Indeed login..."); log(">> Sign in manually in Chrome <<");
-  const url = "https://secure.indeed.com/account/login";
-  log("[5] About to navigate");
-  log("URL:", url);
-  log("[6] page.goto started");
-  console.log("Navigating to:", url);
-  await pg.goto(url, { timeout: T, waitUntil: "domcontentloaded" });
-  console.log("Navigation finished:", await pg.url());
-  log("[7] page.goto completed");
+  log(">> Please sign in to Indeed. Automation will resume automatically after login. <<");
+  // Do NOT navigate anywhere: the user is already on Indeed's natural
+  // sign-in flow (My Jobs redirects there when the session is invalid).
+  // Direct hits on secure.indeed.com frequently trigger Cloudflare.
   _control.setMode("manual-login");
   try {
     const start = Date.now();
@@ -2316,35 +2324,31 @@ export async function runAutomation(cl, cfg, onLog){
   }).catch(() => {});
 
   try {
-    if (isFirst) {
+    // Open My Jobs and let any saved session in the persistent profile load
+    // naturally. Never visit secure.indeed.com directly on startup; if the
+    // session is invalid, Indeed itself redirects to its sign-in flow and
+    // waitForLogin takes over.
+    log(isFirst ? "New profile for " + properName(cl.name) : "Saved session for " + properName(cl.name));
+    const url = "https://myjobs.indeed.com";
+    log("[5] About to navigate");
+    log("URL:", url);
+    log("[6] page.goto started");
+    console.log("Navigating to:", url);
+    await pg.goto(url, {
+      timeout: T,
+      waitUntil: "domcontentloaded"
+    });
+    console.log("Navigation finished:", await pg.url());
+    log("[7] page.goto completed");
+
+    await pg.waitForTimeout(3000); // let auth redirects settle
+
+    if (await isLoggedIn(pg)) {
+      log("Logged in with saved session.");
+    } else {
       const ok = await waitForLogin(pg, log);
       if (!ok) {
         return res;
-      }
-    } else {
-      log("Saved session for " + properName(cl.name));
-      const url = "https://www.indeed.com";
-      log("[5] About to navigate");
-      log("URL:", url);
-      log("[6] page.goto started");
-      console.log("Navigating to:", url);
-      await pg.goto(url, {
-        timeout: T,
-        waitUntil: "domcontentloaded"
-      });
-      console.log("Navigation finished:", await pg.url());
-      log("[7] page.goto completed");
-      log("[9] Indeed homepage loaded");
-
-      await pg.waitForTimeout(2000);
-
-      if (!(await isLoggedIn(pg))) {
-        log("Session expired.");
-        const ok = await waitForLogin(pg, log);
-
-        if (!ok) {
-          return res;
-        }
       }
     }
 

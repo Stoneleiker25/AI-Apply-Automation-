@@ -158,7 +158,7 @@ app.get("/", (req, res) => {
       </div>
 
       <div class="section-title">Indeed Login</div>
-      <div class="login-note">First time? The bot opens Chrome and shows Indeed login. Sign in manually. After that, login is saved — no sign-in needed next time.</div>
+      <div class="login-note">The bot reuses this client's saved Indeed session — no sign-in needed while it stays valid. If the session has expired, the live browser opens so you can sign in, and automation resumes automatically.</div>
 
       <div class="section-title">Client Profile (Demographics)</div>
       <div class="form-row">
@@ -232,7 +232,7 @@ app.get("/", (req, res) => {
           <span class="viewer-badge" id="vbConn">viewer: off</span>
         </span>
       </div>
-      <div class="login-banner" id="loginBanner">&#128272; <b>Manual login required</b> — sign in to Indeed in the browser below (email, password, 2FA, CAPTCHA). Automation resumes automatically once login is detected.</div>
+      <div class="login-banner" id="loginBanner">&#128272; <b>Please sign in to Indeed.</b> Automation will resume automatically after login. Email, password, 2FA, and CAPTCHA all work in the browser below.</div>
       <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
         <button class="mini-btn" id="scaleBtn" onclick="toggleScaleMode()">View: Fit</button>
         <button class="mini-btn" onclick="fullscreenViewer()">Fullscreen</button>
