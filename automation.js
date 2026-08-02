@@ -2434,16 +2434,6 @@ async function apply(mp, job, cl, log){
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
 
-    // PRIORITY 1: Check for "Apply on company site" BEFORE any other checks
-    // This must happen FIRST, before Easy Apply check
-    if (await detectCompanySiteApplication(mp)) {
-      r.status = "skipped_company_site";
-      log("  [Skip] External company application detected.");
-      log("  [Skip] Company Site application.");
-      return r;
-    }
-
-    // PRIORITY 2: Check if Easy Apply is available
     if (!(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
 
     await scrollAll(mp);
