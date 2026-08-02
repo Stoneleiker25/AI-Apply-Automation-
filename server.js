@@ -2,7 +2,10 @@ import express from "express";
 import multer from "multer";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
+import net from "net";
 import dotenv from "dotenv";
+import { WebSocketServer } from "ws";
 import { runAutomation, listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 
@@ -20,6 +23,17 @@ let setupPending = false;
 let setupClient = "";
 let setupContinueRequested = false;
 
+// Live browser viewer / manual control state
+let pauseRequested = false;
+let mode = "idle";            // idle | auto | paused | manual-login
+let browserStatus = "closed"; // closed | launching | running
+let viewerCount = 0;
+
+// x11vnc (Docker) listens here, localhost only; the viewer is unavailable
+// on local Windows dev where the headed Chrome window is directly visible.
+const VNC_PORT = 5900;
+const VIEWER_AVAILABLE = process.platform !== "win32" && !!process.env.DISPLAY;
+
 // Per-client resume storage: { clientKey: { path, text } }
 const clientResumes = {};
 
@@ -29,6 +43,86 @@ const PORT = process.argv[2] || process.env.PORT || 3000;
 function clientKey(name) {
   return (name || "default").replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
 }
+
+// --- Auth ---
+// Enabled by setting DASHBOARD_PASSWORD (Render env var). Without it the
+// server runs open so local Windows dev via START.bat needs no config.
+const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
+const AUTH_ENABLED = !!DASHBOARD_PASSWORD;
+// Deterministic token: no session store, logins survive restarts/deploys.
+const AUTH_TOKEN = AUTH_ENABLED
+  ? crypto.createHmac("sha256", DASHBOARD_PASSWORD).update("dash-session-v1").digest("hex")
+  : "";
+if (!AUTH_ENABLED) {
+  console.warn("WARNING: DASHBOARD_PASSWORD is not set - dashboard and browser viewer are UNPROTECTED.");
+}
+app.set("trust proxy", 1); // Render's proxy: req.secure reflects the client connection
+
+function getCookie(req, name) {
+  const header = req.headers.cookie || "";
+  for (const part of header.split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return "";
+}
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+function isAuthed(req) {
+  return !AUTH_ENABLED || safeEqual(getCookie(req, "dash"), AUTH_TOKEN);
+}
+
+const LOGIN_PAGE = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>AI Job Automation - Login</title>
+<style>body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:32px;width:320px}
+h1{font-size:20px;color:#fff;margin:0 0 18px}
+input{width:100%;box-sizing:border-box;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:12px}
+input:focus{border-color:#4f8fff}
+button{width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.err{color:#ff4444;font-size:13px;min-height:18px;margin-bottom:8px}</style></head>
+<body><div class="card"><h1>Dashboard Login</h1>
+<div class="err" id="err"></div>
+<input type="password" id="pw" placeholder="Password" onkeydown="if(event.key==='Enter')go()" autofocus>
+<button onclick="go()">Sign In</button></div>
+<script>
+async function go(){
+  const pw = document.getElementById('pw').value;
+  try {
+    const r = await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
+    if (r.ok) location.reload();
+    else document.getElementById('err').textContent = 'Wrong password';
+  } catch(e) { document.getElementById('err').textContent = e.message; }
+}
+</script></body></html>`;
+
+app.post("/api/login", (req, res) => {
+  if (!AUTH_ENABLED) return res.json({ ok: true });
+  const { password } = req.body || {};
+  if (!password || !safeEqual(password, DASHBOARD_PASSWORD)) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  res.setHeader("Set-Cookie",
+    "dash=" + AUTH_TOKEN + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800" + (req.secure ? "; Secure" : ""));
+  res.json({ ok: true });
+});
+
+// Gate everything below (dashboard, all APIs, noVNC assets, uploads).
+app.use((req, res, next) => {
+  if (isAuthed(req)) return next();
+  if (req.method === "GET" && req.path === "/") return res.status(401).send(LOGIN_PAGE);
+  return res.status(401).json({ error: "Unauthorized" });
+});
+
+// noVNC client assets for the live browser viewer (auth-gated above)
+app.use("/vendor/novnc", express.static(path.join(process.cwd(), "node_modules", "@novnc", "novnc")));
 
 // --- UI ---
 app.get("/", (req, res) => {
@@ -40,6 +134,7 @@ app.get("/", (req, res) => {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#666;font-size:14px;margin-bottom:36px}.form-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #1e1e2e}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#4f8fff}input::placeholder{color:#444}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#ff4444,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#ccc}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#4f8fff}.upload-area{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#4f8fff}.upload-area.has-file{border-color:#4caf50;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#888}.upload-filename{font-size:13px;color:#4caf50;font-weight:600;margin-top:4px}.login-note{background:#1a1a2e;border:1px solid #2a2a4a;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#1e1e2e;color:#666}.status-running{background:#1a3a1a;color:#4caf50;animation:pulse 1.5s infinite}.status-done{background:#1a2a3a;color:#4f8fff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#aaa;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#4caf50}#logBox .error{color:#ff4444}#logBox .info{color:#4f8fff}#logBox .warn{color:#ff9800}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#4caf50}.result-number.yellow{color:#ff9800}.result-number.red{color:#ff4444}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#4caf50;display:none}.hint{font-size:11px;color:#555;margin-top:4px}
+    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}#vncScreen{height:560px;background:#000;border-radius:8px;overflow:hidden}
   </style>
 </head>
 <body>
@@ -122,6 +217,23 @@ app.get("/", (req, res) => {
         <button class="btn btn-stop" id="stopBtn" onclick="stopApply()">&#9632; Stop</button>
         <button class="btn btn-start" id="continueBtn" onclick="continueAutomation()" style="display:none;background:linear-gradient(135deg,#1fa870,#177d54)">Continue Automation</button>
       </div>
+      <div class="btn-row">
+        <button class="btn btn-view" id="viewBtn" onclick="toggleViewer()">View Browser</button>
+        <button class="btn btn-takectl" id="controlBtn" onclick="takeControl()">Take Control</button>
+        <button class="btn btn-resume" id="resumeBtn" onclick="resumeAI()">Resume AI</button>
+      </div>
+    </div>
+
+    <div class="form-section" id="viewerPanel" style="display:none">
+      <div class="section-title">Live Browser
+        <span style="float:right;font-weight:400;text-transform:none;letter-spacing:0">
+          <span class="viewer-badge" id="vbBrowser">browser: closed</span>
+          <span class="viewer-badge" id="vbMode">mode: idle</span>
+          <span class="viewer-badge" id="vbConn">viewer: off</span>
+        </span>
+      </div>
+      <div class="login-banner" id="loginBanner">&#128272; <b>Manual login required</b> — sign in to Indeed in the browser below (email, password, 2FA, CAPTCHA). Automation resumes automatically once login is detected.</div>
+      <div id="vncScreen"></div>
     </div>
 
     <div class="form-section">
@@ -273,13 +385,64 @@ app.get("/", (req, res) => {
         } else {
           document.getElementById('continueBtn').style.display = 'none';
         }
+        updateViewerUI(d);
         if (!d.running) {
           clearInterval(poll);
           resetUI();
+          if (window.hideViewer) window.hideViewer();
           if (d.results) showResults(d.results);
           loadHistory(); loadProfiles();
         }
       } catch {}
+    }
+
+    let manualLoginShown = false;
+    function updateViewerUI(d) {
+      const avail = !!d.viewerAvailable;
+      document.getElementById('viewBtn').style.display = (avail && d.running) ? 'block' : 'none';
+      document.getElementById('controlBtn').style.display = (avail && d.running && d.mode === 'auto') ? 'block' : 'none';
+      document.getElementById('resumeBtn').style.display = (d.running && d.mode === 'paused') ? 'block' : 'none';
+      setBadge('vbBrowser', 'browser: ' + (d.browserStatus || 'closed'), d.browserStatus === 'running', false);
+      setBadge('vbMode', 'mode: ' + (d.mode === 'auto' ? 'automatic' : (d.mode === 'paused' ? 'manual' : d.mode || 'idle')), d.mode === 'auto', d.mode === 'paused' || d.mode === 'manual-login');
+      setBadge('vbConn', d.viewerConnected ? 'viewer: connected' : 'viewer: off', !!d.viewerConnected, false);
+      const badge = document.getElementById('statusBadge');
+      if (d.running && d.mode === 'paused') { badge.className = 'status-badge status-running'; badge.textContent = 'Paused - Manual Control'; }
+      else if (d.running && d.mode === 'manual-login') { badge.className = 'status-badge status-running'; badge.textContent = 'Manual Login Required'; }
+      else if (d.running && !d.setupPending) { badge.className = 'status-badge status-running'; badge.textContent = 'Running'; }
+      if (d.mode === 'manual-login') {
+        document.getElementById('loginBanner').style.display = 'block';
+        if (avail && !manualLoginShown) { manualLoginShown = true; if (window.showViewer) window.showViewer(); }
+      } else {
+        document.getElementById('loginBanner').style.display = 'none';
+        manualLoginShown = false;
+      }
+    }
+
+    function setBadge(id, text, on, warn) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'viewer-badge' + (on ? ' on' : '') + (warn ? ' warn' : '');
+    }
+
+    function toggleViewer() {
+      const p = document.getElementById('viewerPanel');
+      if (p.style.display === 'none') { if (window.showViewer) window.showViewer(); }
+      else { if (window.hideViewer) window.hideViewer(); }
+    }
+
+    async function takeControl() {
+      try {
+        const r = await fetch('/api/pause', { method: 'POST' });
+        if (!r.ok) { alert((await r.json()).error || 'Could not pause'); return; }
+        if (window.showViewer) window.showViewer();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function resumeAI() {
+      try {
+        const r = await fetch('/api/resume', { method: 'POST' });
+        if (!r.ok) alert((await r.json()).error || 'Could not resume');
+      } catch (e) { alert(e.message); }
     }
 
     function colorize(l) {
@@ -393,6 +556,46 @@ app.get("/", (req, res) => {
     }
 
     loadProfiles(); loadHistory();
+
+    // If the page is (re)loaded while a run is in progress, reattach to it.
+    (async function resumeIfRunning() {
+      try {
+        const d = await (await fetch('/api/status')).json();
+        if (!d.running) return;
+        document.getElementById('startBtn').disabled = true;
+        document.getElementById('startBtn').style.display = 'none';
+        document.getElementById('stopBtn').style.display = 'block';
+        document.getElementById('statusBadge').className = 'status-badge status-running';
+        document.getElementById('statusBadge').textContent = 'Running';
+        document.getElementById('clientRunning').style.display = 'block';
+        document.getElementById('runningName').textContent = d.currentClient || '';
+        poll = setInterval(pollLogs, 800);
+      } catch {}
+    })();
+  </script>
+  <script type="module">
+    // Live browser viewer: noVNC RFB client over the authenticated
+    // same-origin WebSocket bridge (/ws/vnc). If the noVNC assets are not
+    // available (local Windows dev), window.showViewer stays undefined and
+    // all callers no-op.
+    import RFB from '/vendor/novnc/core/rfb.js';
+    let rfb = null;
+    window.showViewer = function () {
+      const panel = document.getElementById('viewerPanel');
+      panel.style.display = 'block';
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (rfb) return;
+      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      try {
+        rfb = new RFB(document.getElementById('vncScreen'), proto + location.host + '/ws/vnc');
+        rfb.scaleViewport = true;
+        rfb.addEventListener('disconnect', function () { rfb = null; });
+      } catch (e) { rfb = null; }
+    };
+    window.hideViewer = function () {
+      if (rfb) { try { rfb.disconnect(); } catch (e) {} rfb = null; }
+      document.getElementById('viewerPanel').style.display = 'none';
+    };
   </script>
 </body>
 </html>`);
@@ -475,6 +678,9 @@ app.post("/api/start", async (req, res) => {
   setupPending = false;
   setupClient = "";
   setupContinueRequested = false;
+  pauseRequested = false;
+  mode = "auto";
+  browserStatus = "closed";
   logs = [];
   currentClient = name;
   app._lastResults = [];
@@ -514,6 +720,28 @@ app.post("/api/start", async (req, res) => {
           setupContinueRequested = false;
           log("Continue confirmed by user.");
           return true;
+        },
+        control: {
+          stopRequested: () => stopRequested,
+          viewerConnected: () => viewerCount > 0,
+          setMode: (m) => { mode = m; },
+          setBrowserStatus: (s) => { browserStatus = s; },
+          // Awaited by automation.js at safe points (between jobs / form steps).
+          // While paused, automation makes zero Playwright calls, so the user
+          // can drive the browser without fighting the AI.
+          pauseGate: async (log) => {
+            if (!pauseRequested) return;
+            mode = "paused";
+            log("|| PAUSED - you have control. Click Resume AI when done.");
+            while (pauseRequested) {
+              // The normal stop path throws from the log callback, but a
+              // paused run logs nothing — check stop here too.
+              if (stopRequested) { mode = "auto"; throw new Error("Stopped by user"); }
+              await new Promise((r) => setTimeout(r, 500));
+            }
+            mode = "auto";
+            log("> Resumed by user.");
+          }
         }
       },
       (m) => {
@@ -542,6 +770,9 @@ app.post("/api/start", async (req, res) => {
   setupPending = false;
   setupClient = "";
   setupContinueRequested = false;
+  pauseRequested = false;
+  mode = "idle";
+  browserStatus = "closed";
 });
 
 app.post("/api/continue-automation", (req, res) => {
@@ -558,6 +789,21 @@ app.post("/api/stop", (req, res) => {
   res.json({ status: "stopping" });
 });
 
+// --- Manual control: pause / resume ---
+app.post("/api/pause", (req, res) => {
+  if (!isRunning) return res.status(400).json({ error: "Not running" });
+  pauseRequested = true;
+  logs.push("|| Pause requested - AI will pause at the next safe point...");
+  res.json({ status: "pausing" });
+});
+
+app.post("/api/resume", (req, res) => {
+  if (!isRunning) return res.status(400).json({ error: "Not running" });
+  pauseRequested = false;
+  logs.push("> Resume requested.");
+  res.json({ status: "resuming" });
+});
+
 // --- Status ---
 app.get("/api/status", (req, res) => {
   res.json({
@@ -566,15 +812,59 @@ app.get("/api/status", (req, res) => {
     setupPending,
     setupClient,
     logs,
+    mode,
+    browserStatus,
+    viewerConnected: viewerCount > 0,
+    viewerAvailable: VIEWER_AVAILABLE,
     results: isRunning ? null : app._lastResults || null
   });
 });
 
 if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log("");
   console.log("  Stone AI Job Automation");
   console.log("  Port: " + PORT);
   console.log("  Open: http://localhost:" + PORT);
   console.log("");
+});
+
+// --- Live browser viewer: WebSocket <-> VNC bridge ---
+// noVNC in the dashboard connects to wss://<host>/ws/vnc; we bridge that to
+// x11vnc on 127.0.0.1:5900 (Render routes only one HTTP port, so the VNC
+// stream must ride the same server). Express never sees upgrades — handle
+// them on the raw http.Server.
+const wss = new WebSocketServer({ noServer: true });
+
+server.on("upgrade", (req, socket, head) => {
+  let pathname = "";
+  try { pathname = new URL(req.url, "http://localhost").pathname; } catch {}
+  if (pathname !== "/ws/vnc") { socket.destroy(); return; }
+  if (!isAuthed(req)) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const tcp = net.connect(VNC_PORT, "127.0.0.1");
+    let counted = false;
+    const teardown = () => {
+      if (counted) { counted = false; viewerCount = Math.max(0, viewerCount - 1); }
+      tcp.destroy();
+      try { ws.close(); } catch {}
+    };
+    tcp.on("connect", () => { counted = true; viewerCount++; });
+    tcp.on("data", (d) => { if (ws.readyState === ws.OPEN) ws.send(d); });
+    tcp.on("close", teardown);
+    tcp.on("error", teardown);
+    ws.on("message", (m) => { if (!tcp.destroyed) tcp.write(m); });
+    ws.on("close", teardown);
+    ws.on("error", teardown);
+    // Render's proxy drops idle connections; keep the stream alive while
+    // the screen is static (e.g. user reading a CAPTCHA).
+    const ping = setInterval(() => {
+      if (ws.readyState === ws.OPEN) ws.ping(); else clearInterval(ping);
+    }, 30000);
+    ws.on("close", () => clearInterval(ping));
+  });
 });

@@ -9,6 +9,17 @@ import { logMemory, resetPeakRss } from "./memlog.js";
 config();
 
 let _ai, _rt, _rp, _pr, _cn, _speed, _candidateProfile = null;
+
+// Dashboard control hooks (pause/resume, mode + browser status reporting).
+// Defaults keep standalone test scripts working without a server.
+const NOOP_CONTROL = {
+  pauseGate: async () => {},
+  stopRequested: () => false,
+  viewerConnected: () => false,
+  setMode: () => {},
+  setBrowserStatus: () => {}
+};
+let _control = NOOP_CONTROL;
 const SPEEDS = {
   fast:   { slowMo: 20,  jobMin: 3000,  jobMax: 6000,  step: 600 },
   normal: { slowMo: 75,  jobMin: 5000,  jobMax: 9000,  step: 1200 },
@@ -94,12 +105,22 @@ async function waitForLogin(pg, log){
   await pg.goto(url, { timeout: T, waitUntil: "domcontentloaded" });
   console.log("Navigation finished:", await pg.url());
   log("[7] page.goto completed");
-  for (let i = 0; i < 100; i++) {
-    await pg.waitForTimeout(3000);
-    if (await isLoggedIn(pg)) { log("Login detected!"); return true; }
-    if (i % 5 === 4) log("  Waiting... (" + Math.round((i + 1) * 3 / 60) + "min)");
-  }
-  return false;
+  _control.setMode("manual-login");
+  try {
+    const start = Date.now();
+    let lastNote = 0;
+    while (true) {
+      await pg.waitForTimeout(3000);
+      if (await isLoggedIn(pg)) { log("Login detected!"); return true; }
+      if (_control.stopRequested()) return false;
+      // With the live viewer attached the user may be typing email/password/2FA/
+      // CAPTCHA by hand, so allow much longer than the unattended cap.
+      const cap = _control.viewerConnected() ? 30 * 60 * 1000 : 5 * 60 * 1000;
+      const elapsed = Date.now() - start;
+      if (elapsed > cap) { log("Login wait timed out."); return false; }
+      if (elapsed - lastNote >= 60 * 1000) { lastNote = elapsed; log("  Waiting... (" + Math.round(elapsed / 60000) + "min)"); }
+    }
+  } finally { _control.setMode("auto"); }
 }
 
 async function scrollAll(t){
@@ -2233,6 +2254,7 @@ async function cleanup(mp){ try { for (const p of mp.context().pages()) if (p !=
 export async function runAutomation(cl, cfg, onLog){
   const log = m => { console.log(m); if (onLog) onLog(m); };
   _ai = new OpenAI({ apiKey: cfg.apiKey }); _rt = cl.resumeText || ""; _rp = cl.resumePath || null; _pr = cl.profile || {}; _cn = cl.name || "";
+  _control = cfg.control || NOOP_CONTROL;
   if (!_pr.location) _pr.location = cl.location || "";
   cl.profile = _pr;
   _speed = SPEEDS[cfg.speed] || SPEEDS.normal;
@@ -2272,11 +2294,15 @@ export async function runAutomation(cl, cfg, onLog){
   });
   let browser;
   try {
+    _control.setBrowserStatus("launching");
     browser = await chromium.launchPersistentContext(userDataDir, launchOptions);
     console.log("Browser launched successfully");
     logMemory("After Chrome launch");
+    _control.setBrowserStatus("running");
+    _control.setMode("auto");
   } catch (err) {
     console.error("Launch failed:", err);
+    _control.setBrowserStatus("closed");
     throw err;
   }
   console.log("[2] Browser launched");
@@ -2336,6 +2362,7 @@ export async function runAutomation(cl, cfg, onLog){
       log("Got " + jobs.length + " jobs - GO!");
 
       for (let i = 0; i < jobs.length; i++) {
+        await _control.pauseGate(log);
         log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
         res.push(await apply(pg, jobs[i], cl, log));
         await cleanup(pg);
@@ -2343,7 +2370,13 @@ export async function runAutomation(cl, cfg, onLog){
         if (i < jobs.length - 1) {
           const d = _speed.jobMin + Math.floor(Math.random() * (_speed.jobMax - _speed.jobMin));
           log("  ...waiting " + (d / 1000).toFixed(1) + "s");
-          await pg.waitForTimeout(d);
+          // Sleep in 1s slices with no Playwright calls, so Take Control /
+          // Stop engage within ~1s instead of after the full gap.
+          for (let waited = 0; waited < d; waited += 1000) {
+            await _control.pauseGate(log);
+            if (_control.stopRequested()) throw new Error("Stopped by user");
+            await new Promise(r => setTimeout(r, Math.min(1000, d - waited)));
+          }
         }
       }
     } catch (e) { log("Error: " + e.message); }
@@ -2357,6 +2390,8 @@ export async function runAutomation(cl, cfg, onLog){
         console.error("Error closing browser in finally:", closeErr);
       }
     }
+    _control.setBrowserStatus("closed");
+    _control.setMode("idle");
     logMemory("End of run");
   }
 }
@@ -2398,6 +2433,7 @@ async function apply(mp, job, cl, log){
     let lastUrl = "", same = 0;
 
     for (let step = 0; step < 12; step++) {
+      await _control.pauseGate(log);
       if (at) { await at.waitForTimeout(_speed.step); await at.waitForLoadState("domcontentloaded").catch(() => {}); }
       else await mp.waitForTimeout(_speed.step);
 
