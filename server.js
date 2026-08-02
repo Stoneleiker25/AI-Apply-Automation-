@@ -41,6 +41,47 @@ let mode = "idle";            // idle | auto | paused | manual-login
 let browserStatus = "closed"; // closed | launching | running
 let viewerCount = 0;
 
+// Run telemetry for the dashboard ops panel — derived from the log stream
+// in the onLog wrapper, so automation.js needs no changes.
+let runStartedAt = null;
+let runEndedAt = null;
+let jobProgress = null;       // { current, total, title }
+let submittedCount = 0;
+let stuckCount = 0;
+let skippedCount = 0;
+let recentSubmitted = [];     // last 5 submitted job titles
+
+// Container memory/CPU snapshot (cgroup v2 with v1 fallbacks; all nulls on
+// Windows/local dev where cgroups don't exist).
+function cgNum(p) {
+  try {
+    const v = fs.readFileSync(p, "utf8").trim();
+    if (v === "max") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n < 1e15 ? n : null;
+  } catch { return null; }
+}
+let _lastCpu = null;
+function sampleMetrics() {
+  const mem = {
+    rss: process.memoryUsage().rss,
+    containerUsed: cgNum("/sys/fs/cgroup/memory.current") ?? cgNum("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    containerLimit: cgNum("/sys/fs/cgroup/memory.max") ?? cgNum("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+  };
+  let cpuPct = null;
+  try {
+    const m = /usage_usec (\d+)/.exec(fs.readFileSync("/sys/fs/cgroup/cpu.stat", "utf8"));
+    if (m) {
+      const usec = Number(m[1]), now = Date.now();
+      if (_lastCpu && now > _lastCpu.time) {
+        cpuPct = Math.round(((usec - _lastCpu.usec) / ((now - _lastCpu.time) * 1000)) * 1000) / 10;
+      }
+      _lastCpu = { usec, time: now };
+    }
+  } catch {}
+  return { mem, cpuPct };
+}
+
 // x11vnc (Docker) listens here, localhost only; the viewer is unavailable
 // on local Windows dev where the headed Chrome window is directly visible.
 const VNC_PORT = 5900;
@@ -129,12 +170,87 @@ app.post("/api/login", (req, res) => {
 // Gate everything below (dashboard, all APIs, noVNC assets, uploads).
 app.use((req, res, next) => {
   if (isAuthed(req)) return next();
-  if (req.method === "GET" && req.path === "/") return res.status(401).send(LOGIN_PAGE);
+  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer")) return res.status(401).send(LOGIN_PAGE);
   return res.status(401).json({ error: "Unauthorized" });
 });
 
 // noVNC client assets for the live browser viewer (auth-gated above)
 app.use("/vendor/novnc", express.static(path.join(process.cwd(), "node_modules", "@novnc", "novnc")));
+
+// --- Dedicated full-window viewer ---
+// Connects to the SAME /ws/vnc bridge (and therefore the same Xvfb desktop
+// and the same Chrome the automation drives). Opening or closing this page
+// never touches Chrome or the run — it is only another pair of eyes/hands.
+const VIEWER_PAGE = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Live Browser - AI Job Automation</title>
+<style>
+html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #1e1e2e;color:#ccc;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+#topbar b{color:#4f8fff;white-space:nowrap}
+#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#1e1e2e;color:#888;white-space:nowrap}
+#connStatus.on{background:#1a3a1a;color:#4caf50}
+#connStatus.err{background:#3a1a1a;color:#ff6666}
+.tbtn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit;font-weight:600;white-space:nowrap}
+.tbtn:hover{background:#22344a}
+#hint{color:#555;margin-left:auto;text-align:right}
+#screen{position:absolute;top:40px;bottom:0;left:0;right:0;overflow:hidden}
+#screen.actual{overflow:auto}
+</style></head>
+<body>
+<div id="topbar">
+  <b>Live Automation Browser</b>
+  <span id="connStatus">connecting...</span>
+  <button class="tbtn" id="scaleBtn" onclick="toggleScale()">View: Fit</button>
+  <button class="tbtn" onclick="reconnect()">Reconnect</button>
+  <span id="hint">Same Chrome the AI drives &mdash; closing this tab never stops the automation.</span>
+</div>
+<div id="screen"></div>
+<script type="module">
+import RFB from '/vendor/novnc/core/rfb.js';
+let rfb = null, fit = true, retry = null;
+function status(text, cls) {
+  const el = document.getElementById('connStatus');
+  el.textContent = text;
+  el.className = cls || '';
+}
+function connect() {
+  if (rfb) return;
+  clearTimeout(retry);
+  status('connecting...', '');
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  try {
+    rfb = new RFB(document.getElementById('screen'), proto + location.host + '/ws/vnc');
+    rfb.qualityLevel = 8;
+    rfb.compressionLevel = 1;
+    rfb.scaleViewport = fit;
+    rfb.addEventListener('connect', function () { status('connected', 'on'); if (rfb) rfb.focus(); });
+    rfb.addEventListener('disconnect', function () {
+      rfb = null;
+      status('disconnected - retrying...', 'err');
+      retry = setTimeout(connect, 4000);
+    });
+  } catch (e) {
+    rfb = null;
+    status('error: ' + e.message, 'err');
+    retry = setTimeout(connect, 4000);
+  }
+}
+window.toggleScale = function () {
+  fit = !fit;
+  document.getElementById('screen').classList.toggle('actual', !fit);
+  if (rfb) rfb.scaleViewport = fit;
+  document.getElementById('scaleBtn').textContent = fit ? 'View: Fit' : 'View: 1:1';
+};
+window.reconnect = function () {
+  if (rfb) { try { rfb.disconnect(); } catch (e) {} rfb = null; }
+  connect();
+};
+connect();
+</script>
+</body></html>`;
+
+app.get("/viewer", (req, res) => res.send(VIEWER_PAGE));
 
 // --- UI ---
 app.get("/", (req, res) => {
@@ -146,7 +262,7 @@ app.get("/", (req, res) => {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#666;font-size:14px;margin-bottom:36px}.form-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #1e1e2e}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#4f8fff}input::placeholder{color:#444}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#ff4444,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#ccc}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#4f8fff}.upload-area{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#4f8fff}.upload-area.has-file{border-color:#4caf50;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#888}.upload-filename{font-size:13px;color:#4caf50;font-weight:600;margin-top:4px}.login-note{background:#1a1a2e;border:1px solid #2a2a4a;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#1e1e2e;color:#666}.status-running{background:#1a3a1a;color:#4caf50;animation:pulse 1.5s infinite}.status-done{background:#1a2a3a;color:#4f8fff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#aaa;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#4caf50}#logBox .error{color:#ff4444}#logBox .info{color:#4f8fff}#logBox .warn{color:#ff9800}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#4caf50}.result-number.yellow{color:#ff9800}.result-number.red{color:#ff4444}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#4caf50;display:none}.hint{font-size:11px;color:#555;margin-top:4px}
-    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}#viewerPanel{width:min(96vw,1460px);position:relative;left:50%;transform:translateX(-50%)}#vncScreen{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}#vncScreen.actual{aspect-ratio:auto;height:72vh;overflow:auto}.mini-btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:11px;font-family:'Space Grotesk',sans-serif;font-weight:600}.mini-btn:hover{background:#22344a}
+    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#1e1e2e;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#4f8fff,#3366cc);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#aaa;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}
   </style>
 </head>
 <body>
@@ -230,28 +346,33 @@ app.get("/", (req, res) => {
         <button class="btn btn-start" id="continueBtn" onclick="continueAutomation()" style="display:none;background:linear-gradient(135deg,#1fa870,#177d54)">Continue Automation</button>
       </div>
       <div class="btn-row">
-        <button class="btn btn-view" id="viewBtn" onclick="toggleViewer()">View Browser</button>
-        <button class="btn btn-takectl" id="controlBtn" onclick="takeControl()">Take Control</button>
-        <button class="btn btn-resume" id="resumeBtn" onclick="resumeAI()">Resume AI</button>
+        <button class="btn btn-view" id="openBtn" onclick="openBrowser()">&#128421; Open Browser</button>
+        <button class="btn btn-takectl" id="pauseBtn" onclick="pauseAI()">&#10074;&#10074; Pause AI</button>
+        <button class="btn btn-resume" id="resumeBtn" onclick="resumeAI()">&#9654; Resume AI</button>
       </div>
       <div id="uiMsg" style="display:none;margin-top:10px;padding:10px 12px;background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;font-size:13px;color:#ffb74d"></div>
     </div>
 
-    <div class="form-section" id="viewerPanel" style="display:none">
-      <div class="section-title">Live Browser
+    <div class="form-section" id="opsPanel" style="display:none">
+      <div class="section-title">Operations
         <span style="float:right;font-weight:400;text-transform:none;letter-spacing:0">
           <span class="viewer-badge" id="vbBrowser">browser: closed</span>
           <span class="viewer-badge" id="vbMode">mode: idle</span>
           <span class="viewer-badge" id="vbConn">viewer: off</span>
         </span>
       </div>
-      <div class="login-banner" id="loginBanner">&#128272; <b>Please sign in to Indeed.</b> Automation will resume automatically after login. Email, password, 2FA, and CAPTCHA all work in the browser below.</div>
-      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
-        <button class="mini-btn" id="scaleBtn" onclick="toggleScaleMode()">View: Fit</button>
-        <button class="mini-btn" onclick="fullscreenViewer()">Fullscreen</button>
-        <span style="font-size:11px;color:#555">Click inside the browser to type. Use 1:1 or Fullscreen for crisp text.</span>
+      <div class="login-banner" id="loginBanner">&#128272; <b>Login required.</b> Click "Open Browser" to sign in (email, password, 2FA, Cloudflare, CAPTCHA all work there). Automation resumes automatically after login &mdash; you can close the browser tab afterwards.</div>
+      <div class="stat-grid">
+        <div class="result-card"><div class="result-number" id="stProgress" style="color:#4f8fff">-</div><div class="result-label">Jobs</div><div class="progress-track"><div class="progress-fill" id="stBar"></div></div></div>
+        <div class="result-card"><div class="result-number green" id="stSubmitted">0</div><div class="result-label">Submitted</div></div>
+        <div class="result-card"><div class="result-number yellow" id="stStuck">0</div><div class="result-label">Stuck</div></div>
+        <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped</div></div>
+        <div class="result-card"><div class="result-number" id="stRuntime" style="color:#8a5cf5">0:00</div><div class="result-label">Runtime</div></div>
+        <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#4f8fff">-</div><div class="result-label">Memory</div></div>
+        <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#4f8fff">-</div><div class="result-label">CPU</div></div>
       </div>
-      <div id="vncScreen"></div>
+      <div class="cur-job" id="curJob"></div>
+      <div id="recentSub" style="font-size:12px;color:#4caf50;line-height:1.7"></div>
     </div>
 
     <div class="form-section">
@@ -433,11 +554,10 @@ app.get("/", (req, res) => {
         } else {
           document.getElementById('continueBtn').style.display = 'none';
         }
-        updateViewerUI(d);
+        updateOps(d);
         if (!d.running) {
           clearInterval(poll);
           resetUI();
-          if (window.hideViewer) window.hideViewer();
           if (d.results) showResults(d.results);
           loadHistory(); loadProfiles();
         }
@@ -452,25 +572,49 @@ app.get("/", (req, res) => {
       }
     }
 
-    let manualLoginShown = false;
-    function updateViewerUI(d) {
+    function updateOps(d) {
       const avail = !!d.viewerAvailable;
-      document.getElementById('viewBtn').style.display = (avail && d.running) ? 'block' : 'none';
-      document.getElementById('controlBtn').style.display = (avail && d.running && d.mode === 'auto') ? 'block' : 'none';
+      if (d.running) document.getElementById('opsPanel').style.display = 'block';
+      const openBtn = document.getElementById('openBtn');
+      openBtn.style.display = (avail && d.running) ? 'block' : 'none';
+      openBtn.classList.toggle('btn-glow', d.mode === 'manual-login');
+      document.getElementById('pauseBtn').style.display = (d.running && d.mode === 'auto') ? 'block' : 'none';
       document.getElementById('resumeBtn').style.display = (d.running && d.mode === 'paused') ? 'block' : 'none';
       setBadge('vbBrowser', 'browser: ' + (d.browserStatus || 'closed'), d.browserStatus === 'running', false);
       setBadge('vbMode', 'mode: ' + (d.mode === 'auto' ? 'automatic' : (d.mode === 'paused' ? 'manual' : d.mode || 'idle')), d.mode === 'auto', d.mode === 'paused' || d.mode === 'manual-login');
       setBadge('vbConn', d.viewerConnected ? 'viewer: connected' : 'viewer: off', !!d.viewerConnected, false);
       const badge = document.getElementById('statusBadge');
       if (d.running && d.mode === 'paused') { badge.className = 'status-badge status-running'; badge.textContent = 'Paused - Manual Control'; }
-      else if (d.running && d.mode === 'manual-login') { badge.className = 'status-badge status-running'; badge.textContent = 'Manual Login Required'; }
+      else if (d.running && d.mode === 'manual-login') { badge.className = 'status-badge status-running'; badge.textContent = 'Login Required'; }
       else if (d.running && !d.setupPending) { badge.className = 'status-badge status-running'; badge.textContent = 'Running'; }
-      if (d.mode === 'manual-login') {
-        document.getElementById('loginBanner').style.display = 'block';
-        if (avail && !manualLoginShown) { manualLoginShown = true; if (window.showViewer) window.showViewer(); }
-      } else {
-        document.getElementById('loginBanner').style.display = 'none';
-        manualLoginShown = false;
+      document.getElementById('loginBanner').style.display = (d.mode === 'manual-login') ? 'block' : 'none';
+      // Stats
+      if (d.progress && d.progress.total) {
+        document.getElementById('stProgress').textContent = d.progress.current + '/' + d.progress.total;
+        document.getElementById('stBar').style.width = Math.min(100, Math.round(100 * (d.progress.current - 1) / d.progress.total)) + '%';
+        document.getElementById('curJob').textContent = 'Current job: ' + d.progress.title;
+      }
+      document.getElementById('stSubmitted').textContent = d.submitted || 0;
+      document.getElementById('stStuck').textContent = d.stuck || 0;
+      document.getElementById('stSkipped').textContent = d.skipped || 0;
+      if (typeof d.runtimeSec === 'number') {
+        const mns = Math.floor(d.runtimeSec / 60), s = d.runtimeSec % 60;
+        document.getElementById('stRuntime').textContent = mns + ':' + String(s).padStart(2, '0');
+      }
+      if (d.metrics) {
+        const mm = d.metrics.mem || {};
+        const used = mm.containerUsed || mm.rss;
+        const mb = used ? Math.round(used / 1048576) : null;
+        const lim = mm.containerLimit ? Math.round(mm.containerLimit / 1048576) : null;
+        document.getElementById('stMem').textContent = mb ? (mb + (lim ? '/' + lim : '') + ' MB') : '-';
+        document.getElementById('stCpu').textContent = (d.metrics.cpuPct == null) ? '-' : d.metrics.cpuPct + '%';
+      }
+      const rs = document.getElementById('recentSub');
+      rs.innerHTML = '';
+      for (const t of (d.recentSubmitted || [])) {
+        const div = document.createElement('div');
+        div.textContent = '✓ ' + t;
+        rs.appendChild(div);
       }
     }
 
@@ -480,16 +624,13 @@ app.get("/", (req, res) => {
       el.className = 'viewer-badge' + (on ? ' on' : '') + (warn ? ' warn' : '');
     }
 
-    function toggleViewer() {
-      const p = document.getElementById('viewerPanel');
-      if (p.style.display === 'none') { if (window.showViewer) window.showViewer(); }
-      else { if (window.hideViewer) window.hideViewer(); }
+    function openBrowser() {
+      window.open('/viewer', '_blank');
     }
 
-    async function takeControl() {
+    async function pauseAI() {
       const r = await api('/api/pause', { method: 'POST' });
-      if (!r.ok) { uiMsg('Could not pause: ' + r.error); return; }
-      if (window.showViewer) window.showViewer();
+      if (!r.ok) uiMsg('Could not pause: ' + r.error);
     }
 
     async function resumeAI() {
@@ -623,54 +764,6 @@ app.get("/", (req, res) => {
       } catch {}
     })();
   </script>
-  <script type="module">
-    // Live browser viewer: noVNC RFB client over the authenticated
-    // same-origin WebSocket bridge (/ws/vnc). If the noVNC assets are not
-    // available (local Windows dev), window.showViewer stays undefined and
-    // all callers no-op.
-    import RFB from '/vendor/novnc/core/rfb.js';
-    let rfb = null;
-    let fitMode = true; // Fit = scale to panel; 1:1 = native pixels, scrollable
-
-    function applyScale() {
-      const screen = document.getElementById('vncScreen');
-      screen.classList.toggle('actual', !fitMode);
-      if (rfb) rfb.scaleViewport = fitMode;
-      document.getElementById('scaleBtn').textContent = fitMode ? 'View: Fit' : 'View: 1:1';
-    }
-
-    window.toggleScaleMode = function () { fitMode = !fitMode; applyScale(); };
-
-    window.fullscreenViewer = function () {
-      const screen = document.getElementById('vncScreen');
-      if (screen.requestFullscreen) screen.requestFullscreen();
-    };
-
-    window.showViewer = function () {
-      const panel = document.getElementById('viewerPanel');
-      panel.style.display = 'block';
-      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      if (rfb) return;
-      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-      try {
-        rfb = new RFB(document.getElementById('vncScreen'), proto + location.host + '/ws/vnc');
-        // Tight encoding tuning: qualityLevel 8 (default 6) = far fewer JPEG
-        // artifacts on images/gradients; compressionLevel 1 (default 2) =
-        // less zlib work per frame, so lower latency for slightly more
-        // bandwidth. Text areas use lossless palette encoding either way.
-        rfb.qualityLevel = 8;
-        rfb.compressionLevel = 1;
-        rfb.addEventListener('connect', function () { if (rfb) rfb.focus(); });
-        rfb.addEventListener('disconnect', function () { rfb = null; });
-        applyScale();
-      } catch (e) { rfb = null; }
-    };
-
-    window.hideViewer = function () {
-      if (rfb) { try { rfb.disconnect(); } catch (e) {} rfb = null; }
-      document.getElementById('viewerPanel').style.display = 'none';
-    };
-  </script>
 </body>
 </html>`);
 });
@@ -755,6 +848,13 @@ app.post("/api/start", async (req, res) => {
   pauseRequested = false;
   mode = "auto";
   browserStatus = "closed";
+  runStartedAt = Date.now();
+  runEndedAt = null;
+  jobProgress = null;
+  submittedCount = 0;
+  stuckCount = 0;
+  skippedCount = 0;
+  recentSubmitted = [];
   logs = [];
   currentClient = name;
   app._lastResults = [];
@@ -820,6 +920,21 @@ app.post("/api/start", async (req, res) => {
       },
       (m) => {
         logs.push(m);
+        // Telemetry from the log stream (formats from automation.js):
+        //   "[3/50] Job Title"    -> progress + current job
+        //   "  +++ SUBMITTED +++" -> submitted counter + recent list
+        //   "  ! Stuck N"         -> stuck counter
+        //   "  x <reason>"        -> skipped/error counter
+        const jm = /^\[(\d+)\/(\d+)\]\s+(.*)$/.exec(m);
+        if (jm) jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
+        if (m.includes("+++ SUBMITTED +++")) {
+          submittedCount++;
+          if (jobProgress) recentSubmitted = [jobProgress.title, ...recentSubmitted].slice(0, 5);
+        } else if (m.trim().startsWith("! Stuck")) {
+          stuckCount++;
+        } else if (m.startsWith("  x ")) {
+          skippedCount++;
+        }
         if (stopRequested) throw new Error("Stopped by user");
       }
     );
@@ -847,6 +962,7 @@ app.post("/api/start", async (req, res) => {
   pauseRequested = false;
   mode = "idle";
   browserStatus = "closed";
+  runEndedAt = Date.now();
 });
 
 app.post("/api/continue-automation", (req, res) => {
@@ -890,6 +1006,13 @@ app.get("/api/status", (req, res) => {
     browserStatus,
     viewerConnected: viewerCount > 0,
     viewerAvailable: VIEWER_AVAILABLE,
+    progress: jobProgress,
+    submitted: submittedCount,
+    stuck: stuckCount,
+    skipped: skippedCount,
+    recentSubmitted,
+    runtimeSec: runStartedAt ? Math.floor(((runEndedAt || Date.now()) - runStartedAt) / 1000) : null,
+    metrics: sampleMetrics(),
     results: isRunning ? null : app._lastResults || null
   });
 });
