@@ -353,8 +353,111 @@ async function btn(t, texts, opts){
   return null;
 }
 
+// After a Save/Close click, Indeed usually opens the
+// "Save application progress before you exit" dialog (Save / Don't save).
+// Confirm it by clicking Save - never "Don't save" (BTN_DENY) - and only
+// report success once the dialog is gone or the apply flow itself closed.
+const DIALOG_SEL = 'dialog, [role="dialog"], [aria-modal="true"], [class*="modal"], [class*="Modal"]';
+async function confirmDraftSaved(wt, shotPage, log){
+  const gone = () => {
+    try {
+      if (typeof wt.isClosed === "function") return wt.isClosed();
+      if (typeof wt.isDetached === "function") return wt.isDetached();
+      return false;
+    } catch { return true; }
+  };
+  const dialogVisible = async () => {
+    if (gone()) return false;
+    try {
+      return await wt.evaluate((sel) => {
+        const vis = el => { const r = el.getBoundingClientRect(); const s = window.getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+        for (const d of document.querySelectorAll(sel)) {
+          if (!vis(d)) continue;
+          if (/save/i.test(d.innerText || "")) return true;
+        }
+        // Markup-agnostic: Indeed's exit prompt is identified by its
+        // Save / Don't save button pair even if the container has no
+        // dialog role or modal class.
+        const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(vis);
+        const hasDont = btns.some(b => /^don['’]?t save$/i.test((b.innerText || "").trim()));
+        const hasSave = btns.some(b => /^save$/i.test((b.innerText || "").trim()));
+        return hasDont && hasSave;
+      }, DIALOG_SEL);
+    } catch { return false; }
+  };
+  const clickDialogSave = async () => {
+    try {
+      const dialogs = wt.locator(DIALOG_SEL);
+      const n = await dialogs.count();
+      for (let i = 0; i < n; i++) {
+        const d = dialogs.nth(i);
+        if (!(await d.isVisible().catch(() => false))) continue;
+        const btns = d.locator('button, [role="button"]');
+        const m = await btns.count();
+        for (let j = 0; j < m; j++) {
+          const b = btns.nth(j);
+          const txt = ((await b.textContent().catch(() => "")) || "").trim();
+          if (!/save/i.test(txt) || BTN_DENY.test(txt)) continue; // "Save" yes; "Don't save" never
+          log('  Confirmation dialog detected. Clicking "' + txt + '"...');
+          return await clickWithRecovery(wt, b, txt);
+        }
+      }
+      // Fallback for container-less markup: a bare button whose exact text
+      // is "Save" only exists in the exit prompt on smartapply pages
+      // ("Save and close" etc. do not match the exact text).
+      const all = wt.locator('button, [role="button"]');
+      const total = await all.count();
+      for (let j = 0; j < total; j++) {
+        const b = all.nth(j);
+        const txt = ((await b.textContent().catch(() => "")) || "").trim();
+        if (!/^save$/i.test(txt)) continue;
+        if (!(await b.isVisible().catch(() => false))) continue;
+        log('  Confirmation dialog detected. Clicking "' + txt + '"...');
+        return await clickWithRecovery(wt, b, txt);
+      }
+    } catch {}
+    return false;
+  };
+
+  // Give the confirmation dialog time to appear (it can render several
+  // seconds late while the page is busy). Some paths save without any
+  // dialog - that counts as success only after the full watch window.
+  let dlg = false;
+  for (let i = 0; i < 10 && !dlg; i++) {
+    if (gone()) return true;
+    dlg = await dialogVisible();
+    if (!dlg) await new Promise(r => setTimeout(r, 800));
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (dlg) {
+      if (!(await clickDialogSave())) log("  ! Could not find a Save button inside the dialog.");
+      log("  Waiting for draft save...");
+    }
+    let absent = 0;
+    for (let i = 0; i < 8 && absent < 2; i++) {
+      await new Promise(r => setTimeout(r, 800));
+      if (gone()) return true;
+      absent = (await dialogVisible()) ? 0 : absent + 1; // require 2 consecutive clear checks
+    }
+    if (absent >= 2) return true; // dialog stayed closed / never (re)appeared
+    dlg = true;
+    if (attempt === 0) log("  ! Save dialog still open - retrying Save once...");
+  }
+
+  let shot = "";
+  try {
+    const dir = path.join(process.cwd(), "screenshots");
+    fs.mkdirSync(dir, { recursive: true });
+    shot = path.join(dir, "save-fail-" + Date.now() + ".png");
+    if (shotPage && typeof shotPage.screenshot === "function") await shotPage.screenshot({ path: shot }).catch(() => {});
+  } catch {}
+  log("  x Draft save NOT confirmed - the Save dialog never closed after 2 attempts." + (shot ? " Screenshot: " + shot : ""));
+  return false;
+}
+
 // Test-only handles (no runtime behavior change)
-export const __testables = { btn, tryClick, clickWithRecovery, clickSolePrimaryButton };
+export const __testables = { btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved };
 
 async function coverMsg(name, role, title, co){
   try {
@@ -2607,18 +2710,27 @@ async function apply(mp, job, cl, log){
           log("  ! Loop -- URL has not advanced. Attempting save/close recovery...");
           await wt.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
           const loopRecoveryButtons = ["Save Draft", "Save & Close", "Save and Close", "Save", "Close", "Exit"];
-          let loopRecovered = false;
+          let loopRecovered = false, loopSavedVia = "";
           for (const act of loopRecoveryButtons) {
             try {
               const rb  = await btn(wt, [act, act + ' application', act + ' draft']).catch(() => null);
-              if (rb)  { loopRecovered = true; log("  + Application saved for manual completion (" + act + ")."); break; }
+              if (rb)  { loopRecovered = true; loopSavedVia = act; break; }
               const rb2 = await btn(mp, [act, act + ' application', act + ' draft']).catch(() => null);
-              if (rb2) { loopRecovered = true; log("  + Application saved for manual completion (" + act + ")."); break; }
+              if (rb2) { loopRecovered = true; loopSavedVia = act; break; }
             } catch {}
           }
-          if (!loopRecovered) log("  ! No Save/Close button found -- abandoning stuck application.");
+          let draftConfirmed = false;
+          if (loopRecovered) {
+            // The "Save application progress before you exit" dialog must be
+            // confirmed (Save) and verified closed before claiming success.
+            draftConfirmed = await confirmDraftSaved(wt, at || mp, log);
+            if (draftConfirmed) log("  + ✅ Application saved for manual completion (" + loopSavedVia + ").");
+          } else {
+            log("  ! No Save/Close button found -- abandoning stuck application.");
+          }
           logValidationFailure(log, r.company || job.company || '', 'Validation Loop',
-            loopRecovered ? 'Application saved for manual completion' : 'No recovery button found', cur);
+            !loopRecovered ? 'No recovery button found'
+              : (draftConfirmed ? 'Application saved for manual completion' : 'Save clicked but draft save not confirmed'), cur);
           r.status = "stuck_in_form";
           break;
         }
