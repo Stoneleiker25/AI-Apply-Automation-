@@ -2586,11 +2586,28 @@ export async function runAutomation(cl, cfg, onLog){
   console.log("[2] Browser launched");
   console.log("[3] Browser context created");
 
-  const pg = browser.pages()[0] || await browser.newPage();
+  let pg = browser.pages()[0] || await browser.newPage();
   console.log("[4] Page acquired");
   // Optional host hook (desktop agent uses it for the watch-only screencast);
   // absent in cloud mode and standalone scripts.
   if (_control.onPage) { try { await _control.onPage(pg); } catch (e) { console.error("onPage hook failed:", e.message); } }
+
+  // Reliability: if Chrome crashes or is closed mid-run, relaunch it between
+  // jobs instead of letting every remaining job fail on a dead browser.
+  let browserDead = false;
+  browser.on("close", () => { browserDead = true; });
+  const relaunchBrowser = async () => {
+    log("! Chrome crashed or was closed - relaunching browser...");
+    _control.setBrowserStatus("launching");
+    try { await browser.close(); } catch {}
+    browser = await chromium.launchPersistentContext(userDataDir, launchOptions);
+    browserDead = false;
+    browser.on("close", () => { browserDead = true; });
+    pg = browser.pages()[0] || await browser.newPage();
+    if (_control.onPage) { try { await _control.onPage(pg); } catch {} }
+    _control.setBrowserStatus("running");
+    log("+ Browser relaunched with the same profile - continuing run.");
+  };
 
   await pg.evaluate(() => {
     document.body.style.zoom = "90%";
@@ -2642,6 +2659,10 @@ export async function runAutomation(cl, cfg, onLog){
 
       for (let i = 0; i < jobs.length; i++) {
         await _control.pauseGate(log);
+        if (browserDead) {
+          try { await relaunchBrowser(); }
+          catch (e) { log("x Browser relaunch failed: " + e.message + " - ending run."); break; }
+        }
         log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
         res.push(await apply(pg, jobs[i], cl, log));
         await cleanup(pg);

@@ -26,6 +26,15 @@ const app = express();
 app.use(express.json({ limit: "5mb" }));
 const upload = multer({ dest: "uploads/", limits: { fileSize: 10 * 1024 * 1024 } });
 
+// --- Version / uptime (health + agent update checks) ---
+const SERVER_STARTED = Date.now();
+let SERVER_VERSION = "dev", PLAYWRIGHT_VERSION = null;
+try {
+  const pkg = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  SERVER_VERSION = pkg.version || "dev";
+  PLAYWRIGHT_VERSION = (pkg.dependencies && pkg.dependencies.playwright) || null;
+} catch {}
+
 // --- Users ---
 // Multi-user: set USERS on the server to a JSON array, e.g.
 //   [{"user":"stone","password":"...","agentToken":"...","admin":true},
@@ -92,9 +101,12 @@ function sess(user) {
       // per-user uploads: { clientKey: { path, text } }
       clientResumes: {},
       // this user's desktop agent
-      agent: null,            // { ws, name, version, platform, connectedAt, lastSeen }
+      agent: null,            // { ws, name, version, platform, chromeVersion, connectedAt, lastSeen }
       agentMetrics: null,
       agentProfiles: null,    // saved clients ON the user's laptop (sent by agent)
+      agentLastSeen: null,    // persists after disconnect (dashboard "last seen")
+      // run timeline: [{t, event}] for debugging (capped)
+      timeline: [],
       // watch-only live view
       watchers: new Set(),
       lastFrame: null
@@ -116,6 +128,7 @@ let cloudRunUser = null;
 //   "  x <reason>"        -> skipped/error counter
 function ingestLog(S, m) {
   S.logs.push(m);
+  if (S.logs.length > 4000) S.logs.splice(0, S.logs.length - 4000); // bounded: long runs can't grow memory forever
   const jm = /^\[(\d+)\/(\d+)\]\s+(.*)$/.exec(m);
   if (jm) S.jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
   if (m.includes("+++ SUBMITTED +++")) {
@@ -125,6 +138,38 @@ function ingestLog(S, m) {
     S.stuckCount++;
   } else if (m.startsWith("  x ")) {
     S.skippedCount++;
+  }
+  timelineTap(S, m);
+}
+
+// Run timeline: timestamped key events, derived from the same log stream.
+const TIMELINE_MARKERS = [
+  [/^\[(\d+)\/(\d+)\]\s+(.*)$/, (mm) => "Job " + mm[1] + "/" + mm[2] + ": " + mm[3]],
+  [/\+ Apply$/, () => "Apply clicked"],
+  [/Resume Attached:/, () => "Resume uploaded"],
+  [/-> (Continue|Next|Save and continue)/, () => "Questions / Continue"],
+  [/-> (Review|Continue to review|Preview)/, () => "Review"],
+  [/\+\+\+ SUBMITTED \+\+\+/, () => "Submitted"],
+  [/save\/close recovery/, () => "Save & Close recovery"],
+  [/Application saved for manual completion/, () => "Draft saved"],
+  [/! Stuck/, () => "Stuck in form"],
+  [/PAUSED - you have control/, () => "Paused (manual control)"],
+  [/Resumed by user/, () => "Resumed"],
+  [/Please sign in to Indeed/, () => "Login required"],
+  [/Login detected!/, () => "Login detected"],
+  [/relaunching browser/, () => "Chrome crash - relaunching"],
+  [/Browser relaunched/, () => "Browser relaunched"],
+  [/^Fatal error/, () => "Fatal error"],
+  [/=== STOPPED ===/, () => "Stopped"],
+  [/=== DONE ===/, () => "Run finished"]
+];
+function timelineTap(S, m) {
+  for (const [re, fmt] of TIMELINE_MARKERS) {
+    const mm = re.exec(m);
+    if (!mm) continue;
+    S.timeline.push({ t: Date.now(), event: fmt(mm) });
+    if (S.timeline.length > 200) S.timeline.splice(0, S.timeline.length - 200);
+    return;
   }
 }
 
@@ -146,6 +191,7 @@ function resetRunState(S, name) {
   S.skippedCount = 0;
   S.recentSubmitted = [];
   S.logs = [];
+  S.timeline = [{ t: Date.now(), event: "Run started (" + name + ")" }];
   S.currentClient = name;
   S.lastResults = [];
 }
@@ -571,7 +617,7 @@ app.get("/", (req, res) => {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#666;font-size:14px;margin-bottom:36px}.form-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #1e1e2e}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#4f8fff}input::placeholder{color:#444}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#ff4444,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#ccc}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#4f8fff}.upload-area{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#4f8fff}.upload-area.has-file{border-color:#4caf50;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#888}.upload-filename{font-size:13px;color:#4caf50;font-weight:600;margin-top:4px}.login-note{background:#1a1a2e;border:1px solid #2a2a4a;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#1e1e2e;color:#666}.status-running{background:#1a3a1a;color:#4caf50;animation:pulse 1.5s infinite}.status-done{background:#1a2a3a;color:#4f8fff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#aaa;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#4caf50}#logBox .error{color:#ff4444}#logBox .info{color:#4f8fff}#logBox .warn{color:#ff9800}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#4caf50}.result-number.yellow{color:#ff9800}.result-number.red{color:#ff4444}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#4caf50;display:none}.hint{font-size:11px;color:#555;margin-top:4px}
-    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#1e1e2e;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#4f8fff,#3366cc);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#aaa;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}
+    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#1e1e2e;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#4f8fff,#3366cc);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#aaa;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}.mini-btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px;font-family:'Space Grotesk',sans-serif;font-weight:600}.mini-btn:hover{background:#22344a}#timelineBox{font-family:'JetBrains Mono',monospace;font-size:11px;color:#888;max-height:170px;overflow-y:auto;line-height:1.7}#healthGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;font-size:12px;color:#aaa}.health-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:12px;line-height:1.7}.health-card b{color:#4f8fff;display:block;margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
   </style>
 </head>
 <body>
@@ -684,6 +730,13 @@ app.get("/", (req, res) => {
       </div>
       <div class="cur-job" id="curJob"></div>
       <div id="recentSub" style="font-size:12px;color:#4caf50;line-height:1.7"></div>
+      <div class="section-title" style="margin-top:16px">Run Timeline</div>
+      <div id="timelineBox"></div>
+    </div>
+
+    <div class="form-section">
+      <div class="section-title">Health <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadHealth()">refresh</span></div>
+      <div id="healthGrid">Loading...</div>
     </div>
 
     <div class="form-section">
@@ -697,7 +750,14 @@ app.get("/", (req, res) => {
     </div>
 
     <div class="log-section">
-      <div class="log-header"><span class="log-title">Live Log</span><span class="status-badge status-idle" id="statusBadge">Idle</span></div>
+      <div class="log-header"><span class="log-title">Live Log</span>
+        <span style="display:flex;gap:8px;align-items:center">
+          <input id="logFilter" placeholder="filter logs..." style="width:140px;padding:5px 9px;font-size:11px">
+          <button class="mini-btn" onclick="downloadLogs('txt')" title="Download logs as text">.txt</button>
+          <button class="mini-btn" onclick="downloadLogs('json')" title="Export run data as JSON">.json</button>
+          <span class="status-badge status-idle" id="statusBadge">Idle</span>
+        </span>
+      </div>
       <div id="logBox">Ready.</div>
     </div>
     <div class="results-grid" id="resultsGrid" style="display:none">
@@ -848,6 +908,30 @@ app.get("/", (req, res) => {
     }
 
     let pollFails = 0;
+    let lastLogs = [], lastStatus = null;
+    function renderLogs() {
+      const q = (document.getElementById('logFilter').value || '').toLowerCase();
+      const rows = q ? lastLogs.filter(function (l) { return l.toLowerCase().includes(q); }) : lastLogs;
+      document.getElementById('logBox').innerHTML = rows.map(colorize).join('<br>');
+      document.getElementById('logBox').scrollTop = 99999;
+    }
+    function downloadLogs(fmt) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      let blob, name;
+      if (fmt === 'json') {
+        const payload = { exportedAt: new Date().toISOString(), user: lastStatus && lastStatus.user, runId: lastStatus && lastStatus.runId, client: lastStatus && lastStatus.currentClient, logs: lastLogs, timeline: (lastStatus && lastStatus.timeline) || [], results: (lastStatus && lastStatus.results) || null };
+        blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        name = 'run-' + stamp + '.json';
+      } else {
+        blob = new Blob([lastLogs.join('\r\n')], { type: 'text/plain' });
+        name = 'logs-' + stamp + '.txt';
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    }
     async function pollLogs() {
       try {
         const r = await fetch('/api/status');
@@ -857,8 +941,9 @@ app.get("/", (req, res) => {
           document.getElementById('statusBadge').textContent = d.running ? 'Running' : 'Idle';
         }
         pollFails = 0;
-        document.getElementById('logBox').innerHTML = d.logs.map(colorize).join('<br>');
-        document.getElementById('logBox').scrollTop = 9999;
+        lastStatus = d;
+        lastLogs = d.logs;
+        renderLogs();
         if (d.running && d.setupPending) {
           document.getElementById('continueBtn').style.display = 'block';
           document.getElementById('statusBadge').className = 'status-badge status-running';
@@ -898,7 +983,17 @@ app.get("/", (req, res) => {
       openBtn.classList.toggle('btn-glow', d.mode === 'manual-login');
       document.getElementById('pauseBtn').style.display = (d.running && d.mode === 'auto') ? 'block' : 'none';
       document.getElementById('resumeBtn').style.display = (d.running && d.mode === 'paused') ? 'block' : 'none';
-      setBadge('vbAgent', agentOn ? 'agent: ' + (d.agent.name || 'connected') : 'agent: off', agentOn, false);
+      // agent badge: connected / reconnecting (seen <3min ago) / offline
+      let agentLabel = 'agent: off', agentWarn = false;
+      if (agentOn) agentLabel = 'agent: ' + (d.agent.name || 'connected');
+      else if (d.agent && d.agent.lastSeen) {
+        const ago = Date.now() - d.agent.lastSeen;
+        agentLabel = ago < 180000 ? 'agent: reconnecting...' : 'agent: offline';
+        agentWarn = ago < 180000;
+      }
+      setBadge('vbAgent', agentLabel, agentOn, agentWarn);
+      document.getElementById('vbAgent').title = (d.agent && d.agent.lastSeen) ? ('last seen ' + new Date(d.agent.lastSeen).toLocaleTimeString() + (d.agent.version ? ' | v' + d.agent.version : '')) : '';
+      if (d.agentUpdateAvailable && !window.__updateNoted) { window.__updateNoted = true; uiMsg('Agent update available: agent v' + d.agent.version + ' vs server v' + d.serverVersion + ' - update the laptop and restart AGENT.bat.'); }
       setBadge('vbBrowser', 'browser: ' + (d.browserStatus || 'closed'), d.browserStatus === 'running', false);
       setBadge('vbMode', 'mode: ' + (d.mode === 'auto' ? 'automatic' : (d.mode === 'paused' ? 'manual' : d.mode || 'idle')), d.mode === 'auto', d.mode === 'paused' || d.mode === 'manual-login');
       setBadge('vbConn', d.viewerConnected ? 'viewer: connected' : 'viewer: off', !!d.viewerConnected, false);
@@ -935,7 +1030,56 @@ app.get("/", (req, res) => {
         div.textContent = '✓ ' + t;
         rs.appendChild(div);
       }
+      // run timeline
+      const tb = document.getElementById('timelineBox');
+      if (d.timeline && d.timeline.length) {
+        tb.innerHTML = '';
+        for (const e of d.timeline.slice(-40)) {
+          const row = document.createElement('div');
+          row.textContent = new Date(e.t).toLocaleTimeString() + '  ' + e.event;
+          tb.appendChild(row);
+        }
+        tb.scrollTop = 99999;
+      }
     }
+
+    async function loadHealth() {
+      const grid = document.getElementById('healthGrid');
+      const r = await api('/api/health');
+      if (!r.ok) { grid.textContent = 'Health unavailable: ' + r.error; return; }
+      const h = r.data;
+      grid.innerHTML = '';
+      const card = (title, lines) => {
+        const c = document.createElement('div');
+        c.className = 'health-card';
+        const b = document.createElement('b'); b.textContent = title; c.appendChild(b);
+        for (const ln of lines) { const p = document.createElement('div'); p.textContent = ln; c.appendChild(p); }
+        grid.appendChild(c);
+      };
+      const mb = v => v ? Math.round(v / 1048576) + ' MB' : '-';
+      const upt = s => s >= 3600 ? Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm' : Math.floor(s / 60) + 'm';
+      card('Server', [
+        'version ' + h.server.version + ' | node ' + h.server.node,
+        'playwright ' + (h.server.playwright || '-'),
+        'uptime ' + upt(h.server.uptimeSec),
+        'mem ' + mb(h.server.metrics.mem.containerUsed || h.server.metrics.mem.rss) + (h.server.metrics.cpuPct != null ? ' | cpu ' + h.server.metrics.cpuPct + '%' : '')
+      ]);
+      card('Platform', [
+        'agents connected: ' + h.connectedAgents,
+        'active runs: ' + h.activeRuns,
+        'cloud browser: ' + (h.cloudBusy ? 'busy (' + h.cloudBusy + ')' : (h.viewerAvailable ? 'idle' : 'n/a locally')),
+        'users: ' + h.users
+      ]);
+      for (const a of (h.agents || [])) {
+        card('Agent: ' + a.user, [
+          a.state + (a.running ? ' | RUNNING' : ''),
+          'last seen ' + (a.lastSeen ? new Date(a.lastSeen).toLocaleTimeString() : 'never'),
+          'v' + (a.version || '?') + ' | ' + (a.platform || '?'),
+          'chrome ' + (a.chromeVersion || '-') + ' | watchers ' + a.watchers
+        ]);
+      }
+    }
+    setInterval(loadHealth, 15000);
 
     function setBadge(id, text, on, warn) {
       const el = document.getElementById(id);
@@ -1076,7 +1220,8 @@ app.get("/", (req, res) => {
       } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
     }
 
-    loadProfiles(); loadHistory();
+    loadProfiles(); loadHistory(); loadHealth();
+    document.getElementById('logFilter').addEventListener('input', renderLogs);
 
     // If the page is (re)loaded while a run is in progress, reattach to it.
     (async function resumeIfRunning() {
@@ -1363,8 +1508,13 @@ app.get("/api/status", (req, res) => {
       connected: !!S.agent,
       name: S.agent ? S.agent.name : null,
       version: S.agent ? S.agent.version : null,
-      lastSeen: S.agent ? S.agent.lastSeen : null
+      platform: S.agent ? S.agent.platform : null,
+      chromeVersion: S.agent ? S.agent.chromeVersion : null,
+      lastSeen: S.agent ? S.agent.lastSeen : S.agentLastSeen
     },
+    serverVersion: SERVER_VERSION,
+    agentUpdateAvailable: !!(S.agent && S.agent.version && S.agent.version !== SERVER_VERSION),
+    timeline: S.timeline,
     runLocation: S.isRunning ? (S.desktopRun ? "desktop" : "cloud") : null,
     runId: S.runId,
     user: { name: req.user.user, admin: !!req.user.admin },
@@ -1400,6 +1550,87 @@ app.post("/api/admin/stop", (req, res) => {
   if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
   res.json({ status: "stopping", user: target.user });
 });
+
+// --- Health ---
+app.get("/api/health", (req, res) => {
+  const agentsView = [];
+  for (const u of USERS) {
+    if (!req.user.admin && u.user !== req.user.user) continue;
+    const us = sessions.get(u.user);
+    agentsView.push({
+      user: u.user,
+      connected: !!(us && us.agent),
+      state: us && us.agent ? "connected" : (us && us.agentLastSeen ? "offline" : "never-connected"),
+      lastSeen: us ? (us.agent ? us.agent.lastSeen : us.agentLastSeen) : null,
+      version: us && us.agent ? us.agent.version : null,
+      platform: us && us.agent ? us.agent.platform : null,
+      chromeVersion: us && us.agent ? us.agent.chromeVersion : null,
+      running: !!(us && us.isRunning),
+      watchers: us ? us.watchers.size : 0
+    });
+  }
+  let activeRuns = 0, connectedAgents = 0;
+  for (const [, us] of sessions) { if (us.isRunning) activeRuns++; if (us.agent) connectedAgents++; }
+  res.json({
+    ok: true,
+    time: Date.now(),
+    server: {
+      version: SERVER_VERSION,
+      node: process.version,
+      playwright: PLAYWRIGHT_VERSION,
+      uptimeSec: Math.floor((Date.now() - SERVER_STARTED) / 1000),
+      metrics: sampleMetrics()
+    },
+    connectedAgents,
+    activeRuns,
+    cloudBusy: cloudRunUser,
+    users: USERS.length,
+    viewerAvailable: VIEWER_AVAILABLE,
+    agents: agentsView
+  });
+});
+
+// --- Reliability housekeeping ---
+// Heartbeat sweep: terminate sockets that stopped answering pings so dead
+// watchers/agents never accumulate.
+const liveSockets = new Set();
+function trackSocket(ws) {
+  ws.isAlive = true;
+  ws.on("pong", () => { ws.isAlive = true; });
+  liveSockets.add(ws);
+  ws.on("close", () => liveSockets.delete(ws));
+}
+setInterval(() => {
+  for (const ws of liveSockets) {
+    if (ws.readyState !== ws.OPEN) { liveSockets.delete(ws); continue; }
+    if (ws.isAlive === false) { try { ws.terminate(); } catch {} liveSockets.delete(ws); continue; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch {}
+  }
+}, 45000);
+
+// Hourly cleanup: cap history files, drop stale frames, remove multer temp
+// files that never got renamed (crash between upload and rename).
+setInterval(() => {
+  try {
+    const files = fs.readdirSync(process.cwd())
+      .filter(f => /^results_.*\.json$/.test(f))
+      .map(f => ({ f, ts: Number((f.match(/_(\d+)\.json$/) || [])[1] || 0) }))
+      .sort((a, b) => b.ts - a.ts);
+    for (const { f } of files.slice(300)) { try { fs.unlinkSync(f); } catch {} }
+  } catch {}
+  try {
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    for (const f of fs.readdirSync("uploads")) {
+      if (path.extname(f)) continue; // real uploads have extensions; multer temps don't
+      const p = path.join("uploads", f);
+      try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch {}
+    }
+  } catch {}
+  for (const [, us] of sessions) {
+    if (!us.agent && us.watchers.size === 0) us.lastFrame = null; // release frame buffers
+  }
+}, 3600 * 1000);
 
 // Unknown API paths and thrown route errors must come back as JSON, never
 // Express's default HTML pages, so the dashboard can always parse responses.
@@ -1442,12 +1673,17 @@ server.on("upgrade", (req, socket, head) => {
     }
     socket.setNoDelay(true);
     wss.handleUpgrade(req, socket, head, (ws) => {
+      trackSocket(ws);
       const S = sess(owner);
       if (S.agent) { try { S.agent.ws.close(); } catch {} } // replace stale connection
-      S.agent = { ws, name: owner.user, version: null, platform: null, connectedAt: Date.now(), lastSeen: Date.now() };
+      S.agent = { ws, name: owner.user, version: null, platform: null, chromeVersion: null, connectedAt: Date.now(), lastSeen: Date.now() };
+      S.agentLastSeen = Date.now();
       console.log("[agent] connected: " + owner.user);
+      try { ws.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION })); } catch {}
+      ws.isAlive = true;
+      ws.on("pong", () => { ws.isAlive = true; if (S.agent && S.agent.ws === ws) { S.agent.lastSeen = Date.now(); S.agentLastSeen = Date.now(); } });
       ws.on("message", (data, isBinary) => {
-        S.agent && (S.agent.lastSeen = Date.now());
+        if (S.agent && S.agent.ws === ws) { S.agent.lastSeen = Date.now(); S.agentLastSeen = Date.now(); }
         if (isBinary) { // JPEG screencast frame -> relay to THIS USER's watchers
           S.lastFrame = data;
           for (const w of S.watchers) { if (w.readyState === w.OPEN) { try { w.send(data); } catch {} } }
@@ -1459,6 +1695,19 @@ server.on("upgrade", (req, socket, head) => {
           if (msg.name) S.agent.name = String(msg.name).slice(0, 40);
           S.agent.version = String(msg.version || "").slice(0, 20) || null;
           S.agent.platform = String(msg.platform || "").slice(0, 20) || null;
+          S.agent.chromeVersion = String(msg.chromeVersion || "").slice(0, 40) || null;
+          // Run re-adoption: the agent kept a run alive through a server
+          // restart/deploy - never silently abandon it.
+          if (msg.running && msg.running.runId && !S.isRunning) {
+            S.isRunning = true;
+            S.desktopRun = true;
+            S.runId = String(msg.running.runId).slice(0, 60);
+            S.currentClient = String(msg.running.client || "").slice(0, 80);
+            S.runStartedAt = Number(msg.running.startedAt) || Date.now();
+            S.runEndedAt = null;
+            S.logs.push("> Server re-attached to the run still in progress on the agent (" + S.runId + ").");
+            S.timeline.push({ t: Date.now(), event: "Run re-adopted after server restart" });
+          }
           if (S.watchers.size > 0) { try { ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
         } else if (msg.type === "log") {
           if (S.desktopRun && typeof msg.m === "string") ingestLog(S, msg.m);
@@ -1469,19 +1718,44 @@ server.on("upgrade", (req, socket, head) => {
           }
         } else if (msg.type === "metrics") {
           S.agentMetrics = msg.metrics || null;
+          if (msg.metrics && msg.metrics.chromeVersion && S.agent) S.agent.chromeVersion = msg.metrics.chromeVersion;
         } else if (msg.type === "profiles") {
           S.agentProfiles = Array.isArray(msg.profiles) ? msg.profiles.slice(0, 100) : null;
+        } else if (msg.type === "error") {
+          // Full diagnostics from the agent: user/run/client/stack, timestamped.
+          const line = "[DIAGNOSTIC] run=" + (msg.runId || "?") + " client=" + (msg.client || "?") + " :: " + (msg.message || "?") + (msg.stack ? " :: " + msg.stack : "");
+          console.error("[agent:" + owner.user + "] " + line);
+          if (S.desktopRun) { S.logs.push(line); S.timeline.push({ t: Date.now(), event: "Error: " + (msg.message || "?") }); }
         } else if (msg.type === "result") {
-          if (S.desktopRun) finishRun(S, Array.isArray(msg.results) ? msg.results : []);
+          if (S.desktopRun) {
+            finishRun(S, Array.isArray(msg.results) ? msg.results : []);
+          } else if (Array.isArray(msg.results) && msg.results.length) {
+            // Late results from a run the server already gave up on
+            // (restart/grace expiry) - still record them, never lose data.
+            try { fs.writeFileSync("results_" + S.user + "_" + Date.now() + ".json", JSON.stringify(msg.results, null, 2)); } catch {}
+            S.lastResults = msg.results;
+            S.logs.push("> Late results received from the agent (" + msg.results.length + " jobs) - saved to history.");
+          }
         }
       });
       const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); else clearInterval(ping); }, 30000);
+      if (S.agentGraceTimer) { clearTimeout(S.agentGraceTimer); S.agentGraceTimer = null; }
       ws.on("close", () => {
         clearInterval(ping);
         if (S.agent && S.agent.ws === ws) { S.agent = null; S.agentMetrics = null; console.log("[agent] disconnected: " + owner.user); }
         if (S.desktopRun) {
-          S.logs.push("Fatal error: agent disconnected");
-          finishRun(S, null);
+          // Never abandon silently: the run continues on the laptop and the
+          // agent reconnects with backoff - give it a grace window first.
+          S.logs.push("! Agent connection lost - run continues on the laptop; waiting up to 3 min for reconnect...");
+          S.timeline.push({ t: Date.now(), event: "Agent connection lost (grace window)" });
+          if (S.agentGraceTimer) clearTimeout(S.agentGraceTimer);
+          S.agentGraceTimer = setTimeout(() => {
+            S.agentGraceTimer = null;
+            if (S.desktopRun && !S.agent) {
+              S.logs.push("Fatal error: agent did not reconnect within 3 min - marking the run as ended here. It may still finish on the laptop; its results will appear when the agent returns.");
+              finishRun(S, null);
+            }
+          }, 3 * 60 * 1000);
         }
       });
       ws.on("error", () => {});
@@ -1498,6 +1772,7 @@ server.on("upgrade", (req, socket, head) => {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      trackSocket(ws);
       const S = sess(u);
       S.watchers.add(ws);
       if (S.lastFrame) { try { ws.send(S.lastFrame); } catch {} }
@@ -1523,6 +1798,7 @@ server.on("upgrade", (req, socket, head) => {
   }
   socket.setNoDelay(true); // flush key/mouse events immediately (no Nagle)
   wss.handleUpgrade(req, socket, head, (ws) => {
+    trackSocket(ws);
     const tcp = net.connect(VNC_PORT, "127.0.0.1");
     tcp.setNoDelay(true);
     let counted = false;
