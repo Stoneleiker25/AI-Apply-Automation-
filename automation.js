@@ -1617,6 +1617,13 @@ function getResumeValueForIntent(intent){
   return null;
 }
 
+function yesNoOrNull(v){
+  const s = String(v == null ? "" : v).trim().toLowerCase();
+  if (s === "yes" || s === "true") return "Yes";
+  if (s === "no" || s === "false") return "No";
+  return null; // "decline" / blank = not stated
+}
+
 function getSmartProfileValue(pr, intent){
   if (!pr) return null;
   const raw = (value) => value == null ? '' : String(value).trim();
@@ -1629,12 +1636,17 @@ function getSmartProfileValue(pr, intent){
       return raw(pr.startDate) || raw(pr.earliestStartDate) || raw(pr.availability) || null;
     case 'noticePeriod':
       return raw(pr.noticePeriod) || raw(pr.availability) || null;
+    // These three drive Yes/No radio groups. Return a canonical "Yes"/"No" for
+    // an explicit choice, and null for "decline"/blank so decideAnswer applies
+    // its question-specific default. Returning the raw value used to leak
+    // "decline" (and lowercase "no") into the radio picker, which matched no
+    // option and left required questions blank.
     case 'driversLicense':
-      return raw(pr.driversLicense) || raw(pr.driverLicense) || null;
+      return yesNoOrNull(raw(pr.driversLicense) || raw(pr.driverLicense));
     case 'willingToRelocate':
-      return raw(pr.willingToRelocate) || raw(pr.relocate) || raw(pr.relocation) || null;
+      return yesNoOrNull(raw(pr.willingToRelocate) || raw(pr.relocate) || raw(pr.relocation));
     case 'willingToTravel':
-      return raw(pr.willingToTravel) || raw(pr.travel) || raw(pr.traveling) || null;
+      return yesNoOrNull(raw(pr.willingToTravel) || raw(pr.travel) || raw(pr.traveling));
     case 'linkedin':
       return raw(pr.linkedin) || raw(pr.linkedinUrl) || raw(pr.linkedin_url) || null;
     case 'github':
@@ -1826,6 +1838,16 @@ async function ensureRadiosAnswered(t, profile, log){
   return allOk;
 }
 
+// Dashboard tri-state profile fields are "yes" / "no" / "decline". Only an
+// explicit yes/no is a statement by the applicant; "decline" (the default)
+// means unanswered, so fall back to the caller's default.
+function tri(v, dflt){
+  const s = String(v == null ? "" : v).trim().toLowerCase();
+  if (s === "yes" || s === "true") return "Yes";
+  if (s === "no" || s === "false") return "No";
+  return dflt;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
@@ -1870,19 +1892,41 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("18 years") || q.includes("at least 18") || q.includes("over 18") || q.includes("age of 18"))
     return "Yes";
 
-  if (q.includes("relocat") || q.includes("moving"))
-    return "Yes";
+  // --- Answered straight from the dashboard profile; no AI reasoning needed --
+  // driversLicense / willingToRelocate / willingToTravel are tri-state in the
+  // dashboard and default to "decline", meaning the user stated no preference.
+  // An explicit Yes/No always wins; "decline" keeps the long-standing default
+  // rather than guessing "No" and needlessly disqualifying the applicant.
+  if (q.includes("driver") && (q.includes("license") || q.includes("licence")))
+    return tri(pr.driversLicense, "Yes");
 
-  // Reliable transportation: answer from the profile rather than deferring to
-  // the AI. It is a very common required screener question, and when the model
-  // is unavailable the generic fallback picked "No", which needlessly
-  // disqualifies the applicant.
   if (q.includes("reliable transportation") || q.includes("own transportation") || q.includes("have transportation") ||
       q.includes("reliable vehicle") || q.includes("own vehicle") || q.includes("reliable means of transportation"))
-    return String(pr.driversLicense).toLowerCase() === "no" ? "No" : "Yes";
+    return tri(pr.driversLicense, "Yes");
+
+  if (q.includes("commute") || q.includes("commuting distance") || q.includes("get to work"))
+    return "Yes";
+
+  if (q.includes("relocat") || q.includes("moving"))
+    return tri(pr.willingToRelocate, "Yes");
 
   if (q.includes("travel") || q.includes("traveling"))
+    return tri(pr.willingToTravel, "Yes");
+
+  // Availability / shift questions - standard employment prerequisites.
+  if (q.includes("full time") || q.includes("full-time") || q.includes("40 hours"))
     return "Yes";
+
+  if (q.includes("weekend") || q.includes("evening") || q.includes("night shift") || q.includes("overtime") || q.includes("shift work"))
+    return "Yes";
+
+  if (q.includes("start immediately") || q.includes("immediate start") || q.includes("start right away") || q.includes("start asap"))
+    return (pr.noticePeriod && !/none|immediate|asap|^0/i.test(String(pr.noticePeriod).trim())) ? "No" : "Yes";
+
+  // Physical capability ("Can you lift 50 lbs?") - a capability, not a
+  // credential, so Yes unless the profile explicitly says otherwise.
+  if (q.includes("lift") && /\d+\s*(lb|lbs|pound|kg)/.test(q))
+    return tri(pr.canLift, "Yes");
 
   if (q.includes("gender") || q.includes("sex"))
     return pr.gender || "decline";
