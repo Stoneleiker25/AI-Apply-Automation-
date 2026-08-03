@@ -26,103 +26,152 @@ const app = express();
 app.use(express.json({ limit: "5mb" }));
 const upload = multer({ dest: "uploads/", limits: { fileSize: 10 * 1024 * 1024 } });
 
-// --- State ---
-let isRunning = false;
-let logs = [];
-let currentClient = "";
-let stopRequested = false;
-let setupPending = false;
-let setupClient = "";
-let setupContinueRequested = false;
+// --- Users ---
+// Multi-user: set USERS on the server to a JSON array, e.g.
+//   [{"user":"stone","password":"...","agentToken":"...","admin":true},
+//    {"user":"chris","password":"...","agentToken":"..."}]
+// Fallback (no USERS set): single "stone" admin using the legacy
+// DASHBOARD_PASSWORD/AGENT_TOKEN env vars — exactly the Phase 1 behavior.
+// With neither set, the server runs open as a single default user (local dev).
+function loadUsers() {
+  const raw = process.env.USERS || "";
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) {
+        return arr.map(u => ({
+          user: String(u.user || "").toLowerCase(),
+          password: String(u.password || ""),
+          agentToken: String(u.agentToken || ""),
+          admin: !!u.admin
+        })).filter(u => u.user && u.password);
+      }
+    } catch (e) { console.error("USERS env var is not valid JSON:", e.message); }
+  }
+  return [{
+    user: "stone",
+    password: process.env.DASHBOARD_PASSWORD || "",
+    agentToken: process.env.AGENT_TOKEN || "",
+    admin: true
+  }];
+}
+const USERS = loadUsers();
+const AUTH_ENABLED = USERS.some(u => u.password);
+if (!AUTH_ENABLED) console.warn("WARNING: no user passwords configured (USERS/DASHBOARD_PASSWORD) - dashboard runs UNPROTECTED single-user.");
+console.log("Users: " + USERS.map(u => u.user + (u.admin ? "(admin)" : "") + (u.agentToken ? "" : " [no agent token]")).join(", "));
 
-// Live browser viewer / manual control state
-let pauseRequested = false;
-let mode = "idle";            // idle | auto | paused | manual-login
-let browserStatus = "closed"; // closed | launching | running
-let viewerCount = 0;
+function userByName(name) {
+  const n = String(name || "").toLowerCase();
+  return USERS.find(u => u.user === n) || null;
+}
+function userByAgentToken(tok) {
+  // timing-safe scan across all users' agent tokens
+  let hit = null;
+  for (const u of USERS) {
+    if (u.agentToken && safeEqual(tok, u.agentToken)) hit = u;
+  }
+  return hit;
+}
 
-// Run telemetry for the dashboard ops panel — derived from the log stream
-// in the onLog wrapper, so automation.js needs no changes.
-let runStartedAt = null;
-let runEndedAt = null;
-let jobProgress = null;       // { current, total, title }
-let submittedCount = 0;
-let stuckCount = 0;
-let skippedCount = 0;
-let recentSubmitted = [];     // last 5 submitted job titles
+// --- Per-user sessions: ALL run state lives here. Nothing is shared. ---
+const sessions = new Map(); // user -> session
+function sess(user) {
+  const key = typeof user === "string" ? user : user.user;
+  let S = sessions.get(key);
+  if (!S) {
+    S = {
+      user: key,
+      // run state
+      isRunning: false, logs: [], currentClient: "", stopRequested: false,
+      setupPending: false, setupClient: "", setupContinueRequested: false,
+      pauseRequested: false, mode: "idle", browserStatus: "closed",
+      runStartedAt: null, runEndedAt: null, runId: null,
+      jobProgress: null, submittedCount: 0, stuckCount: 0, skippedCount: 0,
+      recentSubmitted: [], lastResults: null,
+      desktopRun: false, cloudRun: false,
+      // per-user uploads: { clientKey: { path, text } }
+      clientResumes: {},
+      // this user's desktop agent
+      agent: null,            // { ws, name, version, platform, connectedAt, lastSeen }
+      agentMetrics: null,
+      agentProfiles: null,    // saved clients ON the user's laptop (sent by agent)
+      // watch-only live view
+      watchers: new Set(),
+      lastFrame: null
+    };
+    sessions.set(key, S);
+  }
+  return S;
+}
 
-// Desktop agent (v1: single agent slot). The agent runs the SAME engine on
-// the user's laptop against their own local Chrome; only logs/status/
-// metrics/frames/results cross the wire — never cookies or profile data.
-const AGENT_TOKEN = process.env.AGENT_TOKEN || "";
-let agent = null;             // { ws, name, connectedAt }
-let agentMetrics = null;      // last metrics message from the agent
-let desktopRun = false;       // the current run executes on the agent
-const watchers = new Set();   // /ws/watch sockets (watch-only live view)
-let lastFrame = null;         // latest JPEG frame for late joiners
-if (!AGENT_TOKEN) console.log("Note: AGENT_TOKEN not set - desktop agent mode disabled (cloud mode unaffected).");
+// Only one CLOUD run at a time (single container Chrome); desktop runs are
+// per-agent and fully concurrent.
+let cloudRunUser = null;
 
-// Shared by the cloud onLog wrapper and the agent's log messages.
+// Shared by the cloud onLog wrapper and agents' log messages.
 // Formats from automation.js:
 //   "[3/50] Job Title"    -> progress + current job
 //   "  +++ SUBMITTED +++" -> submitted counter + recent list
 //   "  ! Stuck N"         -> stuck counter
 //   "  x <reason>"        -> skipped/error counter
-function ingestLog(m) {
-  logs.push(m);
+function ingestLog(S, m) {
+  S.logs.push(m);
   const jm = /^\[(\d+)\/(\d+)\]\s+(.*)$/.exec(m);
-  if (jm) jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
+  if (jm) S.jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
   if (m.includes("+++ SUBMITTED +++")) {
-    submittedCount++;
-    if (jobProgress) recentSubmitted = [jobProgress.title, ...recentSubmitted].slice(0, 5);
+    S.submittedCount++;
+    if (S.jobProgress) S.recentSubmitted = [S.jobProgress.title, ...S.recentSubmitted].slice(0, 5);
   } else if (m.trim().startsWith("! Stuck")) {
-    stuckCount++;
+    S.stuckCount++;
   } else if (m.startsWith("  x ")) {
-    skippedCount++;
+    S.skippedCount++;
   }
 }
 
-function resetRunState(name) {
-  isRunning = true;
-  stopRequested = false;
-  setupPending = false;
-  setupClient = "";
-  setupContinueRequested = false;
-  pauseRequested = false;
-  mode = "auto";
-  browserStatus = "closed";
-  runStartedAt = Date.now();
-  runEndedAt = null;
-  jobProgress = null;
-  submittedCount = 0;
-  stuckCount = 0;
-  skippedCount = 0;
-  recentSubmitted = [];
-  logs = [];
-  currentClient = name;
-  app._lastResults = [];
+function resetRunState(S, name) {
+  S.isRunning = true;
+  S.stopRequested = false;
+  S.setupPending = false;
+  S.setupClient = "";
+  S.setupContinueRequested = false;
+  S.pauseRequested = false;
+  S.mode = "auto";
+  S.browserStatus = "closed";
+  S.runStartedAt = Date.now();
+  S.runEndedAt = null;
+  S.runId = S.user + "-" + Date.now().toString(36) + "-" + crypto.randomBytes(3).toString("hex");
+  S.jobProgress = null;
+  S.submittedCount = 0;
+  S.stuckCount = 0;
+  S.skippedCount = 0;
+  S.recentSubmitted = [];
+  S.logs = [];
+  S.currentClient = name;
+  S.lastResults = [];
 }
 
-// End-of-run bookkeeping for agent runs (mirrors the tail of the cloud path).
-function finishDesktopRun(results) {
-  if (!desktopRun) return;
-  desktopRun = false;
+// End-of-run bookkeeping (used by the agent result path; the cloud path
+// mirrors it inline). History files are per-user: results_<user>_<ts>.json
+function finishRun(S, results) {
   if (Array.isArray(results)) {
-    logs.push("");
-    logs.push("=== DONE ===");
-    logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
-    try { fs.writeFileSync("results_" + Date.now() + ".json", JSON.stringify(results, null, 2)); } catch (e) { console.error("results write failed:", e.message); }
-    app._lastResults = results;
+    S.logs.push("");
+    S.logs.push("=== DONE ===");
+    S.logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
+    try { fs.writeFileSync("results_" + S.user + "_" + Date.now() + ".json", JSON.stringify(results, null, 2)); } catch (e) { console.error("results write failed:", e.message); }
+    S.lastResults = results;
   } else {
-    app._lastResults = [];
+    S.lastResults = [];
   }
-  isRunning = false;
-  currentClient = "";
-  stopRequested = false;
-  pauseRequested = false;
-  mode = "idle";
-  browserStatus = "closed";
-  runEndedAt = Date.now();
+  if (S.cloudRun && cloudRunUser === S.user) cloudRunUser = null;
+  S.desktopRun = false;
+  S.cloudRun = false;
+  S.isRunning = false;
+  S.currentClient = "";
+  S.stopRequested = false;
+  S.pauseRequested = false;
+  S.mode = "idle";
+  S.browserStatus = "closed";
+  S.runEndedAt = Date.now();
 }
 
 // Container memory/CPU snapshot (cgroup v2 with v1 fallbacks; all nulls on
@@ -160,9 +209,7 @@ function sampleMetrics() {
 // on local Windows dev where the headed Chrome window is directly visible.
 const VNC_PORT = 5900;
 const VIEWER_AVAILABLE = process.platform !== "win32" && !!process.env.DISPLAY;
-
-// Per-client resume storage: { clientKey: { path, text } }
-const clientResumes = {};
+let vncViewerCount = 0; // cloud VNC viewer connections (shared container desktop)
 
 const PORT = process.argv[2] || process.env.PORT || 3000;
 
@@ -171,18 +218,7 @@ function clientKey(name) {
   return (name || "default").replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
 }
 
-// --- Auth ---
-// Enabled by setting DASHBOARD_PASSWORD (Render env var). Without it the
-// server runs open so local Windows dev via START.bat needs no config.
-const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
-const AUTH_ENABLED = !!DASHBOARD_PASSWORD;
-// Deterministic token: no session store, logins survive restarts/deploys.
-const AUTH_TOKEN = AUTH_ENABLED
-  ? crypto.createHmac("sha256", DASHBOARD_PASSWORD).update("dash-session-v1").digest("hex")
-  : "";
-if (!AUTH_ENABLED) {
-  console.warn("WARNING: DASHBOARD_PASSWORD is not set - dashboard and browser viewer are UNPROTECTED.");
-}
+// --- Auth (per user) ---
 app.set("trust proxy", 1); // Render's proxy: req.secure reflects the client connection
 
 function getCookie(req, name) {
@@ -201,8 +237,25 @@ function safeEqual(a, b) {
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
+// Cookie: dash=<user>.<hmac(password, "dash-v2:"+user)> — deterministic (no
+// session store, survives restarts), revocable per user by changing their
+// password, and unforgeable without it.
+function cookieTokenFor(u) {
+  return crypto.createHmac("sha256", u.password || "open").update("dash-v2:" + u.user).digest("hex");
+}
+function cookieFor(u) {
+  return u.user + "." + cookieTokenFor(u);
+}
+// Returns the authenticated user object, or null. In open mode (no
+// passwords configured) every request is the first (default) user.
 function isAuthed(req) {
-  return !AUTH_ENABLED || safeEqual(getCookie(req, "dash"), AUTH_TOKEN);
+  if (!AUTH_ENABLED) return USERS[0];
+  const c = getCookie(req, "dash");
+  const dot = c.indexOf(".");
+  if (dot < 1) return null;
+  const u = userByName(c.slice(0, dot));
+  if (!u || !u.password) return null;
+  return safeEqual(c.slice(dot + 1), cookieTokenFor(u)) ? u : null;
 }
 
 const LOGIN_PAGE = `<!DOCTYPE html>
@@ -217,33 +270,43 @@ button{width:100%;padding:12px;border:none;border-radius:10px;background:linear-
 .err{color:#ff4444;font-size:13px;min-height:18px;margin-bottom:8px}</style></head>
 <body><div class="card"><h1>Dashboard Login</h1>
 <div class="err" id="err"></div>
-<input type="password" id="pw" placeholder="Password" onkeydown="if(event.key==='Enter')go()" autofocus>
+<input type="text" id="un" placeholder="Username" autocomplete="username" autofocus>
+<input type="password" id="pw" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter')go()">
 <button onclick="go()">Sign In</button></div>
 <script>
 async function go(){
+  const un = document.getElementById('un').value.trim();
   const pw = document.getElementById('pw').value;
   try {
-    const r = await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
+    const r = await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:un,password:pw})});
     if (r.ok) location.reload();
-    else document.getElementById('err').textContent = 'Wrong password';
+    else document.getElementById('err').textContent = 'Wrong username or password';
   } catch(e) { document.getElementById('err').textContent = e.message; }
 }
 </script></body></html>`;
 
 app.post("/api/login", (req, res) => {
-  if (!AUTH_ENABLED) return res.json({ ok: true });
-  const { password } = req.body || {};
-  if (!password || !safeEqual(password, DASHBOARD_PASSWORD)) {
-    return res.status(401).json({ error: "Wrong password" });
+  if (!AUTH_ENABLED) return res.json({ ok: true, user: USERS[0].user });
+  const { user, password } = req.body || {};
+  const u = userByName(user);
+  if (!u || !password || !u.password || !safeEqual(password, u.password)) {
+    return res.status(401).json({ error: "Wrong username or password" });
   }
   res.setHeader("Set-Cookie",
-    "dash=" + AUTH_TOKEN + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800" + (req.secure ? "; Secure" : ""));
+    "dash=" + cookieFor(u) + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800" + (req.secure ? "; Secure" : ""));
+  res.json({ ok: true, user: u.user, admin: u.admin });
+});
+
+app.post("/api/logout", (req, res) => {
+  res.setHeader("Set-Cookie", "dash=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
   res.json({ ok: true });
 });
 
-// Gate everything below (dashboard, all APIs, noVNC assets, uploads).
+// Gate everything below (dashboard, all APIs, noVNC assets, uploads) and
+// attach the authenticated user to the request.
 app.use((req, res, next) => {
-  if (isAuthed(req)) return next();
+  const u = isAuthed(req);
+  if (u) { req.user = u; return next(); }
   if (req.method === "GET" && (req.path === "/" || req.path === "/viewer" || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
   return res.status(401).json({ error: "Unauthorized" });
 });
@@ -514,7 +577,7 @@ app.get("/", (req, res) => {
 <body>
   <div class="container">
     <h1>AI Job Automation</h1>
-    <p class="subtitle">Port ${PORT} — Indeed + SimplyHired</p>
+    <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#4f8fff;font-weight:600"></span> <span id="logoutLink" style="color:#555;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
     <div id="clientRunning" class="client-running">&#9679; Running for: <strong id="runningName"></strong></div>
     
     <div class="form-section">
@@ -804,6 +867,7 @@ app.get("/", (req, res) => {
           document.getElementById('continueBtn').style.display = 'none';
         }
         updateOps(d);
+        setUserChip(d);
         if (!d.running) {
           clearInterval(poll);
           resetUI();
@@ -891,6 +955,17 @@ app.get("/", (req, res) => {
     async function resumeAI() {
       const r = await api('/api/resume', { method: 'POST' });
       if (!r.ok) uiMsg('Could not resume: ' + r.error);
+    }
+
+    function setUserChip(d) {
+      if (!d || !d.user) return;
+      document.getElementById('userChip').textContent = d.user.name + (d.user.admin ? ' (admin)' : '');
+      document.getElementById('logoutLink').style.display = '';
+    }
+
+    async function logout() {
+      await api('/api/logout', { method: 'POST' });
+      location.reload();
     }
 
     function colorize(l) {
@@ -1007,6 +1082,8 @@ app.get("/", (req, res) => {
     (async function resumeIfRunning() {
       try {
         const d = await (await fetch('/api/status')).json();
+        setUserChip(d);
+        updateOps(d);
         if (!d.running) return;
         document.getElementById('startBtn').disabled = true;
         document.getElementById('startBtn').style.display = 'none';
@@ -1023,14 +1100,15 @@ app.get("/", (req, res) => {
 </html>`);
 });
 
-// --- Upload resume (per client) ---
+// --- Upload resume (per user, per client) ---
 app.post("/api/upload-resume", upload.single("resume"), async (req, res) => {
   try {
     if (!req.file) return res.json({ success: false, error: "No file" });
+    const S = sess(req.user);
     const name = req.body.clientName || "default";
     const key = clientKey(name);
     const ext = path.extname(req.file.originalname).toLowerCase();
-    const dest = path.join("uploads", key + ext);
+    const dest = path.join("uploads", req.user.user + "__" + key + ext);
     fs.renameSync(req.file.path, dest);
     const absPath = path.resolve(dest);
     let text = "";
@@ -1039,39 +1117,56 @@ app.post("/api/upload-resume", upload.single("resume"), async (req, res) => {
     } else if (ext === ".pdf") {
       try { const pp = (await import("pdf-parse")).default; text = (await pp(fs.readFileSync(dest))).text; } catch {}
     }
-    clientResumes[key] = { path: absPath, text };
+    S.clientResumes[key] = { path: absPath, text, originalName: req.file.originalname };
     res.json({ success: true, filename: req.file.originalname });
   } catch (e) {
     res.json({ success: false, error: e.message });
   }
 });
 
-// --- Profiles API ---
+// --- Profiles API (saved clients) ---
+// Desktop users see the profiles on THEIR laptop (reported by their agent).
+// The server-disk list (cloud mode) is admin-only.
 app.get("/api/profiles", (req, res) => {
-  try { res.json({ profiles: listProfiles() }); }
-  catch (e) { res.json({ profiles: [], error: e.message }); }
+  const S = sess(req.user);
+  if (S.agent && Array.isArray(S.agentProfiles)) return res.json({ profiles: S.agentProfiles, source: "agent" });
+  if (req.user.admin) {
+    try { return res.json({ profiles: listProfiles(), source: "server" }); }
+    catch (e) { return res.json({ profiles: [], error: e.message }); }
+  }
+  res.json({ profiles: [], source: "none" });
 });
 
 app.post("/api/profiles/delete", (req, res) => {
-  if (isRunning) return res.status(400).json({ error: "Stop the current run first." });
+  const S = sess(req.user);
+  if (S.isRunning) return res.status(400).json({ error: "Stop the current run first." });
   const { key } = req.body || {};
   if (!key) return res.status(400).json({ error: "Missing key" });
+  if (S.agent) {
+    try { S.agent.ws.send(JSON.stringify({ type: "deleteProfile", key })); } catch {}
+    if (Array.isArray(S.agentProfiles)) S.agentProfiles = S.agentProfiles.filter(p => p.key !== key);
+    return res.json({ ok: true, via: "agent" });
+  }
+  if (!req.user.admin) return res.status(403).json({ error: "Connect your desktop agent to manage its saved clients." });
   try { res.json({ ok: deleteProfile(key) }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// --- History API ---
+// --- History API (per user) ---
 app.get("/api/history", (req, res) => {
   try {
-    const files = fs.readdirSync(process.cwd()).filter(f => /^results_\d+\.json$/.test(f));
+    const mineRe = new RegExp("^results_" + req.user.user + "_(\\d+)\\.json$");
+    const legacyRe = /^results_(\d+)\.json$/; // pre-multi-user files: admin only
+    const files = fs.readdirSync(process.cwd()).filter(f => mineRe.test(f) || (req.user.admin && legacyRe.test(f)));
     const runs = files.map(f => {
       try {
         const rows = JSON.parse(fs.readFileSync(f, "utf-8"));
+        const ts = Number((f.match(/_(\d+)\.json$/) || [])[1]);
         const count = st => rows.filter(r => r.status === st).length;
         return {
           file: f,
-          when: new Date(Number(f.match(/\d+/)[0])).toLocaleString(),
-          ts: Number(f.match(/\d+/)[0]),
+          when: new Date(ts).toLocaleString(),
+          ts,
           client: rows[0]?.client || "?",
           total: rows.length,
           submitted: count("submitted"),
@@ -1086,14 +1181,15 @@ app.get("/api/history", (req, res) => {
 
 // --- Start automation ---
 app.post("/api/start", async (req, res) => {
-  if (isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
+  const S = sess(req.user);
+  if (S.isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
   const { name, role, searchQuery, location, maxJobs, sources, speed, profile } = req.body;
   if (!name || !role) return res.status(400).json({ error: "Missing required fields" });
   const ak = process.env.OPENAI_API_KEY;
   if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
 
   const key = clientKey(name);
-  const resumeInfo = clientResumes[key] || { path: null, text: "" };
+  const resumeInfo = S.clientResumes[key] || { path: null, text: "" };
 
   const client = {
     name, role,
@@ -1104,38 +1200,42 @@ app.post("/api/start", async (req, res) => {
     profile: profile || {}
   };
 
-  // --- Desktop run: hand the job to the connected agent ---
+  // --- Desktop run: hand the job to THIS USER's agent ---
   const runOn = req.body.runOn === "desktop" ? "desktop" : "cloud";
   if (runOn === "desktop") {
-    if (!agent) return res.status(400).json({ error: "No desktop agent connected." });
+    if (!S.agent) return res.status(400).json({ error: "No desktop agent connected for your account." });
     if (!resumeInfo.path) return res.status(400).json({ error: "Upload a resume for this client first." });
     let resumeB64 = null, resumeName = null;
     try {
       resumeB64 = fs.readFileSync(resumeInfo.path).toString("base64");
-      resumeName = path.basename(resumeInfo.path);
+      resumeName = path.basename(resumeInfo.originalName || resumeInfo.path);
     } catch (e) {
       return res.status(400).json({ error: "Could not read the uploaded resume: " + e.message });
     }
-    resetRunState(name);
-    desktopRun = true;
-    logs.push("=== Run dispatched to desktop agent (" + (agent.name || "agent") + ") ===");
+    resetRunState(S, name);
+    S.desktopRun = true;
+    S.logs.push("=== Run dispatched to desktop agent (" + (S.agent.name || "agent") + ") ===");
     try {
-      agent.ws.send(JSON.stringify({
+      S.agent.ws.send(JSON.stringify({
         type: "start",
+        runId: S.runId,
         client,
         cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal" },
         resumeB64, resumeName
       }));
     } catch (e) {
-      finishDesktopRun(null);
+      finishRun(S, null);
       return res.status(500).json({ error: "Failed to reach the agent: " + e.message });
     }
-    return res.json({ status: "started", runOn: "desktop" });
+    return res.json({ status: "started", runOn: "desktop", runId: S.runId });
   }
 
-  // --- Cloud run: unchanged in-process execution ---
-  resetRunState(name);
-  res.json({ status: "started" });
+  // --- Cloud run: one at a time across all users (single container Chrome) ---
+  if (cloudRunUser) return res.status(400).json({ error: "The cloud browser is busy with another run (" + cloudRunUser + "). Use your desktop agent or wait." });
+  cloudRunUser = req.user.user;
+  resetRunState(S, name);
+  S.cloudRun = true;
+  res.json({ status: "started", runOn: "cloud", runId: S.runId });
 
   try {
     const results = await runAutomation(
@@ -1146,133 +1246,159 @@ app.post("/api/start", async (req, res) => {
         sources: sources || ["indeed"],
         speed: speed || "normal",
         waitForSetupConfirmation: async (_ctx, log) => {
-          setupPending = true;
-          setupClient = name;
-          setupContinueRequested = false;
-          while (!setupContinueRequested) {
-            if (stopRequested) {
-              setupPending = false;
-              setupClient = "";
+          S.setupPending = true;
+          S.setupClient = name;
+          S.setupContinueRequested = false;
+          while (!S.setupContinueRequested) {
+            if (S.stopRequested) {
+              S.setupPending = false;
+              S.setupClient = "";
               throw new Error("Stopped by user");
             }
             await new Promise((resolve) => setTimeout(resolve, 500));
           }
-          setupPending = false;
-          setupClient = "";
-          setupContinueRequested = false;
+          S.setupPending = false;
+          S.setupClient = "";
+          S.setupContinueRequested = false;
           log("Continue confirmed by user.");
           return true;
         },
         control: {
-          stopRequested: () => stopRequested,
-          viewerConnected: () => viewerCount > 0,
-          setMode: (m) => { mode = m; },
-          setBrowserStatus: (s) => { browserStatus = s; },
+          stopRequested: () => S.stopRequested,
+          viewerConnected: () => vncViewerCount > 0,
+          setMode: (m) => { S.mode = m; },
+          setBrowserStatus: (s) => { S.browserStatus = s; },
           // Awaited by automation.js at safe points (between jobs / form steps).
           // While paused, automation makes zero Playwright calls, so the user
           // can drive the browser without fighting the AI.
           pauseGate: async (log) => {
-            if (!pauseRequested) return;
-            mode = "paused";
+            if (!S.pauseRequested) return;
+            S.mode = "paused";
             log("|| PAUSED - you have control. Click Resume AI when done.");
-            while (pauseRequested) {
+            while (S.pauseRequested) {
               // The normal stop path throws from the log callback, but a
               // paused run logs nothing — check stop here too.
-              if (stopRequested) { mode = "auto"; throw new Error("Stopped by user"); }
+              if (S.stopRequested) { S.mode = "auto"; throw new Error("Stopped by user"); }
               await new Promise((r) => setTimeout(r, 500));
             }
-            mode = "auto";
+            S.mode = "auto";
             log("> Resumed by user.");
           }
         }
       },
       (m) => {
-        ingestLog(m);
-        if (stopRequested) throw new Error("Stopped by user");
+        ingestLog(S, m);
+        if (S.stopRequested) throw new Error("Stopped by user");
       }
     );
-    logs.push("");
-    logs.push("=== DONE ===");
-    logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
-    fs.writeFileSync("results_" + Date.now() + ".json", JSON.stringify(results, null, 2));
-    app._lastResults = results;
+    finishRun(S, results || []);
   } catch (e) {
     if (e.message === "Stopped by user") {
-      logs.push("! Stopping...");
-      logs.push("=== STOPPED ===");
+      S.logs.push("! Stopping...");
+      S.logs.push("=== STOPPED ===");
     } else {
-      logs.push("Fatal error: " + e.message);
+      S.logs.push("Fatal error: " + e.message);
     }
-    app._lastResults = [];
+    finishRun(S, null);
   }
-
-  isRunning = false;
-  currentClient = "";
-  stopRequested = false;
-  setupPending = false;
-  setupClient = "";
-  setupContinueRequested = false;
-  pauseRequested = false;
-  mode = "idle";
-  browserStatus = "closed";
-  runEndedAt = Date.now();
 });
 
 app.post("/api/continue-automation", (req, res) => {
-  if (!isRunning || !setupPending) return res.status(400).json({ error: "No setup confirmation is pending." });
-  setupContinueRequested = true;
-  logs.push("Continue Automation clicked.");
+  const S = sess(req.user);
+  if (!S.isRunning || !S.setupPending) return res.status(400).json({ error: "No setup confirmation is pending." });
+  S.setupContinueRequested = true;
+  S.logs.push("Continue Automation clicked.");
   res.json({ status: "continuing" });
 });
 
-// --- Stop automation ---
+// --- Stop automation (own run only) ---
 app.post("/api/stop", (req, res) => {
-  stopRequested = true;
-  logs.push("! Stop requested — finishing current application...");
-  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
+  const S = sess(req.user);
+  S.stopRequested = true;
+  S.logs.push("! Stop requested — finishing current application...");
+  if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
   res.json({ status: "stopping" });
 });
 
-// --- Manual control: pause / resume ---
+// --- Manual control: pause / resume (own run only) ---
 app.post("/api/pause", (req, res) => {
-  if (!isRunning) return res.status(400).json({ error: "Not running" });
-  pauseRequested = true;
-  logs.push("|| Pause requested - AI will pause at the next safe point...");
-  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "pause" })); } catch {} }
+  const S = sess(req.user);
+  if (!S.isRunning) return res.status(400).json({ error: "Not running" });
+  S.pauseRequested = true;
+  S.logs.push("|| Pause requested - AI will pause at the next safe point...");
+  if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "pause" })); } catch {} }
   res.json({ status: "pausing" });
 });
 
 app.post("/api/resume", (req, res) => {
-  if (!isRunning) return res.status(400).json({ error: "Not running" });
-  pauseRequested = false;
-  logs.push("> Resume requested.");
-  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "resume" })); } catch {} }
+  const S = sess(req.user);
+  if (!S.isRunning) return res.status(400).json({ error: "Not running" });
+  S.pauseRequested = false;
+  S.logs.push("> Resume requested.");
+  if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "resume" })); } catch {} }
   res.json({ status: "resuming" });
 });
 
-// --- Status ---
+// --- Status (own session only) ---
 app.get("/api/status", (req, res) => {
-  res.json({
-    running: isRunning,
-    currentClient,
-    setupPending,
-    setupClient,
-    logs,
-    mode,
-    browserStatus,
-    viewerConnected: viewerCount > 0,
+  const S = sess(req.user);
+  const out = {
+    running: S.isRunning,
+    currentClient: S.currentClient,
+    setupPending: S.setupPending,
+    setupClient: S.setupClient,
+    logs: S.logs,
+    mode: S.mode,
+    browserStatus: S.browserStatus,
+    viewerConnected: S.desktopRun ? S.watchers.size > 0 : vncViewerCount > 0,
     viewerAvailable: VIEWER_AVAILABLE,
-    progress: jobProgress,
-    submitted: submittedCount,
-    stuck: stuckCount,
-    skipped: skippedCount,
-    recentSubmitted,
-    runtimeSec: runStartedAt ? Math.floor(((runEndedAt || Date.now()) - runStartedAt) / 1000) : null,
-    metrics: (desktopRun && agentMetrics) ? agentMetrics : sampleMetrics(),
-    agent: { connected: !!agent, name: agent ? agent.name : null },
-    runLocation: isRunning ? (desktopRun ? "desktop" : "cloud") : null,
-    results: isRunning ? null : app._lastResults || null
-  });
+    progress: S.jobProgress,
+    submitted: S.submittedCount,
+    stuck: S.stuckCount,
+    skipped: S.skippedCount,
+    recentSubmitted: S.recentSubmitted,
+    runtimeSec: S.runStartedAt ? Math.floor(((S.runEndedAt || Date.now()) - S.runStartedAt) / 1000) : null,
+    metrics: (S.desktopRun && S.agentMetrics) ? S.agentMetrics : sampleMetrics(),
+    agent: {
+      connected: !!S.agent,
+      name: S.agent ? S.agent.name : null,
+      version: S.agent ? S.agent.version : null,
+      lastSeen: S.agent ? S.agent.lastSeen : null
+    },
+    runLocation: S.isRunning ? (S.desktopRun ? "desktop" : "cloud") : null,
+    runId: S.runId,
+    user: { name: req.user.user, admin: !!req.user.admin },
+    results: S.isRunning ? null : S.lastResults || null
+  };
+  // Admins additionally see who's connected and running (management view)
+  if (req.user.admin) {
+    out.overview = [];
+    for (const [uname, us] of sessions) {
+      out.overview.push({
+        user: uname,
+        agentConnected: !!us.agent,
+        agentName: us.agent ? us.agent.name : null,
+        running: us.isRunning,
+        runLocation: us.isRunning ? (us.desktopRun ? "desktop" : "cloud") : null,
+        client: us.currentClient || null
+      });
+    }
+    for (const u of USERS) if (!sessions.has(u.user)) out.overview.push({ user: u.user, agentConnected: false, running: false });
+  }
+  res.json(out);
+});
+
+// --- Admin: stop any user's run ---
+app.post("/api/admin/stop", (req, res) => {
+  if (!req.user.admin) return res.status(403).json({ error: "Admins only" });
+  const target = userByName((req.body || {}).user);
+  if (!target) return res.status(400).json({ error: "Unknown user" });
+  const S = sess(target);
+  if (!S.isRunning) return res.status(400).json({ error: "That user is not running" });
+  S.stopRequested = true;
+  S.logs.push("! Stop requested by admin (" + req.user.user + ")...");
+  if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
+  res.json({ status: "stopping", user: target.user });
 });
 
 // Unknown API paths and thrown route errors must come back as JSON, never
@@ -1306,50 +1432,56 @@ server.on("upgrade", (req, socket, head) => {
   let pathname = "";
   try { pathname = new URL(req.url, "http://localhost").pathname; } catch {}
 
-  // --- Desktop agent connection (token-authenticated, outbound from laptop) ---
+  // --- Desktop agent connection (per-user token, outbound from laptop) ---
   if (pathname === "/ws/agent") {
-    const tok = String(req.headers["x-agent-token"] || "");
-    if (!AGENT_TOKEN || !safeEqual(tok, AGENT_TOKEN)) {
+    const owner = userByAgentToken(String(req.headers["x-agent-token"] || ""));
+    if (!owner) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
     socket.setNoDelay(true);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (agent) { try { agent.ws.close(); } catch {} }
-      agent = { ws, name: "agent", connectedAt: Date.now() };
-      console.log("[agent] connected");
+      const S = sess(owner);
+      if (S.agent) { try { S.agent.ws.close(); } catch {} } // replace stale connection
+      S.agent = { ws, name: owner.user, version: null, platform: null, connectedAt: Date.now(), lastSeen: Date.now() };
+      console.log("[agent] connected: " + owner.user);
       ws.on("message", (data, isBinary) => {
-        if (isBinary) { // JPEG screencast frame -> relay to watchers
-          lastFrame = data;
-          for (const w of watchers) { if (w.readyState === w.OPEN) { try { w.send(data); } catch {} } }
+        S.agent && (S.agent.lastSeen = Date.now());
+        if (isBinary) { // JPEG screencast frame -> relay to THIS USER's watchers
+          S.lastFrame = data;
+          for (const w of S.watchers) { if (w.readyState === w.OPEN) { try { w.send(data); } catch {} } }
           return;
         }
         let msg;
         try { msg = JSON.parse(data.toString()); } catch { return; }
         if (msg.type === "hello") {
-          agent.name = String(msg.name || "agent").slice(0, 40);
-          if (watchers.size > 0) { try { ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
+          if (msg.name) S.agent.name = String(msg.name).slice(0, 40);
+          S.agent.version = String(msg.version || "").slice(0, 20) || null;
+          S.agent.platform = String(msg.platform || "").slice(0, 20) || null;
+          if (S.watchers.size > 0) { try { ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
         } else if (msg.type === "log") {
-          if (desktopRun && typeof msg.m === "string") ingestLog(msg.m);
+          if (S.desktopRun && typeof msg.m === "string") ingestLog(S, msg.m);
         } else if (msg.type === "state") {
-          if (desktopRun) {
-            if (msg.mode) mode = msg.mode;
-            if (msg.browserStatus) browserStatus = msg.browserStatus;
+          if (S.desktopRun) {
+            if (msg.mode) S.mode = msg.mode;
+            if (msg.browserStatus) S.browserStatus = msg.browserStatus;
           }
         } else if (msg.type === "metrics") {
-          agentMetrics = msg.metrics || null;
+          S.agentMetrics = msg.metrics || null;
+        } else if (msg.type === "profiles") {
+          S.agentProfiles = Array.isArray(msg.profiles) ? msg.profiles.slice(0, 100) : null;
         } else if (msg.type === "result") {
-          finishDesktopRun(Array.isArray(msg.results) ? msg.results : []);
+          if (S.desktopRun) finishRun(S, Array.isArray(msg.results) ? msg.results : []);
         }
       });
       const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); else clearInterval(ping); }, 30000);
       ws.on("close", () => {
         clearInterval(ping);
-        if (agent && agent.ws === ws) { agent = null; agentMetrics = null; console.log("[agent] disconnected"); }
-        if (desktopRun) {
-          logs.push("Fatal error: agent disconnected");
-          finishDesktopRun(null);
+        if (S.agent && S.agent.ws === ws) { S.agent = null; S.agentMetrics = null; console.log("[agent] disconnected: " + owner.user); }
+        if (S.desktopRun) {
+          S.logs.push("Fatal error: agent disconnected");
+          finishRun(S, null);
         }
       });
       ws.on("error", () => {});
@@ -1357,20 +1489,22 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
 
-  // --- Watch-only live view of a desktop run (dashboard users) ---
+  // --- Watch-only live view: each user sees only THEIR agent's frames ---
   if (pathname === "/ws/watch") {
-    if (!isAuthed(req)) {
+    const u = isAuthed(req);
+    if (!u) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      watchers.add(ws);
-      if (lastFrame) { try { ws.send(lastFrame); } catch {} }
-      if (watchers.size === 1 && agent) { try { agent.ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
+      const S = sess(u);
+      S.watchers.add(ws);
+      if (S.lastFrame) { try { ws.send(S.lastFrame); } catch {} }
+      if (S.watchers.size === 1 && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
       const drop = () => {
-        watchers.delete(ws);
-        if (watchers.size === 0 && agent) { try { agent.ws.send(JSON.stringify({ type: "screencast", on: false })); } catch {} }
+        S.watchers.delete(ws);
+        if (S.watchers.size === 0 && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "screencast", on: false })); } catch {} }
       };
       ws.on("close", drop);
       ws.on("error", drop);
@@ -1379,7 +1513,10 @@ server.on("upgrade", (req, socket, head) => {
   }
 
   if (pathname !== "/ws/vnc") { socket.destroy(); return; }
-  if (!isAuthed(req)) {
+  // Cloud VNC shows the shared container desktop: only admins or the owner
+  // of the currently active cloud run may connect.
+  const vu = isAuthed(req);
+  if (!vu || (!vu.admin && cloudRunUser !== vu.user)) {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
@@ -1390,11 +1527,11 @@ server.on("upgrade", (req, socket, head) => {
     tcp.setNoDelay(true);
     let counted = false;
     const teardown = () => {
-      if (counted) { counted = false; viewerCount = Math.max(0, viewerCount - 1); }
+      if (counted) { counted = false; vncViewerCount = Math.max(0, vncViewerCount - 1); }
       tcp.destroy();
       try { ws.close(); } catch {}
     };
-    tcp.on("connect", () => { counted = true; viewerCount++; });
+    tcp.on("connect", () => { counted = true; vncViewerCount++; });
     tcp.on("data", (d) => { if (ws.readyState === ws.OPEN) ws.send(d); });
     tcp.on("close", teardown);
     tcp.on("error", teardown);

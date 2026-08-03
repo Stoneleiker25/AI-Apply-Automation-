@@ -15,7 +15,7 @@ import path from "path";
 import os from "os";
 import { config } from "dotenv";
 import WebSocket from "ws";
-import { runAutomation } from "./automation.js";
+import { runAutomation, listProfiles, deleteProfile } from "./automation.js";
 
 config();
 
@@ -23,6 +23,8 @@ const RENDER_URL = (process.env.RENDER_URL || "http://localhost:3000").replace(/
 const TOKEN = process.env.AGENT_TOKEN || "";
 const NAME = process.env.AGENT_NAME || os.userInfo().username || "agent";
 const WS_URL = RENDER_URL.replace(/^http/, "ws") + "/ws/agent";
+let VERSION = "dev";
+try { VERSION = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version || "dev"; } catch {}
 
 if (!TOKEN) {
   console.error("AGENT_TOKEN is not set. Add it to .env (same value as on the server).");
@@ -47,6 +49,12 @@ function sendFrame(buf) {
   }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Saved clients ON THIS MACHINE (profiles/ next to the agent) — names only,
+// never the profile contents.
+function sendProfiles() {
+  try { send({ type: "profiles", profiles: listProfiles() }); } catch {}
+}
 
 // ---- metrics (this machine's node process + total RAM as the "limit") ----
 let _lastCpu = process.cpuUsage(), _lastCpuTime = Date.now();
@@ -128,6 +136,7 @@ async function doRun(msg) {
   } finally {
     running = false;
     cdp = null;
+    sendProfiles(); // the run may have created a new local profile
   }
 }
 
@@ -138,7 +147,8 @@ function connect() {
 
   ws.on("open", () => {
     console.log("[agent] connected");
-    send({ type: "hello", name: NAME });
+    send({ type: "hello", name: NAME, version: VERSION, platform: process.platform });
+    sendProfiles();
     if (running) send({ type: "log", m: "> Agent reconnected (run still in progress on this machine)." });
   });
 
@@ -157,6 +167,9 @@ function connect() {
     } else if (msg.type === "screencast") {
       screencastOn = !!msg.on;
       console.log("[agent] screencast " + (screencastOn ? "on" : "off"));
+    } else if (msg.type === "deleteProfile") {
+      try { deleteProfile(msg.key); console.log("[agent] deleted local profile: " + msg.key); } catch (e) { console.error(e.message); }
+      sendProfiles();
     }
   });
 

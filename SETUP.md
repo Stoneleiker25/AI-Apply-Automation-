@@ -94,3 +94,21 @@ your Indeed session, cookies, and passwords never leave your machine.
 
 Only logs, run status, metrics, results, and live-view frames are sent to the
 server. Cookies, passwords, and the Chrome profile stay local.
+
+## Multi-User (Phase 2)
+
+Set `USERS` on the server (Render → Environment) to a JSON array:
+
+    [{"user":"stone","password":"<pw>","agentToken":"<token1>","admin":true},
+     {"user":"chris","password":"<pw>","agentToken":"<token2>"}]
+
+- Each person logs into the dashboard with their own username/password and
+  sees ONLY their own runs, logs, history, saved clients, and live view.
+- Each person runs their own AGENT.bat with THEIR `agentToken` in their
+  laptop's `.env` — their Chrome profile, cookies, and Indeed session stay
+  on their machine and are invisible to everyone else.
+- Multiple users can run automations at the same time (one desktop run per
+  user; the cloud browser remains one-at-a-time).
+- Admins additionally see a connected-agents overview and can stop any run.
+- If `USERS` is not set, the server falls back to the single-user
+  DASHBOARD_PASSWORD/AGENT_TOKEN behavior from Phase 1.
