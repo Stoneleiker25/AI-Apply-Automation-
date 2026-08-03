@@ -650,14 +650,19 @@ function answerContext(question){
 // answer, apply() stops looping and enters the EXISTING Save & Close recovery
 // (saveAndCloseRecovery) rather than spinning on the same question.
 const AI_MAX_TRIES = 3;      // attempts per individual AI call
-const AI_MAX_FAILURES = 4;   // give-up threshold per job
+// One question that still cannot be answered after AI_MAX_TRIES attempts is
+// enough: stop retrying and save the application as a draft for the human to
+// finish later. Saving a draft and moving on beats burning the step budget on
+// a question the model cannot answer.
+const AI_MAX_FAILURES = 1;
 let _aiFails = 0, _aiLastKey = "", _aiSameKey = 0;
 
 function resetAiFailures(){ _aiFails = 0; _aiLastKey = ""; _aiSameKey = 0; }
 function aiExhausted(){ return _aiFails >= AI_MAX_FAILURES || _aiSameKey >= 3; }
 function aiFailureReason(){
   if (_aiSameKey >= 3) return "AI stuck on the same question (" + _aiSameKey + " consecutive failures on: " + _aiLastKey.slice(0, 70) + ")";
-  return "AI failed " + _aiFails + " times (limit " + AI_MAX_FAILURES + ")";
+  const q = _aiLastKey ? ' on: "' + _aiLastKey.replace(/\s+/g, " ").slice(0, 70) + '"' : "";
+  return "AI could not answer after " + AI_MAX_TRIES + " attempts" + q;
 }
 
 async function aiRetry(label, key, fn, log){
@@ -3278,14 +3283,20 @@ async function apply(mp, job, cl, log){
 
       await fillForm(wt, cl.name, cl.profile || {}, log);
 
-      // AI failure recovery: each AI call already retried AI_MAX_TRIES times and
-      // logged why it failed. Once the per-job limit is hit (or the AI is stuck
-      // on the same question), stop looping and hand off to the EXISTING
-      // Save & Close recovery instead of spinning until the step budget runs out.
+      // AI failure recovery. This is a normal, successful outcome - NOT a run
+      // failure: the AI already retried AI_MAX_TRIES times and logged why each
+      // attempt failed, so instead of spinning on a question it cannot answer we
+      // save the application as a draft via the EXISTING Save & Close recovery,
+      // mark it for manual completion, and move straight on to the next job.
+      // The user finishes these few from Indeed's Saved Applications list.
       if (aiExhausted()) {
-        log("  ! " + aiFailureReason() + " - cannot complete this application with AI.");
+        log("  ! " + aiFailureReason() + " - saving this application for you to finish later.");
         logValidationFailure(log, r.company || job.company || '', 'AI', aiFailureReason(), cur);
         await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'AI');
+        if (r.status === 'validation_saved') {
+          r.status = 'saved_for_manual_completion';
+          log("  + Saved for Manual Completion - continuing to the next job.");
+        }
         break;
       }
 
