@@ -510,7 +510,7 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo,
+  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1725,6 +1725,107 @@ async function solveCaptchaIfPresent(page, log) {
   return false;
 }
 
+// The radio click ladder, in one place so the fill pass and the final
+// "nothing left unanswered" sweep use the SAME proven logic.
+// Each rung relaxes one constraint and every rung verifies isChecked(),
+// because a click that does not register leaves the question unanswered and
+// Indeed rejects Continue.
+async function selectRadioOption(t, name, targetIdx, log){
+  const radio = t.locator('input[type="radio"][name="' + name + '"]').nth(targetIdx);
+  if ((await radio.count().catch(() => 0)) === 0) return false;
+  await radio.scrollIntoViewIfNeeded().catch(() => {});
+  // NOTE: no waitForElementState here - that's an ElementHandle method, not a
+  // Locator method. Calling it threw a synchronous TypeError that the outer
+  // catch swallowed, silently skipping the click for EVERY radio group.
+
+  // Smartapply renders the <input> 0px tall - the LABEL is the visible,
+  // clickable control. Click it first; a real click updates React state.
+  const label = radio.locator("xpath=ancestor::label[1]");
+  if ((await label.count().catch(() => 0)) > 0) {
+    await label.first().click({ timeout: 3000 }).catch(() => {});
+    await t.waitForTimeout(300);
+    if (await radio.isChecked().catch(() => false)) { if (log) log("    ✓ radio selected"); return true; }
+  }
+
+  const box = await radio.boundingBox().catch(() => null);
+  if (box) {
+    await t.mouse.click(box.x + box.width / 2, box.y + box.height / 2).catch(() => {});
+    await t.waitForTimeout(300);
+    if (await radio.isChecked().catch(() => false)) { if (log) log("    ✓ radio selected"); return true; }
+  }
+
+  await radio.click({ force: true }).catch(() => {});
+  await t.waitForTimeout(300);
+  if (await radio.isChecked().catch(() => false)) { if (log) log("    ✓ radio selected"); return true; }
+
+  // Last resort: the input's native click(). Never pre-set .checked - that
+  // poisons React's change tracker, so the form state stays empty while the
+  // DOM (and our verification) says checked, and Indeed then rejects Continue
+  // with the question still unanswered.
+  if (log) log("    ! click missed - retrying via native click()");
+  await t.evaluate(({ n, idx }) => {
+    const radios = document.querySelectorAll('input[type="radio"][name="' + n + '"]');
+    if (radios[idx]) radios[idx].click();
+  }, { n: name, idx: targetIdx }).catch(() => {});
+  await t.waitForTimeout(300);
+  if (await radio.isChecked().catch(() => false)) { if (log) log("    ✓ radio selected (retry)"); return true; }
+  return false;
+}
+
+// Final safety net before Continue: no required Yes/No (or any) radio group
+// may be left unanswered. Re-reads the live DOM, decides the truthful answer
+// the same way the fill pass does, and retries the click ladder. Reuses
+// decideAnswer + selectRadioOption - no second radio engine.
+async function ensureRadiosAnswered(t, profile, log){
+  let open = [];
+  try {
+    open = await t.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return (r.width > 0 || r.height > 0 || el.offsetParent !== null) && s.visibility !== "hidden"; };
+      const groups = {};
+      for (const r of document.querySelectorAll('input[type="radio"]')) {
+        const n = r.getAttribute("name"); if (!n) continue;
+        if (!groups[n]) groups[n] = { name: n, options: [], checked: false, question: "" };
+        const lb = r.closest("label") || document.querySelector('label[for="' + (r.id || "") + '"]');
+        groups[n].options.push((lb ? lb.textContent : r.value || "").trim().slice(0, 60));
+        if (r.checked) groups[n].checked = true;
+        if (!groups[n].question) {
+          let p = r.parentElement;
+          for (let i = 0; i < 8 && p; i++, p = p.parentElement) {
+            const txt = (p.textContent || "").trim();
+            if (txt.length > 15 && txt.length < 400) { groups[n].question = txt.replace(/\s+/g, " ").slice(0, 200); break; }
+          }
+        }
+      }
+      return Object.values(groups).filter(g => {
+        if (g.checked || !g.options.length) return false;
+        let el = null;
+        try { el = document.querySelector('input[type="radio"][name="' + CSS.escape(g.name) + '"]'); } catch {}
+        return !!el && vis(el);
+      });
+    });
+  } catch { return true; }
+  if (!open.length) return true;
+
+  log("  [Radio Check] " + open.length + " required radio question(s) still unanswered - answering before Continue.");
+  let allOk = true;
+  for (const g of open) {
+    let answer;
+    try { answer = decideAnswer(g.question || g.name, g.options, profile || {}); } catch { answer = "Yes"; }
+    if (answer === "__AI__") { try { answer = g.options[await aiPickOption(g.question, g.options)] || "Yes"; } catch { answer = "Yes"; } }
+    let idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
+    if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
+    if (idx < 0) idx = 0;
+    log("  ? " + (g.question || g.name).slice(0, 90));
+    log("    = " + (g.options[idx] || "option 1").slice(0, 60));
+    if (!(await selectRadioOption(t, g.name, idx, log))) {
+      log("    x still not selected after all click strategies");
+      logValidationFailure(log, (profile && profile.company) || '', 'Form fill', 'Required radio still unanswered before Continue', g.question || g.name);
+      allOk = false;
+    }
+  }
+  return allOk;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
@@ -1771,6 +1872,14 @@ function decideAnswer(qText, optTexts, pr) {
 
   if (q.includes("relocat") || q.includes("moving"))
     return "Yes";
+
+  // Reliable transportation: answer from the profile rather than deferring to
+  // the AI. It is a very common required screener question, and when the model
+  // is unavailable the generic fallback picked "No", which needlessly
+  // disqualifies the applicant.
+  if (q.includes("reliable transportation") || q.includes("own transportation") || q.includes("have transportation") ||
+      q.includes("reliable vehicle") || q.includes("own vehicle") || q.includes("reliable means of transportation"))
+    return String(pr.driversLicense).toLowerCase() === "no" ? "No" : "Yes";
 
   if (q.includes("travel") || q.includes("traveling"))
     return "Yes";
@@ -2059,48 +2168,10 @@ async function fillForm(t, clientName, profile, log) {
       if ((await radio.count()) > 0) {
         log("  ? " + (group.question || group.name).replace(/\s+/g, " ").slice(0, 90));
         log("    = " + (group.options[targetIdx] || ("option " + (targetIdx + 1))).replace(/\s+/g, " ").slice(0, 60));
-        await radio.scrollIntoViewIfNeeded().catch(() => {});
-        // NOTE: no waitForElementState here — that's an ElementHandle method,
-        // not a Locator method. Calling it threw a synchronous TypeError that
-        // the outer catch swallowed, silently skipping the click for EVERY
-        // radio group (the root cause of "required radio never selected").
-
-        // Smartapply renders the <input> 0px tall — the LABEL is the visible,
-        // clickable control. Click it first; a real click updates React state.
-        const label = radio.locator("xpath=ancestor::label[1]");
-        if ((await label.count().catch(() => 0)) > 0) {
-          await label.first().click({ timeout: 3000 }).catch(() => {});
-          await t.waitForTimeout(300);
-          if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
-        }
-
-        const box = await radio.boundingBox().catch(() => null);
-        if (box) {
-          await t.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-          await t.waitForTimeout(300);
-          if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
-        }
-
-        await radio.click({ force: true }).catch(() => {});
-        await t.waitForTimeout(300);
-        if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
-
-        // Last resort: the input's native click(). Never pre-set .checked —
-        // that poisons React's change tracker, so the form state stays empty
-        // while the DOM (and our verification) says checked, and Indeed then
-        // rejects Continue with the question still unanswered.
-        log("    ! click missed - retrying via native click()");
-        await t.evaluate(({ name, idx }) => {
-          const radios = document.querySelectorAll('input[type="radio"][name="' + name + '"]');
-          if (radios[idx]) radios[idx].click();
-        }, { name: group.name, idx: targetIdx }).catch(() => {});
-        await t.waitForTimeout(300);
-        const checked = await radio.isChecked().catch(() => false);
-        if (!checked) {
+        if (!(await selectRadioOption(t, group.name, targetIdx, log))) {
           logValidationFailure(log, profile.company || '', 'Form fill', 'Radio selection failed', group.question || group.name);
           return false;
         }
-        log("    ✓ radio selected (retry)");
       } else {
         // Previously a silent skip: the form was reported "filled" while a
         // required radio stayed unanswered and Continue was rejected.
@@ -3242,6 +3313,7 @@ async function apply(mp, job, cl, log){
               log("  [Retry " + (attempt+1) + "] Full form refill strategy...");
               try {
                 await fillForm(wt, cl.name, cl.profile || {}, log);
+                await ensureRadiosAnswered(wt, cl.profile || {}, log);
               } catch (err) {
                 logValidationFailure(log, r.company || job.company || '', 'Submit', 'Refill attempt threw exception', err?.message || '');
               }
@@ -3296,6 +3368,8 @@ async function apply(mp, job, cl, log){
       }
 
       await fillForm(wt, cl.name, cl.profile || {}, log);
+      // Safety net: never press Continue with a required Yes/No left blank.
+      await ensureRadiosAnswered(wt, cl.profile || {}, log);
 
       // AI failure recovery. This is a normal, successful outcome - NOT a run
       // failure: the AI already retried AI_MAX_TRIES times and logged why each
