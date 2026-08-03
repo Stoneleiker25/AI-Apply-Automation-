@@ -398,7 +398,8 @@ async function confirmDraftSaved(wt, shotPage, log){
           const b = btns.nth(j);
           const txt = ((await b.textContent().catch(() => "")) || "").trim();
           if (!/save/i.test(txt) || BTN_DENY.test(txt)) continue; // "Save" yes; "Don't save" never
-          log('  Confirmation dialog detected. Clicking "' + txt + '"...');
+          log('  Found ' + txt + '.');
+          log('  Clicking ' + txt + '...');
           return await clickWithRecovery(wt, b, txt);
         }
       }
@@ -412,11 +413,42 @@ async function confirmDraftSaved(wt, shotPage, log){
         const txt = ((await b.textContent().catch(() => "")) || "").trim();
         if (!/^save$/i.test(txt)) continue;
         if (!(await b.isVisible().catch(() => false))) continue;
-        log('  Confirmation dialog detected. Clicking "' + txt + '"...');
+        log('  Found ' + txt + '.');
+        log('  Clicking ' + txt + '...');
         return await clickWithRecovery(wt, b, txt);
       }
     } catch {}
     return false;
+  };
+
+  // Indeed can explicitly REFUSE to save the draft (e.g. "We couldn't save
+  // your application progress - Add your first and last name to save your
+  // application progress."). That dialog offers Return to application /
+  // Exit without saving and has no Save button at all, so retrying is
+  // pointless - report Indeed's own wording as the exact failure reason.
+  const saveRefusal = async () => {
+    if (gone()) return "";
+    try {
+      return await wt.evaluate((sel) => {
+        const vis = el => { const r = el.getBoundingClientRect(); const s = window.getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+        for (const d of document.querySelectorAll(sel)) {
+          if (!vis(d)) continue;
+          const t = (d.innerText || "").replace(/\s+/g, " ").trim();
+          if (/could ?n[o']?t save|can ?n[o']?t save|unable to save/i.test(t)) return t.slice(0, 200);
+        }
+        return "";
+      }, DIALOG_SEL);
+    } catch { return ""; }
+  };
+  const snap = (tag) => {
+    let shot = "";
+    try {
+      const dir = path.join(process.cwd(), "screenshots");
+      fs.mkdirSync(dir, { recursive: true });
+      shot = path.join(dir, tag + "-" + Date.now() + ".png");
+      if (shotPage && typeof shotPage.screenshot === "function") shotPage.screenshot({ path: shot }).catch(() => {});
+    } catch {}
+    return shot;
   };
 
   // Give the confirmation dialog time to appear (it can render several
@@ -428,11 +460,20 @@ async function confirmDraftSaved(wt, shotPage, log){
     dlg = await dialogVisible();
     if (!dlg) await new Promise(r => setTimeout(r, 800));
   }
+  if (dlg) {
+    const refusal = await saveRefusal();
+    if (refusal) {
+      const shot = snap("save-refused");
+      log("  x Draft save REFUSED by Indeed: \"" + refusal + "\"" + (shot ? " Screenshot: " + shot : ""));
+      return false;
+    }
+    log("  ✅ Save dialog opened.");
+  }
 
   for (let attempt = 0; attempt < 2; attempt++) {
     if (dlg) {
       if (!(await clickDialogSave())) log("  ! Could not find a Save button inside the dialog.");
-      log("  Waiting for draft save...");
+      log("  Waiting for verification...");
     }
     let absent = 0;
     for (let i = 0; i < 8 && absent < 2; i++) {
@@ -441,17 +482,18 @@ async function confirmDraftSaved(wt, shotPage, log){
       absent = (await dialogVisible()) ? 0 : absent + 1; // require 2 consecutive clear checks
     }
     if (absent >= 2) return true; // dialog stayed closed / never (re)appeared
+    // A refusal can also surface only after the Save click.
+    const refusal = await saveRefusal();
+    if (refusal) {
+      const s = snap("save-refused");
+      log("  x Draft save REFUSED by Indeed: \"" + refusal + "\"" + (s ? " Screenshot: " + s : ""));
+      return false;
+    }
     dlg = true;
     if (attempt === 0) log("  ! Save dialog still open - retrying Save once...");
   }
 
-  let shot = "";
-  try {
-    const dir = path.join(process.cwd(), "screenshots");
-    fs.mkdirSync(dir, { recursive: true });
-    shot = path.join(dir, "save-fail-" + Date.now() + ".png");
-    if (shotPage && typeof shotPage.screenshot === "function") await shotPage.screenshot({ path: shot }).catch(() => {});
-  } catch {}
+  const shot = snap("save-fail");
   log("  x Draft save NOT confirmed - the Save dialog never closed after 2 attempts." + (shot ? " Screenshot: " + shot : ""));
   return false;
 }
@@ -886,147 +928,6 @@ function detectProgressionIndicators(oldState, newState) {
   return indicators;
 }
 
-async function completeSaveWorkflow(wt, mp, at, cl, log) {
-  try {
-    log("  [Save Recovery] Starting multi-step save workflow verification...");
-
-    // Store initial state
-    const initialUrl = at ? at.url() : (wt.url ? wt.url() : "");
-    const initialTitle = await wt.title().catch(() => "");
-
-    // Wait briefly to allow save confirmation dialogs to appear
-    await wt.waitForTimeout(1200);
-
-    // Loop to handle multi-step save dialogs (up to 5 confirmation steps)
-    for (let step = 0; step < 5; step++) {
-      // Check if we've successfully returned to job search or closed
-      try {
-        const currentUrl = at ? at.url() : (wt.url ? wt.url() : "");
-        const pageTitle = await wt.title().catch(() => "");
-
-        // Check for job search return indicators
-        if (currentUrl && (
-          currentUrl.includes("/jobs") ||
-          currentUrl.includes("job-search") ||
-          currentUrl.includes("indeed.com/jobs") ||
-          currentUrl.includes("simplyhired.com")
-        )) {
-          log("  [Save Recovery] ✓ Returned to job search page");
-          return { saved: true, confirmed: true, reason: "Returned to job search" };
-        }
-
-        // Check if window/tab is closed by checking context
-        if (at) {
-          const pages = wt.context().pages();
-          if (!pages.includes(at)) {
-            log("  [Save Recovery] ✓ Application tab closed successfully");
-            return { saved: true, confirmed: true, reason: "Tab closed" };
-          }
-        }
-      } catch {}
-
-      // Check for visible confirmation dialogs
-      const hasDialog = await wt.evaluate(() => {
-        const dialogs = document.querySelectorAll(
-          'dialog, [role="dialog"], .modal, .popup, [class*="modal"], [class*="dialog"]'
-        );
-        for (const d of dialogs) {
-          const style = window.getComputedStyle(d);
-          if (style.display !== "none" && style.visibility !== "hidden") return true;
-        }
-        return false;
-      }).catch(() => false);
-
-      if (hasDialog && step > 0) {
-        log("  [Save Recovery] Step " + (step + 1) + ": Dialog still visible, looking for confirmation button...");
-      } else if (step === 0) {
-        log("  [Save Recovery] Step 1: Checking for save confirmation dialog...");
-      }
-
-      // Attempt to find and click a confirmation button
-      const confirmationButtons = [
-        "Save & Exit",
-        "Save and Exit",
-        "Save & Done",
-        "Save & Close",
-        "Save and Close",
-        "Save",
-        "Done",
-        "Continue",
-        "OK",
-        "Return to Job Search",
-        "Return to Search",
-        "Return",
-        "Close",
-        "Next",
-        "Confirm"
-      ];
-
-      let buttonClicked = false;
-      for (const btnText of confirmationButtons) {
-        try {
-          const clicked = await btn(wt, [btnText, btnText + " application", btnText + " draft"]).catch(() => null);
-          if (clicked) {
-            log("  [Save Recovery] Step " + (step + 1) + ": ✓ Clicked \"" + btnText + "\"");
-            buttonClicked = true;
-            await wt.waitForTimeout(800);
-            break;
-          }
-        } catch {}
-      }
-
-      // If no button was found in this step
-      if (!buttonClicked) {
-        // Check if dialog is still present
-        const stillHasDialog = await wt.evaluate(() => {
-          const dialogs = document.querySelectorAll(
-            'dialog, [role="dialog"], .modal, .popup, [class*="modal"], [class*="dialog"]'
-          );
-          for (const d of dialogs) {
-            const style = window.getComputedStyle(d);
-            if (style.display !== "none" && style.visibility !== "hidden") return true;
-          }
-          return false;
-        }).catch(() => false);
-
-        if (!stillHasDialog) {
-          log("  [Save Recovery] ✓ No dialog visible - save appears complete");
-          return { saved: true, confirmed: true, reason: "Dialog disappeared" };
-        }
-
-        if (step === 0) {
-          log("  [Save Recovery] No confirmation dialog found after save click");
-          return { saved: true, confirmed: false, reason: "No dialog after save" };
-        }
-
-        // If we reach here on later steps, the dialog is stuck
-        log("  [Save Recovery] ! Dialog still present but no more buttons found");
-        return { saved: true, confirmed: false, reason: "Dialog stuck, no buttons found" };
-      }
-
-      // After clicking a button, check if we've progressed
-      await wt.waitForTimeout(1000);
-
-      const finalUrl = at ? at.url() : (wt.url ? wt.url() : "");
-      if (finalUrl && finalUrl !== initialUrl && (
-        finalUrl.includes("/jobs") ||
-        finalUrl.includes("job-search") ||
-        finalUrl.includes("indeed.com/jobs")
-      )) {
-        log("  [Save Recovery] ✓ Save workflow complete - returned to job search");
-        return { saved: true, confirmed: true, reason: "URL changed to job search" };
-      }
-    }
-
-    // If we exhausted all steps, assume save completed
-    log("  [Save Recovery] Completed multi-step save workflow");
-    return { saved: true, confirmed: false, reason: "Max steps reached" };
-
-  } catch (err) {
-    log("  [Save Recovery] Error during workflow: " + (err?.message || "unknown"));
-    return { saved: false, confirmed: false, reason: "Exception: " + (err?.message || "unknown") };
-  }
-}
 
 async function comprehensiveScanAndFixRequiredFields(wt, profile, log) {
   try {
@@ -2909,8 +2810,9 @@ async function apply(mp, job, cl, log){
           } catch {}
 
           log("  [Save Recovery] Attempting to save application...");
+          log("  Searching for Save and Close...");
 
-          // NEW: Try to find and click Save button with multi-step dialog handling
+          // Try to find and click a Save/Save & Close button
           const recoveryActions = ["Save", "Save Draft", "Save and Close", "Save & Close", "Close", "Exit", "Save draft"];
           let saveClicked = false;
           let actionTaken = null;
@@ -2921,35 +2823,39 @@ async function apply(mp, job, cl, log){
               if (res) {
                 saveClicked = true;
                 actionTaken = act;
-                log("  [Save Recovery] ✓ Clicked \"" + act + "\"");
+                log("  Found " + act + ".");
+                log("  Clicking " + act + "...");
                 break;
               }
               const res2 = await btn(mp, [act, act + ' application', act + ' draft']).catch(()=>null);
               if (res2) {
                 saveClicked = true;
                 actionTaken = res2;
-                log("  [Save Recovery] ✓ Clicked \"" + res2 + "\"");
+                log("  Found " + res2 + ".");
+                log("  Clicking " + res2 + "...");
                 break;
               }
             } catch {}
           }
 
           if (saveClicked) {
-            // NEW: Verify and complete the save workflow with multi-step dialog handling
-            const saveResult = await completeSaveWorkflow(wt, mp, at, cl, log);
+            // Real verification: watch for Indeed's "Save application progress
+            // before you exit" dialog, click Save (never "Don't save"), and only
+            // report success once the dialog is confirmed gone or the tab closed.
+            // This is the same verifier already proven in the loop-recovery path
+            // above (confirmDraftSaved) - it does not assume success from a click.
+            log("  Waiting for Save dialog...");
+            const draftConfirmed = await confirmDraftSaved(wt, at || mp, log);
 
-            if (saveResult.saved && saveResult.confirmed) {
-              log("  [Save Recovery] ✓ Application saved successfully - " + saveResult.reason);
+            if (draftConfirmed) {
+              log("  + ✅ Draft successfully saved.");
+              log("  Continuing to next job.");
               r.status = 'validation_saved';
               logValidationFailure(log, r.company || job.company || '', 'Submit', 'Application saved for manual completion', actionTaken);
-            } else if (saveResult.saved) {
-              log("  [Save Recovery] Application save initiated but completion unconfirmed - " + saveResult.reason);
-              r.status = 'validation_saved_unconfirmed';
-              logValidationFailure(log, r.company || job.company || '', 'Submit', 'Application save attempted: ' + saveResult.reason, actionTaken);
             } else {
-              log("  [Save Recovery] ! Save workflow failed - " + saveResult.reason);
-              r.status = 'validation_failed';
-              logValidationFailure(log, r.company || job.company || '', 'Submit', 'Save recovery failed: ' + saveResult.reason, actionTaken);
+              log("  [Save Recovery] ! Draft save not confirmed - keeping browser open, stopping recovery for this job.");
+              r.status = 'validation_saved_unconfirmed';
+              logValidationFailure(log, r.company || job.company || '', 'Submit', 'Save clicked but draft save not confirmed', actionTaken);
             }
           } else {
             // Fallback: no Save button found, try to close
