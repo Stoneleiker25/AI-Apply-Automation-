@@ -510,6 +510,7 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
+  getSH, openSimplyHiredApply, hostOf, getCo,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -555,7 +556,8 @@ async function captureJobDescription(pg){
     return await pg.evaluate(() => {
       const sels = ["#jobDescriptionText", '[id*="jobDescriptionText"]',
         '[data-testid="jobsearch-JobComponent-description"]',
-        ".jobsearch-JobComponent-description", '[class*="jobDescription"]'];
+        ".jobsearch-JobComponent-description", '[class*="jobDescription"]',
+        '[data-testid="viewJobBodyJobFullDescriptionContent"]']; // SimplyHired
       for (const s of sels) {
         const el = document.querySelector(s);
         const t = el && (el.innerText || "").trim();
@@ -2465,14 +2467,44 @@ async function getSH(p, st, loc, mx, log){
   for (let pg = 1; pg <= Math.ceil(mx / 15) + 1 && all.length < mx; pg++) {
     try {
       await p.goto("https://www.simplyhired.com/search?q=" + q + "&l=" + l + "&pn=" + pg, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
-      const js = await (async () => { for (const s of ['a[data-testid="searchSerpJob"]', 'article a[href*="/job/"]', 'h2 a[href*="/job/"]']) { try { await p.waitForSelector(s, { timeout: 3000 }); const r = await p.$$eval(s, ls => ls.map(l => ({ title: l.innerText.trim(), url: l.href.startsWith("http") ? l.href : "https://www.simplyhired.com" + l.getAttribute("href") })).filter(j => j.title.length > 3)); if (r.length) return r; } catch {} } return []; })();
-      if (!js.length) break; let a = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "SH"; all.push(j); a++; } log("  SH p" + pg + ": +" + a + " (" + all.length + ")");
+      // Read whole cards, not just links: the old primary selector
+      // a[data-testid="searchSerpJob"] matches NOTHING today (searchSerpJob is
+      // a div now), so discovery was silently running on its last fallback and
+      // could not see the company or the Quick Apply badge.
+      const js = await (async () => {
+        try {
+          await p.waitForSelector('[data-testid="searchSerpJob"]', { timeout: 4000 });
+          const r = await p.$$eval('[data-testid="searchSerpJob"]', cards => cards.map(c => {
+            const a = c.querySelector('[data-testid="searchSerpJobTitle"] a, h2 a[href*="/job/"]');
+            if (!a) return null;
+            const href = a.getAttribute("href") || "";
+            const txt = c.innerText || "";
+            return {
+              title: (a.innerText || "").trim(),
+              company: ((c.querySelector('[data-testid="companyName"]') || {}).innerText || "").trim(),
+              url: href.startsWith("http") ? href : "https://www.simplyhired.com" + href,
+              quickApply: !!c.querySelector('[data-testid="searchSerpJobQuickApply"]') || /\bQuick Apply\b/.test(txt)
+            };
+          }).filter(j => j && j.title.length > 3));
+          if (r.length) return r;
+        } catch {}
+        // Fallback for older markup: title links only (no company/badge).
+        for (const s of ['h2 a[href*="/job/"]', 'article a[href*="/job/"]']) {
+          try {
+            await p.waitForSelector(s, { timeout: 2000 });
+            const r = await p.$$eval(s, ls => ls.map(l => ({ title: (l.innerText || "").trim(), company: "", url: l.href, quickApply: false })).filter(j => j.title.length > 3));
+            if (r.length) return r;
+          } catch {}
+        }
+        return [];
+      })();
+      if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply) qa++; } log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
     } catch { break; }
   }
   return all;
 }
 
-async function getCo(p){ for (const s of ["[data-company-name]", '[data-testid="inlineHeader-companyName"] a', ".jobsearch-InlineCompanyRating a"]) { try { const t = await p.$eval(s, e => e.innerText.trim()); if (t) return t; } catch {} } return "this company"; }
+async function getCo(p){ for (const s of ["[data-company-name]", '[data-testid="inlineHeader-companyName"] a', ".jobsearch-InlineCompanyRating a", '[data-testid="viewJobCompanyName"]']) { try { const t = await p.$eval(s, e => e.innerText.trim()); if (t) return t; } catch {} } return "this company"; }
 function getTab(ctx, mp){ for (const p of ctx.pages()) if (p !== mp && (p.url().includes("smartapply") || p.url().includes("indeedapply") || p.url().includes("apply"))) return p; return null; }
 async function getFrame(p){ for (const f of p.frames()) if (f !== p.mainFrame() && (f.url().includes("indeedapply") || f.url().includes("apply"))) return f; for (const s of ['iframe[title*="application"]', 'iframe[src*="indeedapply"]']) { try { const e = p.locator(s).first(); if ((await e.count()) > 0) { const f = await e.contentFrame(); if (f) return f; } } catch {} } return null; }
 // Indeed hydrates the apply widget client-side AFTER domcontentloaded, so a
@@ -2480,6 +2512,71 @@ async function getFrame(p){ for (const f of p.frames()) if (f !== p.mainFrame() 
 // Apply" (worst through pagead/rc ad-click redirect chains). Poll briefly for
 // the same selectors; exit early when the explicit external-apply button
 // appears so company-site jobs are still skipped promptly.
+// --- SimplyHired -> Indeed SmartApply hand-off -------------------------------
+// SimplyHired hosts no application of its own: "Quick Apply" is an
+// <a href="/out?r=…"> whose token is signed per page load and ONLY resolves on
+// a real click (navigating to the URL bounces to the homepage). Click it, then
+// confirm we landed on smartapply.indeed.com. Anything else - Taleo, Workday,
+// Greenhouse, iCIMS, Lever, BambooHR, SuccessFactors, a company career site -
+// is an external ATS and is skipped exactly like Indeed's company-site jobs.
+// This function ONLY gets us onto SmartApply; everything after that is the
+// existing Indeed engine, unchanged.
+const SH_APPLY_SEL = 'a[data-testid="viewJobHeaderFooterApplyButton"]';
+const ATS_HOSTS = /taleo|workday|myworkdayjobs|greenhouse|icims|lever\.co|bamboohr|successfactors|jobvite|smartrecruiters|ashbyhq|paylocity|paycom|ultipro|brassring|recruiting|careers?\./i;
+// function declaration (not const): it is referenced by the __testables export
+// object, which is evaluated earlier in the module.
+function hostOf(u){ try { return new URL(u).host; } catch { return String(u || "").slice(0, 40); } }
+
+async function openSimplyHiredApply(mp, log){
+  let el;
+  try {
+    el = mp.locator(SH_APPLY_SEL).first();
+    if ((await el.count()) === 0) return { ok: false, status: "no_apply_button", reason: "No apply button on the SimplyHired page" };
+  } catch { return { ok: false, status: "no_apply_button", reason: "No apply button on the SimplyHired page" }; }
+
+  const label = (((await el.innerText().catch(() => "")) || "")).trim();
+  if (!/quick apply/i.test(label)) {
+    log('  x External application ("' + label + '") - skipping like a company-site job');
+    return { ok: false, status: "not_easy_apply", reason: "External application: " + label };
+  }
+
+  const ctx = mp.context();
+  const before = mp.url();
+  const popupP = ctx.waitForEvent("page", { timeout: 12000 }).catch(() => null);
+  log("  + Quick Apply - clicking...");
+  await el.scrollIntoViewIfNeeded().catch(() => {});
+  if (!(await clickWithRecovery(mp, el, "Quick Apply")))
+    return { ok: false, status: "no_apply_button", reason: "Quick Apply click failed" };
+
+  // Quick Apply redirects THIS tab to SmartApply; an external ATS opens a new
+  // tab instead - close it so no stray tabs pile up, and skip the job.
+  const popup = await popupP;
+  if (popup) {
+    let u = popup.url();
+    for (let i = 0; i < 10 && u === "about:blank"; i++) { await new Promise(r => setTimeout(r, 400)); u = popup.url(); }
+    const h = hostOf(u);
+    log("  x Opened an external ATS/career site (" + h + ") - skipping" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
+    await popup.close().catch(() => {});
+    return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
+  }
+
+  const deadline = Date.now() + 25000;
+  for (;;) {
+    const u = mp.url();
+    if (/^https:\/\/smartapply\.indeed\.com\//.test(u)) return { ok: true, url: u };
+    if (/^https:\/\/secure\.indeed\.com\//.test(u))
+      return { ok: false, status: "login_required", reason: "Indeed sign-in required before Quick Apply" };
+    if (u !== before && !/(^|\.)simplyhired\.com/.test(hostOf(u))) {
+      const h = hostOf(u);
+      log("  x Redirected to an external ATS/career site (" + h + ") - skipping" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
+      return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
+    }
+    if (Date.now() >= deadline)
+      return { ok: false, status: "no_apply_button", reason: "Quick Apply did not reach smartapply.indeed.com in 25s" };
+    try { await mp.waitForTimeout(500); } catch { return { ok: false, status: "no_apply_button", reason: "Page closed during redirect" }; }
+  }
+}
+
 async function isEasy(p){
   const easy = ['span:has-text("Easily apply")', 'button:has-text("Apply with Indeed")', 'button:has-text("Apply now")', '#indeedApplyButton'];
   const external = ['button:has-text("Apply on company site")', 'a:has-text("Apply on company site")', 'button:has-text("Apply on company website")'];
@@ -2962,17 +3059,27 @@ async function apply(mp, job, cl, log){
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
 
-    if (!(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
+    const isSH = (job.source || "") === "SH";
+    if (!isSH && !(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
 
     // Capture this posting once, for answer context only (no flow change).
     _jobCtx = buildJobContext(await captureJobDescription(mp), job.title, co);
     resetAiFailures();
 
-    await scrollAll(mp);
-    let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
-    if (!ac) { for (const s of ["#indeedApplyButton", ".jobsearch-IndeedApplyButton"]) { try { const b = mp.locator(s).first(); if ((await b.count()) > 0) { await b.click({ force: true }); ac = "Apply"; break; } } catch {} } }
-    if (!ac) { r.status = "no_apply_button"; log("  x No button"); return r; }
-    log("  + Apply");
+    if (isSH) {
+      // SimplyHired: click the real Quick Apply button and land on
+      // smartapply.indeed.com. From here down NOTHING is SimplyHired-specific -
+      // the existing Indeed engine drives the application.
+      const sh = await openSimplyHiredApply(mp, log);
+      if (!sh.ok) { r.status = sh.status; log("  x " + sh.reason); return r; }
+      log("  + Handing off to the Indeed Easy Apply engine (" + hostOf(sh.url) + ")");
+    } else {
+      await scrollAll(mp);
+      let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
+      if (!ac) { for (const s of ["#indeedApplyButton", ".jobsearch-IndeedApplyButton"]) { try { const b = mp.locator(s).first(); if ((await b.count()) > 0) { await b.click({ force: true }); ac = "Apply"; break; } } catch {} } }
+      if (!ac) { r.status = "no_apply_button"; log("  x No button"); return r; }
+      log("  + Apply");
+    }
 
     await mp.waitForTimeout(3000);
     let at = getTab(mp.context(), mp), wt;
