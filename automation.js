@@ -1824,27 +1824,42 @@ async function fillForm(t, clientName, profile, log) {
     try {
       const radio = t.locator('input[type="radio"][name="' + group.name + '"]').nth(targetIdx);
       if ((await radio.count()) > 0) {
+        log("  ? " + (group.question || group.name).replace(/\s+/g, " ").slice(0, 90));
+        log("    = " + (group.options[targetIdx] || ("option " + (targetIdx + 1))).replace(/\s+/g, " ").slice(0, 60));
         await radio.scrollIntoViewIfNeeded().catch(() => {});
-        await radio.waitForElementState("stable").catch(() => {});
+        // NOTE: no waitForElementState here — that's an ElementHandle method,
+        // not a Locator method. Calling it threw a synchronous TypeError that
+        // the outer catch swallowed, silently skipping the click for EVERY
+        // radio group (the root cause of "required radio never selected").
+
+        // Smartapply renders the <input> 0px tall — the LABEL is the visible,
+        // clickable control. Click it first; a real click updates React state.
+        const label = radio.locator("xpath=ancestor::label[1]");
+        if ((await label.count().catch(() => 0)) > 0) {
+          await label.first().click({ timeout: 3000 }).catch(() => {});
+          await t.waitForTimeout(300);
+          if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
+        }
 
         const box = await radio.boundingBox().catch(() => null);
         if (box) {
           await t.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
           await t.waitForTimeout(300);
-          if (await radio.isChecked().catch(() => false)) continue;
+          if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
         }
 
         await radio.click({ force: true }).catch(() => {});
         await t.waitForTimeout(300);
-        if (await radio.isChecked().catch(() => false)) continue;
+        if (await radio.isChecked().catch(() => false)) { log("    ✓ radio selected"); continue; }
 
+        // Last resort: the input's native click(). Never pre-set .checked —
+        // that poisons React's change tracker, so the form state stays empty
+        // while the DOM (and our verification) says checked, and Indeed then
+        // rejects Continue with the question still unanswered.
+        log("    ! click missed - retrying via native click()");
         await t.evaluate(({ name, idx }) => {
           const radios = document.querySelectorAll('input[type="radio"][name="' + name + '"]');
-          if (!radios[idx]) return;
-          radios[idx].checked = true;
-          radios[idx].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-          radios[idx].dispatchEvent(new Event('change', { bubbles: true }));
-          radios[idx].dispatchEvent(new Event('input', { bubbles: true }));
+          if (radios[idx]) radios[idx].click();
         }, { name: group.name, idx: targetIdx }).catch(() => {});
         await t.waitForTimeout(300);
         const checked = await radio.isChecked().catch(() => false);
@@ -1852,6 +1867,12 @@ async function fillForm(t, clientName, profile, log) {
           logValidationFailure(log, profile.company || '', 'Form fill', 'Radio selection failed', group.question || group.name);
           return false;
         }
+        log("    ✓ radio selected (retry)");
+      } else {
+        // Previously a silent skip: the form was reported "filled" while a
+        // required radio stayed unanswered and Continue was rejected.
+        logValidationFailure(log, profile.company || '', 'Form fill', 'Radio option not found on page', group.question || group.name);
+        return false;
       }
     } catch {}
   }
