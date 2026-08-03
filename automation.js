@@ -295,26 +295,28 @@ async function btn(t, texts, opts){
   for (const x of texts) if (await tryClick(t, 'a:has-text("' + x + '")', false, x)) return done(x);
 
   // --- new fallback layers (only reached when the above found nothing) ---
+  // These read accessible names / attributes that has-text cannot see, so
+  // they match EXACTLY (case-insensitive) - substring matching here hijacked
+  // the Resume Selection page: the resume-preview control's accessible name
+  // contains "review", which stole the "Review" click from the blue Continue.
   // Accessible name (covers aria-label, nested spans, input values)
   for (const x of texts) {
     try {
-      const rx = new RegExp(x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      const rx = new RegExp("^\\s*" + x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$", "i");
       if (await tryClick(t, t.getByRole("button", { name: rx }), false, x)) return done(x);
     } catch {}
   }
   // submit/button inputs and button-ish elements by aria-label / title /
-  // data-testid / data-test
+  // data-testid / data-test (exact values only)
   for (const x of texts) {
+    const slug = x.toLowerCase().replace(/\s+/g, "-");
     const sels = [
-      'input[type="submit"][value*="' + x + '" i], input[type="button"][value*="' + x + '" i]',
-      'button[aria-label*="' + x + '" i], [role="button"][aria-label*="' + x + '" i]',
-      'button[title*="' + x + '" i], [role="button"][title*="' + x + '" i]'
+      'input[type="submit"][value="' + x + '" i], input[type="button"][value="' + x + '" i]',
+      'button[aria-label="' + x + '" i], [role="button"][aria-label="' + x + '" i]',
+      'button[title="' + x + '" i], [role="button"][title="' + x + '" i]',
+      'button[data-testid="' + x + '" i], [role="button"][data-testid="' + x + '" i], button[data-testid="' + slug + '" i], [role="button"][data-testid="' + slug + '" i]',
+      'button[data-test="' + x + '" i], [role="button"][data-test="' + x + '" i], button[data-test="' + slug + '" i], [role="button"][data-test="' + slug + '" i]'
     ];
-    const slug = x.toLowerCase().split(/\s+/)[0];
-    if (slug.length >= 4) {
-      sels.push('button[data-testid*="' + slug + '" i], [role="button"][data-testid*="' + slug + '" i]');
-      sels.push('button[data-test*="' + slug + '" i], [role="button"][data-test*="' + slug + '" i]');
-    }
     for (const s of sels) if (await tryClick(t, s, false, x)) return done(x);
   }
 
