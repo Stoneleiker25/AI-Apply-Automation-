@@ -2312,7 +2312,22 @@ async function getSH(p, st, loc, mx, log){
 async function getCo(p){ for (const s of ["[data-company-name]", '[data-testid="inlineHeader-companyName"] a', ".jobsearch-InlineCompanyRating a"]) { try { const t = await p.$eval(s, e => e.innerText.trim()); if (t) return t; } catch {} } return "this company"; }
 function getTab(ctx, mp){ for (const p of ctx.pages()) if (p !== mp && (p.url().includes("smartapply") || p.url().includes("indeedapply") || p.url().includes("apply"))) return p; return null; }
 async function getFrame(p){ for (const f of p.frames()) if (f !== p.mainFrame() && (f.url().includes("indeedapply") || f.url().includes("apply"))) return f; for (const s of ['iframe[title*="application"]', 'iframe[src*="indeedapply"]']) { try { const e = p.locator(s).first(); if ((await e.count()) > 0) { const f = await e.contentFrame(); if (f) return f; } } catch {} } return null; }
-async function isEasy(p){ for (const s of ['span:has-text("Easily apply")', 'button:has-text("Apply with Indeed")', 'button:has-text("Apply now")', '#indeedApplyButton']) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} } return false; }
+// Indeed hydrates the apply widget client-side AFTER domcontentloaded, so a
+// single instant check raced it and skipped real Easy Apply jobs as "Not Easy
+// Apply" (worst through pagead/rc ad-click redirect chains). Poll briefly for
+// the same selectors; exit early when the explicit external-apply button
+// appears so company-site jobs are still skipped promptly.
+async function isEasy(p){
+  const easy = ['span:has-text("Easily apply")', 'button:has-text("Apply with Indeed")', 'button:has-text("Apply now")', '#indeedApplyButton'];
+  const external = ['button:has-text("Apply on company site")', 'a:has-text("Apply on company site")', 'button:has-text("Apply on company website")'];
+  const deadline = Date.now() + 9000;
+  for (;;) {
+    for (const s of easy) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} }
+    for (const s of external) { try { if ((await p.locator(s).count()) > 0) return false; } catch {} }
+    if (Date.now() >= deadline) return false;
+    try { await p.waitForTimeout(400); } catch { return false; }
+  }
+}
 
 async function detectCompanySiteApplication(p) {
   try {
