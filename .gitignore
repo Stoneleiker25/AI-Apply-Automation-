@@ -13,3 +13,4 @@ results_*.json
 
 # Local editor/agent settings
 .claude/settings.local.json
+screenshots/
