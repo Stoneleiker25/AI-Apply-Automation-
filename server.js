@@ -202,18 +202,117 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
   <b>Live Automation Browser</b>
   <span id="connStatus">connecting...</span>
   <button class="tbtn" id="scaleBtn" onclick="toggleScale()">View: Fit</button>
+  <button class="tbtn" onclick="pasteToRemote()" title="Send your local clipboard to the remote browser and press Ctrl+V there">Paste</button>
+  <button class="tbtn" onclick="typeClipboard()" title="Type your clipboard into the focused remote field, key by key (for fields that block pasting)">Type clip</button>
+  <button class="tbtn" onclick="goFullscreen()" title="Fullscreen + capture all shortcuts (Esc, Ctrl+W...) like a local session">Fullscreen</button>
   <button class="tbtn" onclick="reconnect()">Reconnect</button>
+  <span id="clipNote" style="color:#4caf50;font-size:11px"></span>
   <span id="hint">Same Chrome the AI drives &mdash; closing this tab never stops the automation.</span>
 </div>
 <div id="screen"></div>
 <script type="module">
 import RFB from '/vendor/novnc/core/rfb.js';
 let rfb = null, fit = true, retry = null;
+let lastLocalClip = "", lastRemoteClip = "";
+let clipTimer = null, noteTimer = null;
+
 function status(text, cls) {
   const el = document.getElementById('connStatus');
   el.textContent = text;
   el.className = cls || '';
 }
+function clipNote(text) {
+  const el = document.getElementById('clipNote');
+  el.textContent = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(function () { el.textContent = ''; }, 2500);
+}
+
+// ---- clipboard sync: local computer <-> remote Chrome ----
+// Local -> remote: push the local clipboard into the container's X
+// clipboard whenever it changes, so Ctrl+V inside the remote Chrome pastes
+// what you copied locally (passwords, emails, OTP codes).
+async function pushLocalClipboard() {
+  if (!rfb || !document.hasFocus()) return;
+  try {
+    const t = await navigator.clipboard.readText();
+    if (t && t !== lastLocalClip && t !== lastRemoteClip) {
+      lastLocalClip = t;
+      rfb.clipboardPasteFrom(t);
+      clipNote('clipboard: local → remote');
+    }
+  } catch (e) { /* permission not granted yet - the Paste button grants it */ }
+}
+window.addEventListener('focus', pushLocalClipboard);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) pushLocalClipboard(); });
+
+// X keysym for a character (Latin-1 direct, Unicode via 0x01000000 rule).
+function keysymOf(ch) {
+  const c = ch.codePointAt(0);
+  return c < 0x100 ? c : (0x01000000 | c);
+}
+function pressKey(ks, code) {
+  rfb.sendKey(ks, code, true);
+  rfb.sendKey(ks, code, false);
+}
+async function typeText(t) {
+  if (!rfb) return;
+  rfb.focus();
+  for (const ch of t) {
+    if (ch === '\\r') continue;
+    if (ch === '\\n') { pressKey(0xFF0D, 'Enter'); continue; }
+    pressKey(keysymOf(ch), null); // x11vnc -xkb -add_keysyms handles shift/symbols
+    await new Promise(function (r) { setTimeout(r, 12); });
+  }
+}
+
+// One-click paste: sync clipboard, then send Ctrl+V to the focused remote field.
+window.pasteToRemote = async function () {
+  if (!rfb) return;
+  try {
+    const t = await navigator.clipboard.readText();
+    if (!t) { clipNote('local clipboard is empty'); return; }
+    lastLocalClip = t;
+    rfb.clipboardPasteFrom(t);
+    rfb.focus();
+    setTimeout(function () {
+      rfb.sendKey(0xFFE3, 'ControlLeft', true);   // Ctrl down
+      rfb.sendKey(0x76, 'KeyV', true);            // V down
+      rfb.sendKey(0x76, 'KeyV', false);           // V up
+      rfb.sendKey(0xFFE3, 'ControlLeft', false);  // Ctrl up - never left stuck
+      clipNote('pasted into remote');
+    }, 200);
+  } catch (e) { clipNote('clipboard blocked - allow access and retry'); }
+};
+
+// Fallback for fields that block Ctrl+V: type the clipboard key by key.
+window.typeClipboard = async function () {
+  if (!rfb) return;
+  try {
+    const t = await navigator.clipboard.readText();
+    if (!t) { clipNote('local clipboard is empty'); return; }
+    clipNote('typing ' + t.length + ' chars...');
+    await typeText(t);
+    clipNote('typed into remote');
+  } catch (e) { clipNote('clipboard blocked - allow access and retry'); }
+};
+
+// Fullscreen + Keyboard Lock: captures Esc, Ctrl+W, Ctrl+T, Alt+arrows etc.
+// so every shortcut goes to the remote Chrome like a local session.
+window.goFullscreen = async function () {
+  try {
+    await document.documentElement.requestFullscreen();
+    if (navigator.keyboard && navigator.keyboard.lock) await navigator.keyboard.lock();
+  } catch (e) {}
+  if (rfb) rfb.focus();
+};
+document.addEventListener('fullscreenchange', function () {
+  if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) {
+    try { navigator.keyboard.unlock(); } catch (e) {}
+  }
+  if (rfb) rfb.focus();
+});
+
 function connect() {
   if (rfb) return;
   clearTimeout(retry);
@@ -224,9 +323,27 @@ function connect() {
     rfb.qualityLevel = 8;
     rfb.compressionLevel = 1;
     rfb.scaleViewport = fit;
-    rfb.addEventListener('connect', function () { status('connected', 'on'); if (rfb) rfb.focus(); });
+    rfb.focusOnClick = true;
+    rfb.addEventListener('connect', function () {
+      status('connected', 'on');
+      if (rfb) rfb.focus();
+      pushLocalClipboard();
+      clearInterval(clipTimer);
+      clipTimer = setInterval(pushLocalClipboard, 2000);
+    });
+    // Remote -> local: text copied inside the remote Chrome (Ctrl+C there)
+    // lands on your local clipboard.
+    rfb.addEventListener('clipboard', function (e) {
+      const t = (e.detail && e.detail.text) || '';
+      if (!t) return;
+      lastRemoteClip = t;
+      if (document.hasFocus()) {
+        navigator.clipboard.writeText(t).then(function () { clipNote('clipboard: remote → local'); }).catch(function () {});
+      }
+    });
     rfb.addEventListener('disconnect', function () {
       rfb = null;
+      clearInterval(clipTimer);
       status('disconnected - retrying...', 'err');
       retry = setTimeout(connect, 4000);
     });
@@ -239,13 +356,15 @@ function connect() {
 window.toggleScale = function () {
   fit = !fit;
   document.getElementById('screen').classList.toggle('actual', !fit);
-  if (rfb) rfb.scaleViewport = fit;
+  if (rfb) { rfb.scaleViewport = fit; rfb.focus(); }
   document.getElementById('scaleBtn').textContent = fit ? 'View: Fit' : 'View: 1:1';
 };
 window.reconnect = function () {
   if (rfb) { try { rfb.disconnect(); } catch (e) {} rfb = null; }
   connect();
 };
+// Keep keyboard focus on the remote screen, not on toolbar buttons.
+document.getElementById('screen').addEventListener('mousedown', function () { if (rfb) rfb.focus(); });
 connect();
 </script>
 </body></html>`;
