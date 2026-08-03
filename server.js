@@ -51,6 +51,80 @@ let stuckCount = 0;
 let skippedCount = 0;
 let recentSubmitted = [];     // last 5 submitted job titles
 
+// Desktop agent (v1: single agent slot). The agent runs the SAME engine on
+// the user's laptop against their own local Chrome; only logs/status/
+// metrics/frames/results cross the wire — never cookies or profile data.
+const AGENT_TOKEN = process.env.AGENT_TOKEN || "";
+let agent = null;             // { ws, name, connectedAt }
+let agentMetrics = null;      // last metrics message from the agent
+let desktopRun = false;       // the current run executes on the agent
+const watchers = new Set();   // /ws/watch sockets (watch-only live view)
+let lastFrame = null;         // latest JPEG frame for late joiners
+if (!AGENT_TOKEN) console.log("Note: AGENT_TOKEN not set - desktop agent mode disabled (cloud mode unaffected).");
+
+// Shared by the cloud onLog wrapper and the agent's log messages.
+// Formats from automation.js:
+//   "[3/50] Job Title"    -> progress + current job
+//   "  +++ SUBMITTED +++" -> submitted counter + recent list
+//   "  ! Stuck N"         -> stuck counter
+//   "  x <reason>"        -> skipped/error counter
+function ingestLog(m) {
+  logs.push(m);
+  const jm = /^\[(\d+)\/(\d+)\]\s+(.*)$/.exec(m);
+  if (jm) jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
+  if (m.includes("+++ SUBMITTED +++")) {
+    submittedCount++;
+    if (jobProgress) recentSubmitted = [jobProgress.title, ...recentSubmitted].slice(0, 5);
+  } else if (m.trim().startsWith("! Stuck")) {
+    stuckCount++;
+  } else if (m.startsWith("  x ")) {
+    skippedCount++;
+  }
+}
+
+function resetRunState(name) {
+  isRunning = true;
+  stopRequested = false;
+  setupPending = false;
+  setupClient = "";
+  setupContinueRequested = false;
+  pauseRequested = false;
+  mode = "auto";
+  browserStatus = "closed";
+  runStartedAt = Date.now();
+  runEndedAt = null;
+  jobProgress = null;
+  submittedCount = 0;
+  stuckCount = 0;
+  skippedCount = 0;
+  recentSubmitted = [];
+  logs = [];
+  currentClient = name;
+  app._lastResults = [];
+}
+
+// End-of-run bookkeeping for agent runs (mirrors the tail of the cloud path).
+function finishDesktopRun(results) {
+  if (!desktopRun) return;
+  desktopRun = false;
+  if (Array.isArray(results)) {
+    logs.push("");
+    logs.push("=== DONE ===");
+    logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
+    try { fs.writeFileSync("results_" + Date.now() + ".json", JSON.stringify(results, null, 2)); } catch (e) { console.error("results write failed:", e.message); }
+    app._lastResults = results;
+  } else {
+    app._lastResults = [];
+  }
+  isRunning = false;
+  currentClient = "";
+  stopRequested = false;
+  pauseRequested = false;
+  mode = "idle";
+  browserStatus = "closed";
+  runEndedAt = Date.now();
+}
+
 // Container memory/CPU snapshot (cgroup v2 with v1 fallbacks; all nulls on
 // Windows/local dev where cgroups don't exist).
 function cgNum(p) {
@@ -170,7 +244,7 @@ app.post("/api/login", (req, res) => {
 // Gate everything below (dashboard, all APIs, noVNC assets, uploads).
 app.use((req, res, next) => {
   if (isAuthed(req)) return next();
-  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer")) return res.status(401).send(LOGIN_PAGE);
+  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer" || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
   return res.status(401).json({ error: "Unauthorized" });
 });
 
@@ -371,6 +445,59 @@ connect();
 
 app.get("/viewer", (req, res) => res.send(VIEWER_PAGE));
 
+// --- Watch-only live view for desktop-agent runs ---
+// Streams JPEG frames of the run owner's local Chrome (CDP screencast
+// relayed through the agent). No input: the owner drives their own Chrome.
+const VIEWER_LIVE_PAGE = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Live View - AI Job Automation</title>
+<style>
+html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #1e1e2e;color:#ccc;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+#topbar b{color:#4f8fff;white-space:nowrap}
+#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#1e1e2e;color:#888;white-space:nowrap}
+#connStatus.on{background:#1a3a1a;color:#4caf50}
+#connStatus.err{background:#3a1a1a;color:#ff6666}
+#hint{color:#555;margin-left:auto;text-align:right}
+#wrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center}
+canvas{max-width:100%;max-height:100%}
+</style></head>
+<body>
+<div id="topbar">
+  <b>Desktop Run - Live View</b>
+  <span id="connStatus">connecting...</span>
+  <span id="hint">Watch-only &mdash; the run owner drives Chrome on their own computer.</span>
+</div>
+<div id="wrap"><canvas id="cv" width="1280" height="900"></canvas></div>
+<script>
+(function () {
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var statusEl = document.getElementById('connStatus');
+  function setStatus(t, c) { statusEl.textContent = t; statusEl.className = c || ''; }
+  function connect() {
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var ws = new WebSocket(proto + location.host + '/ws/watch');
+    ws.binaryType = 'blob';
+    ws.onopen = function () { setStatus('connected - waiting for frames...', 'on'); };
+    ws.onmessage = function (ev) {
+      if (typeof ev.data === 'string') return;
+      createImageBitmap(ev.data).then(function (img) {
+        if (cv.width !== img.width || cv.height !== img.height) { cv.width = img.width; cv.height = img.height; }
+        ctx.drawImage(img, 0, 0);
+        setStatus('live', 'on');
+      }).catch(function () {});
+    };
+    ws.onclose = function () { setStatus('disconnected - retrying...', 'err'); setTimeout(connect, 4000); };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+  connect();
+})();
+</script>
+</body></html>`;
+
+app.get("/viewer-live", (req, res) => res.send(VIEWER_LIVE_PAGE));
+
 // --- UI ---
 app.get("/", (req, res) => {
   res.send(`<!DOCTYPE html>
@@ -458,6 +585,7 @@ app.get("/", (req, res) => {
       <div class="form-row">
         <div class="form-group"><label>Speed</label><select id="speed"><option value="fast">Fast - max throughput</option><option value="normal" selected>Normal - balanced</option><option value="safe">Safe - slowest, most human</option></select><span class="hint">Safe adds longer random gaps between jobs</span></div>
         <div class="form-group"><label>Max Jobs</label><select id="maxJobs"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50" selected>50</option><option value="80">80</option></select></div>
+        <div class="form-group" id="runOnGroup" style="display:none"><label>Run On</label><select id="runOn"><option value="desktop" selected>My computer (agent)</option><option value="cloud">Cloud (Render)</option></select><span class="hint">Agent connected - browser can run on your own computer</span></div>
       </div>
       <div class="btn-row">
         <button class="btn btn-start" id="startBtn" onclick="startApply()">&#9654; Start Applying</button>
@@ -475,6 +603,7 @@ app.get("/", (req, res) => {
     <div class="form-section" id="opsPanel" style="display:none">
       <div class="section-title">Operations
         <span style="float:right;font-weight:400;text-transform:none;letter-spacing:0">
+          <span class="viewer-badge" id="vbAgent">agent: off</span>
           <span class="viewer-badge" id="vbBrowser">browser: closed</span>
           <span class="viewer-badge" id="vbMode">mode: idle</span>
           <span class="viewer-badge" id="vbConn">viewer: off</span>
@@ -596,8 +725,9 @@ app.get("/", (req, res) => {
       document.getElementById('clientRunning').style.display = 'block';
       document.getElementById('runningName').textContent = name;
       try {
+        const runOnSel = document.getElementById('runOnGroup').style.display !== 'none' ? f('runOn') : 'cloud';
         const r = await api('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, role, searchQuery: sq || role, location: loc, maxJobs: +mj, sources: src, speed: spd,
+          body: JSON.stringify({ name, role, searchQuery: sq || role, location: loc, maxJobs: +mj, sources: src, speed: spd, runOn: runOnSel,
             profile: {
               gender: g,
               usCitizen: uc,
@@ -691,14 +821,20 @@ app.get("/", (req, res) => {
       }
     }
 
+    let lastRunLocation = null;
     function updateOps(d) {
       const avail = !!d.viewerAvailable;
+      lastRunLocation = d.runLocation || null;
+      const agentOn = !!(d.agent && d.agent.connected);
       if (d.running) document.getElementById('opsPanel').style.display = 'block';
+      document.getElementById('runOnGroup').style.display = (agentOn && !d.running) ? '' : 'none';
       const openBtn = document.getElementById('openBtn');
-      openBtn.style.display = (avail && d.running) ? 'block' : 'none';
+      // Open Browser: available for cloud runs (VNC) and desktop runs (live view)
+      openBtn.style.display = (d.running && (avail || d.runLocation === 'desktop')) ? 'block' : 'none';
       openBtn.classList.toggle('btn-glow', d.mode === 'manual-login');
       document.getElementById('pauseBtn').style.display = (d.running && d.mode === 'auto') ? 'block' : 'none';
       document.getElementById('resumeBtn').style.display = (d.running && d.mode === 'paused') ? 'block' : 'none';
+      setBadge('vbAgent', agentOn ? 'agent: ' + (d.agent.name || 'connected') : 'agent: off', agentOn, false);
       setBadge('vbBrowser', 'browser: ' + (d.browserStatus || 'closed'), d.browserStatus === 'running', false);
       setBadge('vbMode', 'mode: ' + (d.mode === 'auto' ? 'automatic' : (d.mode === 'paused' ? 'manual' : d.mode || 'idle')), d.mode === 'auto', d.mode === 'paused' || d.mode === 'manual-login');
       setBadge('vbConn', d.viewerConnected ? 'viewer: connected' : 'viewer: off', !!d.viewerConnected, false);
@@ -744,7 +880,7 @@ app.get("/", (req, res) => {
     }
 
     function openBrowser() {
-      window.open('/viewer', '_blank');
+      window.open(lastRunLocation === 'desktop' ? '/viewer-live' : '/viewer', '_blank');
     }
 
     async function pauseAI() {
@@ -959,26 +1095,6 @@ app.post("/api/start", async (req, res) => {
   const key = clientKey(name);
   const resumeInfo = clientResumes[key] || { path: null, text: "" };
 
-  isRunning = true;
-  stopRequested = false;
-  setupPending = false;
-  setupClient = "";
-  setupContinueRequested = false;
-  pauseRequested = false;
-  mode = "auto";
-  browserStatus = "closed";
-  runStartedAt = Date.now();
-  runEndedAt = null;
-  jobProgress = null;
-  submittedCount = 0;
-  stuckCount = 0;
-  skippedCount = 0;
-  recentSubmitted = [];
-  logs = [];
-  currentClient = name;
-  app._lastResults = [];
-  res.json({ status: "started" });
-
   const client = {
     name, role,
     searchQuery: searchQuery || role,
@@ -987,6 +1103,39 @@ app.post("/api/start", async (req, res) => {
     resumePath: resumeInfo.path,
     profile: profile || {}
   };
+
+  // --- Desktop run: hand the job to the connected agent ---
+  const runOn = req.body.runOn === "desktop" ? "desktop" : "cloud";
+  if (runOn === "desktop") {
+    if (!agent) return res.status(400).json({ error: "No desktop agent connected." });
+    if (!resumeInfo.path) return res.status(400).json({ error: "Upload a resume for this client first." });
+    let resumeB64 = null, resumeName = null;
+    try {
+      resumeB64 = fs.readFileSync(resumeInfo.path).toString("base64");
+      resumeName = path.basename(resumeInfo.path);
+    } catch (e) {
+      return res.status(400).json({ error: "Could not read the uploaded resume: " + e.message });
+    }
+    resetRunState(name);
+    desktopRun = true;
+    logs.push("=== Run dispatched to desktop agent (" + (agent.name || "agent") + ") ===");
+    try {
+      agent.ws.send(JSON.stringify({
+        type: "start",
+        client,
+        cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal" },
+        resumeB64, resumeName
+      }));
+    } catch (e) {
+      finishDesktopRun(null);
+      return res.status(500).json({ error: "Failed to reach the agent: " + e.message });
+    }
+    return res.json({ status: "started", runOn: "desktop" });
+  }
+
+  // --- Cloud run: unchanged in-process execution ---
+  resetRunState(name);
+  res.json({ status: "started" });
 
   try {
     const results = await runAutomation(
@@ -1038,22 +1187,7 @@ app.post("/api/start", async (req, res) => {
         }
       },
       (m) => {
-        logs.push(m);
-        // Telemetry from the log stream (formats from automation.js):
-        //   "[3/50] Job Title"    -> progress + current job
-        //   "  +++ SUBMITTED +++" -> submitted counter + recent list
-        //   "  ! Stuck N"         -> stuck counter
-        //   "  x <reason>"        -> skipped/error counter
-        const jm = /^\[(\d+)\/(\d+)\]\s+(.*)$/.exec(m);
-        if (jm) jobProgress = { current: +jm[1], total: +jm[2], title: jm[3] };
-        if (m.includes("+++ SUBMITTED +++")) {
-          submittedCount++;
-          if (jobProgress) recentSubmitted = [jobProgress.title, ...recentSubmitted].slice(0, 5);
-        } else if (m.trim().startsWith("! Stuck")) {
-          stuckCount++;
-        } else if (m.startsWith("  x ")) {
-          skippedCount++;
-        }
+        ingestLog(m);
         if (stopRequested) throw new Error("Stopped by user");
       }
     );
@@ -1095,6 +1229,7 @@ app.post("/api/continue-automation", (req, res) => {
 app.post("/api/stop", (req, res) => {
   stopRequested = true;
   logs.push("! Stop requested — finishing current application...");
+  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
   res.json({ status: "stopping" });
 });
 
@@ -1103,6 +1238,7 @@ app.post("/api/pause", (req, res) => {
   if (!isRunning) return res.status(400).json({ error: "Not running" });
   pauseRequested = true;
   logs.push("|| Pause requested - AI will pause at the next safe point...");
+  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "pause" })); } catch {} }
   res.json({ status: "pausing" });
 });
 
@@ -1110,6 +1246,7 @@ app.post("/api/resume", (req, res) => {
   if (!isRunning) return res.status(400).json({ error: "Not running" });
   pauseRequested = false;
   logs.push("> Resume requested.");
+  if (desktopRun && agent) { try { agent.ws.send(JSON.stringify({ type: "resume" })); } catch {} }
   res.json({ status: "resuming" });
 });
 
@@ -1131,7 +1268,9 @@ app.get("/api/status", (req, res) => {
     skipped: skippedCount,
     recentSubmitted,
     runtimeSec: runStartedAt ? Math.floor(((runEndedAt || Date.now()) - runStartedAt) / 1000) : null,
-    metrics: sampleMetrics(),
+    metrics: (desktopRun && agentMetrics) ? agentMetrics : sampleMetrics(),
+    agent: { connected: !!agent, name: agent ? agent.name : null },
+    runLocation: isRunning ? (desktopRun ? "desktop" : "cloud") : null,
     results: isRunning ? null : app._lastResults || null
   });
 });
@@ -1166,6 +1305,79 @@ const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 server.on("upgrade", (req, socket, head) => {
   let pathname = "";
   try { pathname = new URL(req.url, "http://localhost").pathname; } catch {}
+
+  // --- Desktop agent connection (token-authenticated, outbound from laptop) ---
+  if (pathname === "/ws/agent") {
+    const tok = String(req.headers["x-agent-token"] || "");
+    if (!AGENT_TOKEN || !safeEqual(tok, AGENT_TOKEN)) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    socket.setNoDelay(true);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (agent) { try { agent.ws.close(); } catch {} }
+      agent = { ws, name: "agent", connectedAt: Date.now() };
+      console.log("[agent] connected");
+      ws.on("message", (data, isBinary) => {
+        if (isBinary) { // JPEG screencast frame -> relay to watchers
+          lastFrame = data;
+          for (const w of watchers) { if (w.readyState === w.OPEN) { try { w.send(data); } catch {} } }
+          return;
+        }
+        let msg;
+        try { msg = JSON.parse(data.toString()); } catch { return; }
+        if (msg.type === "hello") {
+          agent.name = String(msg.name || "agent").slice(0, 40);
+          if (watchers.size > 0) { try { ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
+        } else if (msg.type === "log") {
+          if (desktopRun && typeof msg.m === "string") ingestLog(msg.m);
+        } else if (msg.type === "state") {
+          if (desktopRun) {
+            if (msg.mode) mode = msg.mode;
+            if (msg.browserStatus) browserStatus = msg.browserStatus;
+          }
+        } else if (msg.type === "metrics") {
+          agentMetrics = msg.metrics || null;
+        } else if (msg.type === "result") {
+          finishDesktopRun(Array.isArray(msg.results) ? msg.results : []);
+        }
+      });
+      const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); else clearInterval(ping); }, 30000);
+      ws.on("close", () => {
+        clearInterval(ping);
+        if (agent && agent.ws === ws) { agent = null; agentMetrics = null; console.log("[agent] disconnected"); }
+        if (desktopRun) {
+          logs.push("Fatal error: agent disconnected");
+          finishDesktopRun(null);
+        }
+      });
+      ws.on("error", () => {});
+    });
+    return;
+  }
+
+  // --- Watch-only live view of a desktop run (dashboard users) ---
+  if (pathname === "/ws/watch") {
+    if (!isAuthed(req)) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      watchers.add(ws);
+      if (lastFrame) { try { ws.send(lastFrame); } catch {} }
+      if (watchers.size === 1 && agent) { try { agent.ws.send(JSON.stringify({ type: "screencast", on: true })); } catch {} }
+      const drop = () => {
+        watchers.delete(ws);
+        if (watchers.size === 0 && agent) { try { agent.ws.send(JSON.stringify({ type: "screencast", on: false })); } catch {} }
+      };
+      ws.on("close", drop);
+      ws.on("error", drop);
+    });
+    return;
+  }
+
   if (pathname !== "/ws/vnc") { socket.destroy(); return; }
   if (!isAuthed(req)) {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");

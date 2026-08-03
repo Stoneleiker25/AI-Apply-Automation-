@@ -74,3 +74,23 @@ Next time you run that client, it remembers the login — no sign-in needed.
 | Browser doesn't open | Make sure Chrome is installed |
 | "Set your OpenAI key" error | Check your .env file has the correct key |
 | Login keeps expiring | Sign in again when prompted |
+
+## Desktop Agent (run the browser on YOUR computer)
+
+The dashboard can drive Chrome on your own computer instead of the cloud, so
+your Indeed session, cookies, and passwords never leave your machine.
+
+1. On the server (Render dashboard → Environment): add `AGENT_TOKEN` set to a
+   long random value (e.g. output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
+2. On your computer: add to `.env` in this folder:
+   - `RENDER_URL=https://<your-app>.onrender.com`
+   - `AGENT_TOKEN=<same value as on the server>`
+   - `AGENT_NAME=<your name>` (optional)
+3. Double-click `AGENT.bat`. The dashboard shows `agent: <your name>`.
+4. Start a run with **Run On: My computer (agent)**. Chrome opens locally with
+   a dedicated automation profile (`profiles/<client>` in this folder) — sign
+   into Indeed there once and it persists on your machine.
+5. Teammates can watch (view-only) via the dashboard's **Open Browser**.
+
+Only logs, run status, metrics, results, and live-view frames are sent to the
+server. Cookies, passwords, and the Chrome profile stay local.

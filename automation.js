@@ -2588,6 +2588,9 @@ export async function runAutomation(cl, cfg, onLog){
 
   const pg = browser.pages()[0] || await browser.newPage();
   console.log("[4] Page acquired");
+  // Optional host hook (desktop agent uses it for the watch-only screencast);
+  // absent in cloud mode and standalone scripts.
+  if (_control.onPage) { try { await _control.onPage(pg); } catch (e) { console.error("onPage hook failed:", e.message); } }
 
   await pg.evaluate(() => {
     document.body.style.zoom = "90%";
