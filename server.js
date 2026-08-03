@@ -923,7 +923,12 @@ app.get("/", (req, res) => {
         blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         name = 'run-' + stamp + '.json';
       } else {
-        blob = new Blob([lastLogs.join('\r\n')], { type: 'text/plain' });
+        // NOTE: backslash escapes must be DOUBLED here. This string lives
+        // inside the server's HTML template literal, so a single-backslash
+        // newline escape gets turned into a REAL line break by the server and
+        // ships an unterminated string literal to the browser, which kills the
+        // whole dashboard script (upload, health, saved clients, start).
+        blob = new Blob([lastLogs.join('\\r\\n')], { type: 'text/plain' });
         name = 'logs-' + stamp + '.txt';
       }
       const a = document.createElement('a');
