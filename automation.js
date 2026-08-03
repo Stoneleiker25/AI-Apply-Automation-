@@ -9,6 +9,10 @@ import { logMemory, resetPeakRss } from "./memlog.js";
 config();
 
 let _ai, _rt, _rp, _pr, _cn, _speed, _candidateProfile = null;
+// Answer context: the resume is parsed once per run (_resumeCtx) and the job
+// posting once per job (_jobCtx). Both feed the EXISTING OpenAI calls so
+// answers cite real resume evidence for the actual posting.
+let _resumeCtx = null, _jobCtx = null;
 
 // Dashboard control hooks (pause/resume, mode + browser status reporting).
 // Defaults keep standalone test scripts working without a server.
@@ -499,7 +503,224 @@ async function confirmDraftSaved(wt, shotPage, log){
 }
 
 // Test-only handles (no runtime behavior change)
-export const __testables = { btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved };
+export const __testables = {
+  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved,
+  // Answer-context helpers + a setter so the real prompt path can be exercised
+  // with a real resume and a real posting. Test-only; no runtime behavior change.
+  buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
+  answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
+  aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
+  // getter: these consts are declared later in the module, so reading them
+  // eagerly here would hit the temporal dead zone at import time.
+  get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
+  __setAnswerCtx: ({ ai, resumeText, profile, jobCtx }) => {
+    if (ai) _ai = ai;
+    if (resumeText !== undefined) _rt = resumeText;
+    if (profile !== undefined) _pr = profile;
+    _candidateProfile = buildCandidateProfile(_rt, _pr || {});
+    _resumeCtx = buildResumeContext(_rt);
+    if (jobCtx !== undefined) _jobCtx = jobCtx;
+  }
+};
+
+// --- Answer context helpers -------------------------------------------------
+// These only assemble BETTER CONTEXT for the existing OpenAI calls below.
+// No new AI engine, no change to how answers are applied to the page.
+
+// Filler words carry no topic signal, so they are dropped before matching.
+const KW_STOP = new Set(("a an and are as at be by for from has have how i in is it of on or that the this to we what why with you your do does did can could will would should about tell us describe explain please yourself experience work job role position company please any all not but if then than so such been being were was am they them their there here when where which who whom whose more most other some only own same too very s t just don now").split(" "));
+function kw(text){
+  return Array.from(new Set(String(text || "").toLowerCase().match(/[a-z][a-z+#.]{1,}/g) || []))
+    .filter(w => w.length > 2 && !KW_STOP.has(w));
+}
+
+// Parsed ONCE per run from the resume already uploaded for this applicant.
+function buildResumeContext(rt){
+  const text = String(rt || "");
+  const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
+  let summary = "";
+  const h = lines.findIndex(l => /^(professional\s+summary|summary|profile|objective|about\s+me)\b/i.test(l));
+  if (h >= 0) summary = lines.slice(h + 1, h + 6).filter(l => l.length > 25).join(" ");
+  if (!summary) summary = lines.filter(l => l.length > 60).slice(0, 2).join(" ");
+  const TITLE = /\b(analyst|engineer|developer|manager|director|specialist|coordinator|administrator|consultant|technician|associate|supervisor|lead|architect|scientist|designer|accountant|representative|assistant|intern)\b/i;
+  return {
+    summary: summary.slice(0, 700),
+    jobTitles: lines.filter(l => TITLE.test(l) && l.length < 90).slice(0, 12)
+  };
+}
+
+// The posting for the job currently being applied to (scraped once per job).
+async function captureJobDescription(pg){
+  try {
+    return await pg.evaluate(() => {
+      const sels = ["#jobDescriptionText", '[id*="jobDescriptionText"]',
+        '[data-testid="jobsearch-JobComponent-description"]',
+        ".jobsearch-JobComponent-description", '[class*="jobDescription"]'];
+      for (const s of sels) {
+        const el = document.querySelector(s);
+        const t = el && (el.innerText || "").trim();
+        if (t && t.length > 80) return t.slice(0, 6000);
+      }
+      return "";
+    });
+  } catch { return ""; }
+}
+
+// Skill-like terms are worth matching wherever they appear in a posting.
+const SKILL_LEX = /\b(sql|excel|python|r|sas|tableau|power ?bi|powerpoint|word|access|vba|java|javascript|typescript|c\+\+|c#|aws|azure|gcp|snowflake|databricks|hadoop|spark|etl|erp|sap|oracle|salesforce|quickbooks|workday|jira|git|docker|kubernetes|linux|forecast\w*|budget\w*|variance|reconcil\w*|audit\w*|payroll|invoic\w*|accounts payable|accounts receivable|gaap|p&l|kpi|dashboard\w*|reporting|analytics|modeling|automation|machine learning|statistics|regression|communication|customer service|leadership|mentor\w*|supervis\w*|train\w*|collaborat\w*|problem[- ]solving|attention to detail)\b/gi;
+
+function buildJobContext(text, title, company){
+  const t = String(text || "");
+  const ctx = { title: title || "", company: company || "", requirements: [], responsibilities: [], keywords: [] };
+  const lines = t.split("\n").map(l => l.replace(/^[-•*\s]+/, "").trim()).filter(l => l.length > 15 && l.length < 300);
+  let mode = "";
+  for (const l of lines) {
+    if (/^(requirements|qualifications|what you'?ll need|skills|preferred|required|who you are)\b/i.test(l)) { mode = "req"; continue; }
+    if (/^(responsibilities|key responsibilities|what you'?ll do|what you will do|duties|the role|job duties|essential (job )?functions)\b/i.test(l)) { mode = "res"; continue; }
+    if (mode === "req" && ctx.requirements.length < 12) ctx.requirements.push(l);
+    else if (mode === "res" && ctx.responsibilities.length < 12) ctx.responsibilities.push(l);
+  }
+  if (!ctx.requirements.length)
+    ctx.requirements = lines.filter(l => /\b(experience|degree|proficien|knowledge|ability|skill|required|must have|familiar)\b/i.test(l)).slice(0, 10);
+  if (!ctx.responsibilities.length)
+    ctx.responsibilities = lines.filter(l => /\b(manage|develop|support|create|analyz|maintain|coordinat|assist|perform|build|lead|collaborat)\b/i.test(l)).slice(0, 10);
+
+  // Keywords drive resume matching, so take them from what the employer
+  // actually asks for - the requirements/responsibilities plus any skill terms
+  // anywhere in the posting. Using the whole posting pulled in company
+  // boilerplate ("join our team", "committed", "impact") and drowned out the
+  // real signal.
+  const focus = ctx.requirements.concat(ctx.responsibilities).join(" ");
+  const skills = (t.match(SKILL_LEX) || []).map(s => s.toLowerCase().trim());
+  ctx.keywords = Array.from(new Set(kw(focus || t).concat(skills))).slice(0, 80);
+  return ctx;
+}
+
+// Intelligent matching: rank resume evidence against the employer's question
+// (weighted highest) and the posting, so a SQL question gets SQL work rather
+// than every line of the resume. Unrelated resume detail is left out.
+function pickRelevantResume(question, limit){
+  const cp = _candidateProfile;
+  if (!cp) return { skills: [], lines: [] };
+  const qk = kw(question), jk = (_jobCtx && _jobCtx.keywords) || [];
+  const hits = (line, words) => { const l = String(line).toLowerCase(); let n = 0; for (const w of words) if (l.includes(w)) n++; return n; };
+  const pool = [].concat(cp.workHistory || [], cp.projects || [], cp.certifications || [], cp.education || []);
+  const seen = new Set();
+  const scored = pool
+    .filter(l => { const k = String(l).slice(0, 40); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map(l => ({ l, q: hits(l, qk), j: hits(l, jk) }));
+
+  // Lines that actually answer THIS question come first. Posting-only matches
+  // are capped, so a leadership question is not filled with SQL work just
+  // because the posting mentions SQL.
+  const cap = limit || 8;
+  const primary = scored.filter(x => x.q > 0).sort((a, b) => (b.q - a.q) || (b.j - a.j));
+  const filler = scored.filter(x => x.q === 0 && x.j > 0).sort((a, b) => b.j - a.j).slice(0, 3);
+  const lines = primary.concat(filler).slice(0, cap).map(x => x.l);
+
+  // Prefer skills the question is about; fall back to posting skills only when
+  // the question names none.
+  const qSkills = (cp.skills || []).filter(sk => qk.includes(sk));
+  const skills = (qSkills.length ? qSkills : (cp.skills || []).filter(sk => jk.includes(sk))).slice(0, 12);
+  return { skills, lines };
+}
+
+// One shared context block so every prompt below stays consistent and there is
+// no duplicated prompt-assembly code.
+function answerContext(question){
+  const rel = pickRelevantResume(question, 8);
+  const jc = _jobCtx;
+  return [
+    _resumeCtx && _resumeCtx.summary ? "RESUME SUMMARY:\n" + _resumeCtx.summary : "",
+    _resumeCtx && _resumeCtx.jobTitles.length ? "RESUME JOB TITLES: " + _resumeCtx.jobTitles.join(" | ") : "",
+    rel.skills.length ? "RELEVANT SKILLS FROM RESUME: " + rel.skills.join(", ") : "",
+    rel.lines.length ? "RELEVANT RESUME EXPERIENCE:\n" + rel.lines.join("\n") : "",
+    "FULL RESUME (reference only):\n" + String(_rt || "").slice(0, 2500),
+    jc && jc.title ? "JOB: " + jc.title + (jc.company ? " at " + jc.company : "") : "",
+    jc && jc.requirements.length ? "EMPLOYER REQUIREMENTS:\n" + jc.requirements.slice(0, 8).join("\n") : "",
+    jc && jc.responsibilities.length ? "ROLE RESPONSIBILITIES:\n" + jc.responsibilities.slice(0, 8).join("\n") : ""
+  ].filter(Boolean).join("\n\n");
+}
+
+// --- AI failure handling ----------------------------------------------------
+// Every OpenAI call goes through aiRetry: it retries a few times, logs each
+// attempt with the reason, and counts hard failures. When the AI can no longer
+// answer, apply() stops looping and enters the EXISTING Save & Close recovery
+// (saveAndCloseRecovery) rather than spinning on the same question.
+const AI_MAX_TRIES = 3;      // attempts per individual AI call
+const AI_MAX_FAILURES = 4;   // give-up threshold per job
+let _aiFails = 0, _aiLastKey = "", _aiSameKey = 0;
+
+function resetAiFailures(){ _aiFails = 0; _aiLastKey = ""; _aiSameKey = 0; }
+function aiExhausted(){ return _aiFails >= AI_MAX_FAILURES || _aiSameKey >= 3; }
+function aiFailureReason(){
+  if (_aiSameKey >= 3) return "AI stuck on the same question (" + _aiSameKey + " consecutive failures on: " + _aiLastKey.slice(0, 70) + ")";
+  return "AI failed " + _aiFails + " times (limit " + AI_MAX_FAILURES + ")";
+}
+
+async function aiRetry(label, key, fn, log){
+  const note = m => { console.log(m); if (log) log(m); };
+  let last = "";
+  for (let attempt = 1; attempt <= AI_MAX_TRIES; attempt++) {
+    try {
+      const out = await fn();
+      if (out !== null && out !== undefined && out !== "") {
+        if (attempt > 1) note("  [AI Retry] " + label + " succeeded on attempt " + attempt + "/" + AI_MAX_TRIES);
+        _aiLastKey = ""; _aiSameKey = 0;
+        return out;
+      }
+      last = "empty or unparseable AI response";
+    } catch (e) {
+      last = (e && e.status ? e.status + " " : "") + String((e && (e.code || e.message)) || e);
+    }
+    note("  [AI Retry] " + label + " attempt " + attempt + "/" + AI_MAX_TRIES + " failed: " + last.slice(0, 140));
+    if (attempt < AI_MAX_TRIES) await new Promise(r => setTimeout(r, 400 * attempt));
+  }
+  _aiFails++;
+  if (key && key === _aiLastKey) _aiSameKey++; else { _aiLastKey = key || ""; _aiSameKey = 1; }
+  note("  [AI Retry] " + label + " gave up after " + AI_MAX_TRIES + " attempts (" + last.slice(0, 140) +
+       ") - AI failure " + _aiFails + "/" + AI_MAX_FAILURES);
+  return null;
+}
+
+const TRUTH_RULES = `- Use ONLY facts supported by the resume below.
+- NEVER invent employers, job titles, dates, degrees, certifications, technologies, projects, metrics or years of experience.
+- If the posting asks for something the resume does not support, do not claim it - describe the closest genuine experience instead.
+- Prefer the resume experience most relevant to the question and to the posting.`;
+
+// Free-text / essay answers ("Describe your experience...", "Why are you
+// qualified?"). These fields previously received the literal string "N/A".
+async function aiFreeTextAnswer(question, opts){
+  opts = opts || {};
+  if (!_ai || !question) return "";
+  const words = opts.maxWords || 90;
+  const sys = `You are the job applicant answering an employer's application question, in first person.
+${TRUTH_RULES}
+- Write plain first-person prose: no markdown, no bullet points, no greeting, no sign-off.
+- Keep it under ${words} words.`;
+  const out = await aiRetry("free-text answer", question, async () => {
+    const r = await _ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: sys },
+        { role: "user", content: answerContext(question) + "\n\nEMPLOYER QUESTION: " + question + "\n\nAnswer truthfully using the resume." }
+      ],
+      temperature: 0.3,
+      max_tokens: 300
+    });
+    return (r.choices[0].message.content || "").trim();
+  }, opts.log);
+  if (out) console.log('[aiFreeText] Q: "' + String(question).slice(0, 70) + '" -> ' + out.slice(0, 90));
+  return out || "";
+}
+
+// A label is worth sending to the model only if it reads like a real question
+// rather than a plain field name ("Middle initial", "Zip").
+function looksLikeQuestion(s){
+  const t = String(s || "").trim();
+  if (t.length < 12) return false;
+  return /\?/.test(t) || /^(describe|why|how|what|tell|explain|share|do you|are you|have you|please)\b/i.test(t) || t.split(/\s+/).length >= 6;
+}
 
 async function coverMsg(name, role, title, co){
   try {
@@ -516,8 +737,9 @@ Rules:
 - Explain why the applicant is interested in this position.
 - Mention relevant experience from the resume.
 - Connect the applicant's skills to the role.
+- Reference what THIS employer asks for, when the resume genuinely supports it.
 - Sound confident, professional, and human.
-- Never invent experience or qualifications.
+${TRUTH_RULES}
 - Use proper grammar.
 - Write 3-4 sentences.
 - Keep the response under 60 words.`
@@ -536,8 +758,7 @@ ${co}
 Background:
 ${role}
 
-Resume:
-${(_rt || "").substring(0,3000)}
+${answerContext(title + " " + role)}
 
 Question:
 What stood out about this job and why would you thrive here?`
@@ -1254,7 +1475,7 @@ async function attemptToResolveValidationError(wt, errorSnippets, profile, log) 
 
 async function aiGetExperienceYears(questionText){
   if (!_rt) return "3";
-  try {
+  const raw = await aiRetry("experience years", questionText, async () => {
     const r = await _ai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
@@ -1286,11 +1507,11 @@ Reply ONLY with one integer.`
         }
       ]
     });
-    const num = parseInt(r.choices[0].message.content.trim());
-    return isNaN(num) ? "3" : String(num);
-  } catch {
-    return "3";
-  }
+    const num = parseInt((r.choices[0].message.content || "").trim());
+    // Non-numeric is an invalid AI response - let aiRetry retry it.
+    return isNaN(num) ? "" : String(num);
+  }, null);
+  return raw || "3";
 }
 
 async function aiPickOption(question, options, previousContext = null){
@@ -1322,6 +1543,8 @@ Resume Content:
 ${resumeContext}
 ${historicalContext}
 
+${answerContext(question)}
+
 Question: ${question}
 
 Available Options:
@@ -1330,18 +1553,21 @@ ${options.map((o, i) => `${i}: ${o}`).join('\n')}
 Based on the candidate's profile and resume ONLY, which option number (0-${options.length - 1}) is most truthful?
 Reply with ONLY the number.`;
 
-    const r = await _ai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt }
-      ],
-      temperature: 0.3,
-      max_tokens: 50
+    const _raw = await aiRetry("option pick", question, async () => {
+      const r = await _ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt }
+        ],
+        temperature: 0.3,
+        max_tokens: 50
+      });
+      const raw = (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content || '').trim();
+      // A non-numeric reply is an invalid AI response - let aiRetry retry it.
+      return (raw && !isNaN(parseInt(raw))) ? raw : "";
     });
-
-    const _raw = (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content || '').trim();
-    if (!_raw) { console.error('[aiPick] Empty OpenAI response'); return _C(); }
+    if (!_raw) return _C();
     const n = parseInt(_raw);
     if (isNaN(n)) { console.error('[aiPick] Non-numeric response:', _raw.slice(0, 80)); return _C(); }
     return Math.min(Math.max(0, n), options.length - 1);
@@ -1962,8 +2188,15 @@ async function fillForm(t, clientName, profile, log) {
         ? now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0")
         : String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0") + "/" + now.getFullYear();
     }
-    else if (inp.required)
-      val = "N/A";
+    else if (inp.required) {
+      // A required free-text question used to be answered with the literal
+      // "N/A". Answer it from the resume + posting instead; anything that is
+      // not question-like (plain field names, numbers) keeps the old value.
+      const qLabel = (inp.label || inp.placeholder || "").replace(/\*/g, "").trim();
+      val = (inp.type !== "number" && looksLikeQuestion(qLabel))
+        ? ((await aiFreeTextAnswer(qLabel, { maxWords: 45 })) || "N/A")
+        : "N/A";
+    }
     else
       continue;
 
@@ -2026,9 +2259,15 @@ async function fillForm(t, clientName, profile, log) {
 
   for (const ta of formData.textareas) {
     try {
+      // Essay boxes carry their question in ta.context. Answer THAT question
+      // from the resume + posting; fall back to the generic cover message only
+      // when the box has no question text (e.g. a bare "Cover letter" editor).
+      const taQ = (ta.context || "").replace(/\s+/g, " ").trim();
+      const answer = looksLikeQuestion(taQ) ? await aiFreeTextAnswer(taQ, { maxWords: 90 }) : "";
+
       if (ta.rte && ta.autoId) {
         try {
-          const cover = await coverMsg(profile.name || clientName, profile.currentTitle || profile.role || "", profile.targetTitle || "", profile.company || "");
+          const cover = answer || await coverMsg(profile.name || clientName, profile.currentTitle || profile.role || "", profile.targetTitle || "", profile.company || "");
           await t.evaluate(({ autoId, text }) => {
             const el = document.querySelector('[data-auto-rte="' + autoId + '"]') || document.getElementById(autoId);
             if (!el) return;
@@ -2041,15 +2280,17 @@ async function fillForm(t, clientName, profile, log) {
         } catch {}
       }
 
+      // Plain textareas previously always received the literal "N/A".
+      const text = answer || "N/A";
       if (ta.id) {
         const el = t.locator('#' + esc(ta.id));
-        if ((await el.count()) > 0) { await el.fill("N/A"); continue; }
+        if ((await el.count()) > 0) { await el.fill(text); continue; }
       }
-      await t.evaluate(({ id }) => {
+      await t.evaluate(({ id, text }) => {
         const el = document.getElementById(id); if (!el) return;
         const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-        nativeSet.call(el, "N/A"); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-      }, { id: ta.id });
+        nativeSet.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, { id: ta.id, text });
     } catch {}
   }
 
@@ -2474,6 +2715,8 @@ export async function runAutomation(cl, cfg, onLog){
   cl.profile = _pr;
   _speed = SPEEDS[cfg.speed] || SPEEDS.normal;
   _candidateProfile = buildCandidateProfile(_rt, _pr);
+  _resumeCtx = buildResumeContext(_rt); // parsed once per run, reused for every question
+  _jobCtx = null;
 
   const st = cl.searchQuery || cl.role;
   if (!cl.name || !st || !_rp) {
@@ -2633,6 +2876,85 @@ export async function runAutomation(cl, cfg, onLog){
   }
 }
 
+// The Save & Close recovery, unchanged - lifted out of the submit branch so the
+// AI-failure path can reuse the SAME workflow instead of duplicating it:
+// find Save and close -> click it -> wait for the Save dialog -> click the blue
+// Save -> verify with confirmDraftSaved() -> only then continue to the next job.
+async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
+  stage = stage || 'Submit';
+  try {
+    const dir = path.join(process.cwd(), 'screenshots');
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+    const fname = path.join(dir, (properName(cl.name) || 'app') + '-' + Date.now() + '.png');
+    await (at || wt).screenshot({ path: fname }).catch(() => {});
+    await wt.evaluate(() => window.scrollTo(0,0)).catch(()=>{});
+  } catch {}
+
+  log("  [Save Recovery] Attempting to save application...");
+  log("  Searching for Save and Close...");
+
+  // Try to find and click a Save/Save & Close button
+  const recoveryActions = ["Save", "Save Draft", "Save and Close", "Save & Close", "Close", "Exit", "Save draft"];
+  let saveClicked = false;
+  let actionTaken = null;
+
+  for (const act of recoveryActions) {
+    try {
+      const res = await btn(wt, [act, act + ' application', act + ' draft']).catch(()=>null);
+      if (res) {
+        saveClicked = true;
+        actionTaken = act;
+        log("  Found " + act + ".");
+        log("  Clicking " + act + "...");
+        break;
+      }
+      const res2 = await btn(mp, [act, act + ' application', act + ' draft']).catch(()=>null);
+      if (res2) {
+        saveClicked = true;
+        actionTaken = res2;
+        log("  Found " + res2 + ".");
+        log("  Clicking " + res2 + "...");
+        break;
+      }
+    } catch {}
+  }
+
+  if (saveClicked) {
+    // Real verification: watch for Indeed's "Save application progress
+    // before you exit" dialog, click Save (never "Don't save"), and only
+    // report success once the dialog is confirmed gone or the tab closed.
+    // This is the same verifier already proven in the loop-recovery path
+    // above (confirmDraftSaved) - it does not assume success from a click.
+    log("  Waiting for Save dialog...");
+    const draftConfirmed = await confirmDraftSaved(wt, at || mp, log);
+
+    if (draftConfirmed) {
+      log("  + ✅ Draft successfully saved.");
+      log("  Continuing to next job.");
+      r.status = 'validation_saved';
+      logValidationFailure(log, r.company || job.company || '', stage, 'Application saved for manual completion', actionTaken);
+    } else {
+      log("  [Save Recovery] ! Draft save not confirmed - keeping browser open, stopping recovery for this job.");
+      r.status = 'validation_saved_unconfirmed';
+      logValidationFailure(log, r.company || job.company || '', stage, 'Save clicked but draft save not confirmed', actionTaken);
+    }
+  } else {
+    // Fallback: no Save button found, try to close
+    log("  [Save Recovery] ! No Save button found - attempting to close application");
+    try {
+      if (at) {
+        await at.close().catch(()=>{});
+        r.status = 'validation_abandoned_tab_closed';
+      } else {
+        const cb = mp.locator('[aria-label="close"],[aria-label="Close"]').first();
+        if ((await cb.count())>0) await cb.click().catch(()=>{});
+        r.status = 'validation_abandoned_closed';
+      }
+    } catch {}
+    logValidationFailure(log, r.company || job.company || '', stage, 'Retries exhausted; no save button found', 'N/A');
+  }
+}
+
 async function apply(mp, job, cl, log){
   const r = { client: cl.name, jobTitle: job.title, url: job.url, source: job.source || "", status: "unknown", timestamp: new Date().toISOString() };
   try {
@@ -2641,6 +2963,10 @@ async function apply(mp, job, cl, log){
     const co = await getCo(mp); r.company = co; log("  at " + co);
 
     if (!(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
+
+    // Capture this posting once, for answer context only (no flow change).
+    _jobCtx = buildJobContext(await captureJobDescription(mp), job.title, co);
+    resetAiFailures();
 
     await scrollAll(mp);
     let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
@@ -2822,77 +3148,7 @@ async function apply(mp, job, cl, log){
         }
 
         if (!succeeded) {
-          try {
-            const dir = path.join(process.cwd(), 'screenshots');
-            try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-            const fname = path.join(dir, (properName(cl.name) || 'app') + '-' + Date.now() + '.png');
-            await (at || wt).screenshot({ path: fname }).catch(() => {});
-            await wt.evaluate(() => window.scrollTo(0,0)).catch(()=>{});
-          } catch {}
-
-          log("  [Save Recovery] Attempting to save application...");
-          log("  Searching for Save and Close...");
-
-          // Try to find and click a Save/Save & Close button
-          const recoveryActions = ["Save", "Save Draft", "Save and Close", "Save & Close", "Close", "Exit", "Save draft"];
-          let saveClicked = false;
-          let actionTaken = null;
-
-          for (const act of recoveryActions) {
-            try {
-              const res = await btn(wt, [act, act + ' application', act + ' draft']).catch(()=>null);
-              if (res) {
-                saveClicked = true;
-                actionTaken = act;
-                log("  Found " + act + ".");
-                log("  Clicking " + act + "...");
-                break;
-              }
-              const res2 = await btn(mp, [act, act + ' application', act + ' draft']).catch(()=>null);
-              if (res2) {
-                saveClicked = true;
-                actionTaken = res2;
-                log("  Found " + res2 + ".");
-                log("  Clicking " + res2 + "...");
-                break;
-              }
-            } catch {}
-          }
-
-          if (saveClicked) {
-            // Real verification: watch for Indeed's "Save application progress
-            // before you exit" dialog, click Save (never "Don't save"), and only
-            // report success once the dialog is confirmed gone or the tab closed.
-            // This is the same verifier already proven in the loop-recovery path
-            // above (confirmDraftSaved) - it does not assume success from a click.
-            log("  Waiting for Save dialog...");
-            const draftConfirmed = await confirmDraftSaved(wt, at || mp, log);
-
-            if (draftConfirmed) {
-              log("  + ✅ Draft successfully saved.");
-              log("  Continuing to next job.");
-              r.status = 'validation_saved';
-              logValidationFailure(log, r.company || job.company || '', 'Submit', 'Application saved for manual completion', actionTaken);
-            } else {
-              log("  [Save Recovery] ! Draft save not confirmed - keeping browser open, stopping recovery for this job.");
-              r.status = 'validation_saved_unconfirmed';
-              logValidationFailure(log, r.company || job.company || '', 'Submit', 'Save clicked but draft save not confirmed', actionTaken);
-            }
-          } else {
-            // Fallback: no Save button found, try to close
-            log("  [Save Recovery] ! No Save button found - attempting to close application");
-            try {
-              if (at) {
-                await at.close().catch(()=>{});
-                r.status = 'validation_abandoned_tab_closed';
-              } else {
-                const cb = mp.locator('[aria-label="close"],[aria-label="Close"]').first();
-                if ((await cb.count())>0) await cb.click().catch(()=>{});
-                r.status = 'validation_abandoned_closed';
-              }
-            } catch {}
-            logValidationFailure(log, r.company || job.company || '', 'Submit', 'Retries exhausted; no save button found', 'N/A');
-          }
+          await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'Submit');
           break;
 
         }
@@ -2914,6 +3170,17 @@ async function apply(mp, job, cl, log){
       }
 
       await fillForm(wt, cl.name, cl.profile || {}, log);
+
+      // AI failure recovery: each AI call already retried AI_MAX_TRIES times and
+      // logged why it failed. Once the per-job limit is hit (or the AI is stuck
+      // on the same question), stop looping and hand off to the EXISTING
+      // Save & Close recovery instead of spinning until the step budget runs out.
+      if (aiExhausted()) {
+        log("  ! " + aiFailureReason() + " - cannot complete this application with AI.");
+        logValidationFailure(log, r.company || job.company || '', 'AI', aiFailureReason(), cur);
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'AI');
+        break;
+      }
 
       try {
         const tas = wt.locator("textarea");
