@@ -2995,8 +2995,14 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
   log("  [Save Recovery] Attempting to save application...");
   log("  Searching for Save and Close...");
 
-  // Try to find and click a Save/Save & Close button
-  const recoveryActions = ["Save", "Save Draft", "Save and Close", "Save & Close", "Close", "Exit", "Save draft"];
+  // Only genuinely save-capable controls belong here. "Close" and "Exit" used to
+  // be in this list, but they DISCARD progress - and on SimplyHired-sourced
+  // SmartApply, which offers no "Save and close" at all (verified across 5
+  // employers / 10 form pages: only "Exit"), the list fell through to "Exit"
+  // and the run then reported a draft that was never saved. If nothing here
+  // matches, the flow does not support draft saving and we abandon cleanly
+  // instead of claiming success.
+  const recoveryActions = ["Save", "Save Draft", "Save and Close", "Save & Close", "Save draft"];
   let saveClicked = false;
   let actionTaken = null;
 
@@ -3041,19 +3047,27 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
       logValidationFailure(log, r.company || job.company || '', stage, 'Save clicked but draft save not confirmed', actionTaken);
     }
   } else {
-    // Fallback: no Save button found, try to close
-    log("  [Save Recovery] ! No Save button found - attempting to close application");
+    // No save-capable control on this page: this SmartApply flow does not
+    // support saving a draft (SimplyHired-sourced applications behave this
+    // way - they only offer "Exit"). Say so plainly, abandon cleanly, and let
+    // the run continue to the next job. Never report a draft as saved.
+    log("  ! This SmartApply flow does not offer draft saving (no Save / Save and close) - abandoning this application cleanly.");
     try {
       if (at) {
         await at.close().catch(()=>{});
-        r.status = 'validation_abandoned_tab_closed';
+        r.status = 'abandoned_no_draft_support';
       } else {
-        const cb = mp.locator('[aria-label="close"],[aria-label="Close"]').first();
-        if ((await cb.count())>0) await cb.click().catch(()=>{});
-        r.status = 'validation_abandoned_closed';
+        // Same tab (SimplyHired lands here): leave the form via Exit/close so
+        // the next job starts from a clean page.
+        if (!(await btn(wt, ["Exit"]).catch(() => null))) {
+          const cb = mp.locator('[aria-label="close"],[aria-label="Close"]').first();
+          if ((await cb.count())>0) await cb.click().catch(()=>{});
+        }
+        r.status = 'abandoned_no_draft_support';
       }
     } catch {}
-    logValidationFailure(log, r.company || job.company || '', stage, 'Retries exhausted; no save button found', 'N/A');
+    log("  + Continuing to the next job.");
+    logValidationFailure(log, r.company || job.company || '', stage, 'SmartApply flow offers no draft saving; abandoned cleanly', 'N/A');
   }
 }
 
@@ -3290,12 +3304,12 @@ async function apply(mp, job, cl, log){
       // mark it for manual completion, and move straight on to the next job.
       // The user finishes these few from Indeed's Saved Applications list.
       if (aiExhausted()) {
-        log("  ! " + aiFailureReason() + " - saving this application for you to finish later.");
+        log("  ! " + aiFailureReason() + " - stopping retries for this application.");
         logValidationFailure(log, r.company || job.company || '', 'AI', aiFailureReason(), cur);
         await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'AI');
         if (r.status === 'validation_saved') {
           r.status = 'saved_for_manual_completion';
-          log("  + Saved for Manual Completion - continuing to the next job.");
+          log("  + Saved for Manual Completion - finish it later from your Saved Applications. Continuing to the next job.");
         }
         break;
       }
