@@ -169,50 +169,190 @@ async function isNav(el){
   try { return await el.evaluate((e, sel) => !!e.closest(sel), NAV_SEL); } catch { return false; }
 }
 
-async function tryClick(t, sel, force){
-  const loc = t.locator(sel);
+// Words that mark a candidate as the WRONG button when the caller didn't ask
+// for them: has-text("Save") would otherwise happily click "Don't save" in
+// Indeed's "Save application progress before you exit" dialog.
+const BTN_DENY = /don['’]?t|do not|cancel|go back|report|delete|remove|withdraw/i;
+function deniedMismatch(candidateText, wantedText){
+  return BTN_DENY.test(candidateText || "") && !BTN_DENY.test(wantedText || "");
+}
+
+// Click one element with a recovery ladder. The first attempt is a normal
+// Playwright click, which itself verifies visible / enabled / not covered by
+// another element; each later rung relaxes one constraint.
+async function clickWithRecovery(t, el, label){
+  const name = label || "(button)";
+  const short = e => String((e && e.message) || e).split("\n")[0];
+  try {
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    await el.click({ timeout: 4000 });
+    return true;
+  } catch (e) { console.log('[btn] normal click failed on "' + name + '": ' + short(e)); }
+  try { // retry after re-scrolling (lazy layout shifts)
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    await el.click({ timeout: 2500 });
+    return true;
+  } catch (e) { console.log('[btn] retry-after-scroll failed on "' + name + '": ' + short(e)); }
+  try { // JavaScript click: delivered directly to the element, so an overlay
+        // covering it cannot swallow the event (unlike force/mouse clicks)
+    const ok = await el.evaluate(e => { e.click(); return true; }).catch(() => false);
+    if (ok) { console.log('[btn] JS click used on "' + name + '"'); return true; }
+    console.log('[btn] JS click failed on "' + name + '"');
+  } catch (e) { console.log('[btn] JS click failed on "' + name + '": ' + short(e)); }
+  try { // force: skip Playwright's covered-by-another-element check
+    await el.click({ force: true, timeout: 2500 });
+    return true;
+  } catch (e) { console.log('[btn] force click failed on "' + name + '": ' + short(e)); }
+  try { // raw mouse move + click at the element center
+    const pageObj = t.mouse ? t : (typeof t.page === "function" ? t.page() : null);
+    const box = await el.boundingBox();
+    if (pageObj && pageObj.mouse && box) {
+      await pageObj.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await pageObj.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      console.log('[btn] mouse click used on "' + name + '"');
+      return true;
+    }
+  } catch (e) { console.log('[btn] mouse click failed on "' + name + '": ' + short(e)); }
+  return false;
+}
+
+async function tryClick(t, sel, force, want){
+  const loc = typeof sel === "string" ? t.locator(sel) : sel;
   let n = 0;
   try { n = await loc.count(); } catch { return false; }
   for (let i = 0; i < Math.min(n, 8); i++) {
     const el = loc.nth(i);
     try {
       if (await isNav(el)) continue;
-      if (!force && !(await el.isVisible({timeout:300}).catch(()=>false))) continue;
-      await el.scrollIntoViewIfNeeded().catch(()=>{});
-      await el.click(force ? {force:true} : {});
-      return true;
+      const txt = ((await el.textContent().catch(() => "")) ||
+                   (await el.getAttribute("value").catch(() => "")) ||
+                   (await el.getAttribute("aria-label").catch(() => "")) || "").trim();
+      if (deniedMismatch(txt, want)) continue;
+      const visible = await el.isVisible({ timeout: 300 }).catch(() => false);
+      if (!force && !visible) continue;
+      const enabled = await el.isEnabled({ timeout: 300 }).catch(() => true);
+      if (!enabled) { console.log('[btn] skipping disabled "' + (txt || String(sel)) + '"'); continue; }
+      console.log('[btn] Found button: "' + (txt || String(sel)) + '" | visible: ' + (visible ? "YES" : "no(force)") + ' | enabled: YES | clicking...');
+      if (await clickWithRecovery(t, el, txt || want)) return true;
     } catch {}
   }
   return false;
 }
 
-async function btn(t, texts){
-  for (const x of texts) if (await tryClick(t, 'button:has-text("' + x + '")', false)) return x;
-  for (const x of texts) if (await tryClick(t, '[role="button"]:has-text("' + x + '")', false)) return x;
-  for (const x of texts) if (await tryClick(t, 'a:has-text("' + x + '")', false)) return x;
+// Last-ditch fallback (opt-in via btn opts): Indeed wizard pages usually have
+// exactly ONE big primary (blue) action button. If every text-based layer
+// missed and exactly one visible, enabled, primary-styled, non-deny action
+// button exists in the active dialog (or main content), click it. Never
+// replaces the text layers - it only runs after all of them failed.
+async function clickSolePrimaryButton(t, note){
+  try {
+    const info = await t.evaluate(({ navSel, denySrc }) => {
+      const deny = new RegExp(denySrc, "i");
+      const lum = c => { const m = (c || "").match(/[\d.]+/g); if (!m || m.length < 3) return null; if (m.length > 3 && parseFloat(m[3]) === 0) return null; return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255; };
+      const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 40 && r.height > 20 && s.visibility !== "hidden" && s.display !== "none"; };
+      // An open dialog (e.g. "Save application progress before you exit")
+      // takes priority over the page behind it.
+      const dlg = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]'))
+        .find(d => { const s = getComputedStyle(d); return s.display !== "none" && s.visibility !== "hidden" && d.getBoundingClientRect().width > 0; });
+      const scope = dlg || document.querySelector('main, [role="main"]') || document.body;
+      document.querySelectorAll("[data-auto-univ-cta]").forEach(e => e.removeAttribute("data-auto-univ-cta"));
+      const cands = [];
+      for (const el of scope.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')) {
+        if (el.closest(navSel)) continue;
+        if (!vis(el)) continue;
+        if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+        const text = (el.innerText || el.value || el.getAttribute("aria-label") || "").trim();
+        if (!text || text.length > 40) continue;
+        if (deny.test(text)) continue;
+        // primary styling = saturated/dark background (Indeed blue #2557a7)
+        let bg = null, node = el;
+        for (let d = 0; d < 3 && node; d++, node = node.parentElement) { const l = lum(getComputedStyle(node).backgroundColor); if (l != null) { bg = l; break; } }
+        if (bg == null || bg > 0.6) continue;
+        cands.push({ el, text });
+      }
+      if (cands.length !== 1) return { count: cands.length };
+      cands[0].el.setAttribute("data-auto-univ-cta", "1");
+      cands[0].el.scrollIntoView({ block: "center" });
+      return { count: 1, text: cands[0].text };
+    }, { navSel: NAV_SEL, denySrc: BTN_DENY.source });
+    if (!info || info.count !== 1) return null;
+    note('  [Button] Fallback: single primary action "' + info.text + '" - clicking...');
+    const el = t.locator('[data-auto-univ-cta="1"]').first();
+    if (await clickWithRecovery(t, el, info.text)) return info.text;
+  } catch {}
+  return null;
+}
+
+async function btn(t, texts, opts){
+  opts = opts || {};
+  const note = m => { console.log(m); if (opts.log) opts.log(m); };
+  const done = x => { note('  [Button] Clicked "' + x + '"'); return x; };
+  if (opts.log) note('  [Button] Searching: ' + texts.join(" / "));
+
+  // --- existing layers, unchanged order: these already work ---
+  for (const x of texts) if (await tryClick(t, 'button:has-text("' + x + '")', false, x)) return done(x);
+  for (const x of texts) if (await tryClick(t, '[role="button"]:has-text("' + x + '")', false, x)) return done(x);
+  for (const x of texts) if (await tryClick(t, 'a:has-text("' + x + '")', false, x)) return done(x);
+
+  // --- new fallback layers (only reached when the above found nothing) ---
+  // Accessible name (covers aria-label, nested spans, input values)
+  for (const x of texts) {
+    try {
+      const rx = new RegExp(x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      if (await tryClick(t, t.getByRole("button", { name: rx }), false, x)) return done(x);
+    } catch {}
+  }
+  // submit/button inputs and button-ish elements by aria-label / title /
+  // data-testid / data-test
+  for (const x of texts) {
+    const sels = [
+      'input[type="submit"][value*="' + x + '" i], input[type="button"][value*="' + x + '" i]',
+      'button[aria-label*="' + x + '" i], [role="button"][aria-label*="' + x + '" i]',
+      'button[title*="' + x + '" i], [role="button"][title*="' + x + '" i]'
+    ];
+    const slug = x.toLowerCase().split(/\s+/)[0];
+    if (slug.length >= 4) {
+      sels.push('button[data-testid*="' + slug + '" i], [role="button"][data-testid*="' + slug + '" i]');
+      sels.push('button[data-test*="' + slug + '" i], [role="button"][data-test*="' + slug + '" i]');
+    }
+    for (const s of sels) if (await tryClick(t, s, false, x)) return done(x);
+  }
 
   await scrollAll(t);
 
-  for (const x of texts) if (await tryClick(t, 'button:has-text("' + x + '")', true)) return x;
-  for (const x of texts) if (await tryClick(t, 'a:has-text("' + x + '")', true)) return x;
+  // --- existing forced layers, unchanged ---
+  for (const x of texts) if (await tryClick(t, 'button:has-text("' + x + '")', true, x)) return done(x);
+  for (const x of texts) if (await tryClick(t, 'a:has-text("' + x + '")', true, x)) return done(x);
 
+  // --- existing JS-evaluate layer (plus the deny guard) ---
   for (const x of texts) {
     try {
-      const ok = await t.evaluate(({txt, navSel}) => {
+      const ok = await t.evaluate(({txt, navSel, denySrc}) => {
+        const deny = new RegExp(denySrc, "i");
         for (const e of document.querySelectorAll("button,a,[role=button]")) {
           if (!e.textContent.toLowerCase().includes(txt.toLowerCase())) continue;
           if (e.closest(navSel)) continue;
+          if (deny.test(e.textContent) && !deny.test(txt)) continue;
           e.scrollIntoView({block:"center"});
           e.click();
           return true;
         }
         return false;
-      }, {txt: x, navSel: NAV_SEL});
-      if (ok) return x;
+      }, {txt: x, navSel: NAV_SEL, denySrc: BTN_DENY.source});
+      if (ok) return done(x);
     } catch {}
+  }
+
+  // --- new opt-in fallback: the page's single primary blue action button ---
+  if (opts.fallbackPrimary) {
+    const hit = await clickSolePrimaryButton(t, note);
+    if (hit) return hit;
   }
   return null;
 }
+
+// Test-only handles (no runtime behavior change)
+export const __testables = { btn, tryClick, clickWithRecovery, clickSolePrimaryButton };
 
 async function coverMsg(name, role, title, co){
   try {
@@ -2437,7 +2577,7 @@ async function apply(mp, job, cl, log){
     if (!(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
 
     await scrollAll(mp);
-    let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"]);
+    let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
     if (!ac) { for (const s of ["#indeedApplyButton", ".jobsearch-IndeedApplyButton"]) { try { const b = mp.locator(s).first(); if ((await b.count()) > 0) { await b.click({ force: true }); ac = "Apply"; break; } } catch {} } }
     if (!ac) { r.status = "no_apply_button"; log("  x No button"); return r; }
     log("  + Apply");
@@ -2718,7 +2858,7 @@ async function apply(mp, job, cl, log){
         break;
       }
 
-      const rev = await btn(wt, ["Review your application", "Review details", "Review", "Continue to review", "Preview"]);
+      const rev = await btn(wt, ["Review your application", "Review details", "Review", "Continue to review", "Preview"], { fallbackPrimary: true });
       if (rev) {
         log("  -> " + rev);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
@@ -2734,7 +2874,7 @@ async function apply(mp, job, cl, log){
         continue;
       }
 
-      let cont = await btn(wt, ["Continue", "Next", "Save and continue"]);
+      let cont = await btn(wt, ["Continue", "Next", "Save and continue"], { fallbackPrimary: true });
       if (cont) {
         log("  -> " + cont);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
