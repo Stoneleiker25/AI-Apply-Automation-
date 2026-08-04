@@ -2587,6 +2587,13 @@ async function scrape(p){ for (const s of JSELS) { try { await p.waitForSelector
 
 async function getSH(p, st, loc, mx, log){
   const all = [], seen = new Set(), q = encodeURIComponent(st), l = encodeURIComponent(loc); log("  SimplyHired...");
+  // Start on the SimplyHired home page and search from there. The run stays
+  // entirely on SimplyHired until a Quick Apply hands off to SmartApply, and
+  // arriving via the home page is what a person actually does.
+  try {
+    await p.goto("https://www.simplyhired.com/", { timeout: T, waitUntil: "domcontentloaded" });
+    await p.waitForTimeout(1200);
+  } catch {}
   for (let pg = 1; pg <= Math.ceil(mx / 15) + 1 && all.length < mx; pg++) {
     try {
       await p.goto("https://www.simplyhired.com/search?q=" + q + "&l=" + l + "&pn=" + pg, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
