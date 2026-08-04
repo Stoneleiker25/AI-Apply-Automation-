@@ -13,6 +13,9 @@ let _ai, _rt, _rp, _pr, _cn, _speed, _candidateProfile = null;
 // posting once per job (_jobCtx). Both feed the EXISTING OpenAI calls so
 // answers cite real resume evidence for the actual posting.
 let _resumeCtx = null, _jobCtx = null;
+// True once this run has a confirmed Indeed session. A SimplyHired-only run
+// starts false and establishes it lazily, the first time a Quick Apply needs it.
+let _indeedSessionOk = false;
 
 // Dashboard control hooks (pause/resume, mode + browser status reporting).
 // Defaults keep standalone test scripts working without a server.
@@ -2934,6 +2937,7 @@ export async function runAutomation(cl, cfg, onLog){
   _candidateProfile = buildCandidateProfile(_rt, _pr);
   _resumeCtx = buildResumeContext(_rt); // parsed once per run, reused for every question
   _jobCtx = null;
+  _indeedSessionOk = false;
 
   const st = cl.searchQuery || cl.role;
   if (!cl.name || !st || !_rp) {
@@ -3011,34 +3015,45 @@ export async function runAutomation(cl, cfg, onLog){
   }).catch(() => {});
 
   try {
-    // Open My Jobs and let any saved session in the persistent profile load
-    // naturally. Never visit secure.indeed.com directly on startup; if the
-    // session is invalid, Indeed itself redirects to its sign-in flow and
-    // waitForLogin takes over.
     log(isFirst ? "New profile for " + properName(cl.name) : "Saved session for " + properName(cl.name));
-    const url = "https://myjobs.indeed.com";
-    log("[5] About to navigate");
-    log("URL:", url);
-    log("[6] page.goto started");
-    console.log("Navigating to:", url);
-    await pg.goto(url, {
-      timeout: T,
-      waitUntil: "domcontentloaded"
-    });
-    console.log("Navigation finished:", await pg.url());
-    log("[7] page.goto completed");
 
-    await pg.waitForTimeout(3000); // let auth redirects settle
+    // Indeed's own search and apply flow need a live session up front. A
+    // SimplyHired-only run does not: its search is public, and the session is
+    // only required once a Quick Apply hands off to smartapply.indeed.com. So
+    // defer the check to that moment - apply() signs in there and resumes the
+    // very same Quick Apply. Saves a needless Indeed visit before searching.
+    if (src.includes("indeed")) {
+      // Open My Jobs and let any saved session in the persistent profile load
+      // naturally. Never visit secure.indeed.com directly on startup; if the
+      // session is invalid, Indeed itself redirects to its sign-in flow and
+      // waitForLogin takes over.
+      const url = "https://myjobs.indeed.com";
+      log("[5] About to navigate");
+      log("URL:", url);
+      log("[6] page.goto started");
+      console.log("Navigating to:", url);
+      await pg.goto(url, {
+        timeout: T,
+        waitUntil: "domcontentloaded"
+      });
+      console.log("Navigation finished:", await pg.url());
+      log("[7] page.goto completed");
 
-    await logSessionDiagnostics(pg, log);
+      await pg.waitForTimeout(3000); // let auth redirects settle
 
-    if (await isLoggedIn(pg)) {
-      log("Logged in with saved session.");
-    } else {
-      const ok = await waitForLogin(pg, log);
-      if (!ok) {
-        return res;
+      await logSessionDiagnostics(pg, log);
+
+      if (await isLoggedIn(pg)) {
+        log("Logged in with saved session.");
+      } else {
+        const ok = await waitForLogin(pg, log);
+        if (!ok) {
+          return res;
+        }
       }
+      _indeedSessionOk = true;
+    } else {
+      log("SimplyHired-only run - searching first; Indeed sign-in is checked when a Quick Apply needs it.");
     }
 
     logMemory("After login");
@@ -3204,8 +3219,38 @@ async function apply(mp, job, cl, log){
       // SimplyHired: click the real Quick Apply button and land on
       // smartapply.indeed.com. From here down NOTHING is SimplyHired-specific -
       // the existing Indeed engine drives the application.
-      const sh = await openSimplyHiredApply(mp, log);
+      let sh = await openSimplyHiredApply(mp, log);
+
+      // Deferred sign-in. Two shapes of "no Indeed session" are possible:
+      //  - the click lands on Indeed's own sign-in page (login_required), which
+      //    is exactly where waitForLogin expects to be; or
+      //  - the click silently does nothing at all, which is what a profile with
+      //    no Indeed session actually does in practice (verified on a fresh
+      //    profile: no navigation, no dialog, no new tab).
+      // Either way, establish the session ONCE per run, then resume THIS Quick
+      // Apply rather than losing the job.
+      if (!sh.ok && !_indeedSessionOk && (sh.status === "login_required" || sh.status === "no_apply_button")) {
+        log("  ! Quick Apply needs an Indeed session - checking sign-in now (deferred until first use).");
+        let signedIn = false;
+        if (sh.status === "login_required") {
+          signedIn = await waitForLogin(mp, log);           // already on the sign-in page
+        } else {
+          await mp.goto("https://myjobs.indeed.com", { timeout: T, waitUntil: "domcontentloaded" }).catch(() => {});
+          await mp.waitForTimeout(3000);                     // let auth redirects settle
+          signedIn = (await isLoggedIn(mp)) || await waitForLogin(mp, log);
+        }
+        if (signedIn) {
+          _indeedSessionOk = true;
+          await mp.goto(job.url, { timeout: T, waitUntil: "domcontentloaded" }).catch(() => {});
+          await mp.waitForTimeout(1500);
+          log("  + Indeed session confirmed - retrying Quick Apply for this job.");
+          sh = await openSimplyHiredApply(mp, log);
+        } else {
+          log("  x Sign-in not completed - skipping this job.");
+        }
+      }
       if (!sh.ok) { r.status = sh.status; log("  x " + sh.reason); return r; }
+      _indeedSessionOk = true; // reaching SmartApply proves the session is live
       log("  + Handing off to the Indeed Easy Apply engine (" + hostOf(sh.url) + ")");
     } else {
       await scrollAll(mp);
