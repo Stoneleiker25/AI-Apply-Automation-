@@ -1824,6 +1824,9 @@ app.get("/api/health", (req, res) => {
     cloudBusy: cloudRunUser,
     users: USERS.length,
     viewerAvailable: VIEWER_AVAILABLE,
+    // Whether Chrome profiles (and therefore Indeed logins) are on a persistent
+    // disk. Exposed so the mount can be confirmed without reading deploy logs.
+    profileStorage: profileStorageInfo(),
     agents: agentsView
   });
 });
@@ -1886,23 +1889,30 @@ if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
 // makes logins survive restarts and deploys. Without that mount the container
 // filesystem is ephemeral and every deploy silently forces a fresh sign-in, so
 // report at boot which of the two is actually in effect.
-function profileStorageReport() {
+function profileStorageInfo() {
   const dir = path.join(process.cwd(), "profiles");
   try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-  let mounted = false;
+  let mounted = false, device = null;
   try {
     // A disk shows up as its own mount point in /proc/mounts (Linux only).
-    const mounts = fs.readFileSync("/proc/mounts", "utf8").split("\n");
-    mounted = mounts.some(l => (l.split(" ")[1] || "") === dir);
+    const line = fs.readFileSync("/proc/mounts", "utf8").split("\n")
+      .find(l => (l.split(" ")[1] || "") === dir);
+    if (line) { mounted = true; device = line.split(" ")[0]; }
   } catch {}
-  let count = 0, writable = false;
-  try { count = fs.readdirSync(dir).length; } catch {}
+  let profiles = [], writable = false;
+  try { profiles = fs.readdirSync(dir).filter(n => !n.startsWith(".")); } catch {}
   try { const p = path.join(dir, ".writetest"); fs.writeFileSync(p, "ok"); fs.unlinkSync(p); writable = true; } catch {}
-  console.log("  Profiles: " + dir);
-  console.log("  Storage : " + (mounted ? "persistent disk (mounted)" : "container filesystem (EPHEMERAL)") +
-              " | writable: " + (writable ? "yes" : "NO") + " | existing profiles: " + count);
-  if (!mounted && process.env.RENDER) {
-    console.log("  WARNING : no disk mounted at " + dir + " - Indeed logins will be lost on every deploy/restart.");
+  return { path: dir, persistentDisk: mounted, device, writable, profileCount: profiles.length, profiles: profiles.slice(0, 25) };
+}
+
+function profileStorageReport() {
+  const i = profileStorageInfo();
+  console.log("  Profiles: " + i.path);
+  console.log("  Persistent Disk: " + (i.persistentDisk ? "YES" : "NO") +
+              " | Writable: " + (i.writable ? "YES" : "NO") +
+              " | Existing profiles: " + i.profileCount);
+  if (!i.persistentDisk && process.env.RENDER) {
+    console.log("  WARNING : no disk mounted at " + i.path + " - Indeed logins will be lost on every deploy/restart.");
   }
 }
 
