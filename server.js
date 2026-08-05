@@ -379,6 +379,21 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
 #hint{color:#555;margin-left:auto;text-align:right}
 #screen{position:absolute;top:40px;bottom:0;left:0;right:0;overflow:hidden}
 #screen.actual{overflow:auto}
+/* Progress overlay: the VNC desktop is genuinely black whenever no Chrome
+   window exists (before launch, between jobs, after a run ends). Rather than
+   leave the user staring at nothing, say what the run is doing. */
+#phase{position:absolute;top:40px;bottom:0;left:0;right:0;display:none;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;color:#8aa;z-index:5;pointer-events:none;
+  background:radial-gradient(ellipse at center,rgba(20,22,32,.92) 0%,rgba(0,0,0,.97) 70%)}
+#phase.show{display:flex}
+#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#4f8fff;border-radius:50%;
+  animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#phaseText{font-size:15px;color:#cfe0ff;font-weight:600;letter-spacing:.3px;text-align:center;padding:0 20px}
+#phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
+#phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
+  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#9ab;display:none}
+#phasePill.show{display:block}
 </style></head>
 <body>
 <div id="topbar">
@@ -393,6 +408,8 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
   <span id="hint">Same Chrome the AI drives &mdash; closing this tab never stops the automation.</span>
 </div>
 <div id="screen"></div>
+<div id="phase"><div id="phaseSpin"></div><div id="phaseText">Connecting to the automation browser...</div><div id="phaseSub"></div></div>
+<div id="phasePill"></div>
 <script type="module">
 import RFB from '/vendor/novnc/core/rfb.js';
 let rfb = null, fit = true, retry = null;
@@ -509,6 +526,7 @@ function connect() {
     rfb.focusOnClick = true;
     rfb.addEventListener('connect', function () {
       status('connected', 'on');
+      if (window.__setVncConnected) window.__setVncConnected(true);
       if (rfb) rfb.focus();
       pushLocalClipboard();
       clearInterval(clipTimer);
@@ -527,6 +545,7 @@ function connect() {
     rfb.addEventListener('disconnect', function () {
       rfb = null;
       clearInterval(clipTimer);
+      if (window.__setVncConnected) window.__setVncConnected(false);
       status('disconnected - retrying...', 'err');
       retry = setTimeout(connect, 4000);
     });
@@ -548,6 +567,75 @@ window.reconnect = function () {
 };
 // Keep keyboard focus on the remote screen, not on toolbar buttons.
 document.getElementById('screen').addEventListener('mousedown', function () { if (rfb) rfb.focus(); });
+
+// --- progress overlay -------------------------------------------------
+// The VNC desktop is genuinely black whenever Chrome has no window up (before
+// launch, between jobs, after a run ends) - VNC is incremental, so there is no
+// frame to "refresh". Say what the run is doing instead of showing nothing.
+// While a run IS live the picture is never covered: only a small corner pill.
+const phaseEl = document.getElementById('phase');
+const phaseText = document.getElementById('phaseText');
+const phaseSub = document.getElementById('phaseSub');
+const phasePill = document.getElementById('phasePill');
+
+function phaseFromLog(line) {
+  const s = String(line || '').toLowerCase();
+  const has = (t) => s.indexOf(t) >= 0;
+  if (has('launching browser') || has('runautomation entered')) return 'Opening Chrome...';
+  if (has('relaunching browser')) return 'Chrome restarting...';
+  if (has('please sign in to indeed')) return 'Waiting for you to sign in to Indeed...';
+  if (has('login detected')) return 'Signed in - continuing...';
+  if (has('simplyhired-only run')) return 'Opening SimplyHired...';
+  if (has('simplyhired...')) return 'Loading SimplyHired search results...';
+  if (has('  sh p')) return 'Reading SimplyHired results...';
+  if (has('quick apply - clicking')) return 'Clicking Quick Apply...';
+  if (has('handing off to the indeed')) return 'Redirecting to Indeed SmartApply...';
+  if (has('indeed...')) return 'Loading Indeed search results...';
+  if (has('got ') && has(' jobs')) return 'Opening job...';
+  if (has('radio check')) return 'Answering screener questions...';
+  if (has('[ai retry]')) return 'Waiting for AI response...';
+  if (has('resume')) return 'Waiting for resume selection...';
+  if (has('submitted')) return 'Submitting...';
+  if (has('save recovery') || has('save and close') || has('saving draft')) return 'Saving draft...';
+  if (has('waiting')) return 'Waiting for the page...';
+  if (has('=== done ===')) return 'Run finished.';
+  if (has('+ apply')) return 'Opening the application...';
+  return '';
+}
+
+let vncConnected = false;
+async function pollPhase() {
+  let st = null;
+  try {
+    const r = await fetch('/api/status', { credentials: 'same-origin' });
+    if (r.ok) st = await r.json();
+  } catch (e) {}
+  const logs = (st && st.logs) || [];
+  const last = logs.length ? logs[logs.length - 1] : '';
+  const running = !!(st && st.running);
+  const bs = (st && st.browserStatus) || '';
+  const label = (bs === 'launching' ? 'Opening Chrome...' : '') || phaseFromLog(last) || (running ? 'Working...' : '');
+  const p = st && st.progress;
+  const sub = p ? ('Job ' + p.current + ' of ' + p.total + (p.title ? ' - ' + p.title : '')) : String(last || '').trim().slice(0, 140);
+
+  if (!vncConnected) {
+    phaseText.textContent = running ? (label || 'Connecting to the automation browser...') : 'Connecting to the automation browser...';
+    phaseSub.textContent = sub;
+    phaseEl.classList.add('show'); phasePill.classList.remove('show');
+  } else if (!running) {
+    phaseText.textContent = 'No run in progress';
+    phaseSub.textContent = 'This screen stays black until a run starts - there is no Chrome window to show yet. Start a run from the dashboard.';
+    phaseEl.classList.add('show'); phasePill.classList.remove('show');
+  } else {
+    phaseEl.classList.remove('show');
+    phasePill.textContent = label + (sub ? '  -  ' + sub : '');
+    phasePill.classList.add('show');
+  }
+}
+window.__setVncConnected = function (v) { vncConnected = v; pollPhase(); };
+setInterval(pollPhase, 1500);
+pollPhase();
+
 connect();
 </script>
 </body></html>`;
@@ -570,6 +658,20 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
 #hint{color:#555;margin-left:auto;text-align:right}
 #wrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center}
 canvas{max-width:100%;max-height:100%}
+/* Shown only until the first frame arrives, or when no run is active. Once
+   frames flow the canvas keeps the last good frame, so gaps during navigation
+   never blank the picture - we just annotate it with a corner pill. */
+#phase{position:absolute;top:40px;bottom:0;left:0;right:0;display:none;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;z-index:5;pointer-events:none;
+  background:radial-gradient(ellipse at center,rgba(20,22,32,.92) 0%,rgba(0,0,0,.97) 70%)}
+#phase.show{display:flex}
+#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#4f8fff;border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#phaseText{font-size:15px;color:#cfe0ff;font-weight:600;text-align:center;padding:0 20px}
+#phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
+#phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
+  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#9ab;display:none}
+#phasePill.show{display:block}
 </style></head>
 <body>
 <div id="topbar">
@@ -578,12 +680,69 @@ canvas{max-width:100%;max-height:100%}
   <span id="hint">Watch-only &mdash; the run owner drives Chrome on their own computer.</span>
 </div>
 <div id="wrap"><canvas id="cv" width="1280" height="900"></canvas></div>
+<div id="phase"><div id="phaseSpin"></div><div id="phaseText">Connecting...</div><div id="phaseSub"></div></div>
+<div id="phasePill"></div>
 <script>
 (function () {
   var cv = document.getElementById('cv');
   var ctx = cv.getContext('2d');
   var statusEl = document.getElementById('connStatus');
+  var phaseEl = document.getElementById('phase');
+  var phaseText = document.getElementById('phaseText');
+  var phaseSub = document.getElementById('phaseSub');
+  var phasePill = document.getElementById('phasePill');
+  var haveFrame = false, lastFrameAt = 0;
   function setStatus(t, c) { statusEl.textContent = t; statusEl.className = c || ''; }
+
+  function phaseFromLog(line) {
+    var s = String(line || '').toLowerCase();
+    function has(t) { return s.indexOf(t) >= 0; }
+    if (has('launching browser') || has('runautomation entered')) return 'Opening Chrome...';
+    if (has('relaunching browser')) return 'Chrome restarting...';
+    if (has('please sign in to indeed')) return 'Waiting for you to sign in to Indeed...';
+    if (has('login detected')) return 'Signed in - continuing...';
+    if (has('simplyhired-only run')) return 'Opening SimplyHired...';
+    if (has('simplyhired...')) return 'Loading SimplyHired search results...';
+    if (has('  sh p')) return 'Reading SimplyHired results...';
+    if (has('quick apply - clicking')) return 'Clicking Quick Apply...';
+    if (has('handing off to the indeed')) return 'Redirecting to Indeed SmartApply...';
+    if (has('indeed...')) return 'Loading Indeed search results...';
+    if (has('radio check')) return 'Answering screener questions...';
+    if (has('[ai retry]')) return 'Waiting for AI response...';
+    if (has('resume')) return 'Waiting for resume selection...';
+    if (has('submitted')) return 'Submitting...';
+    if (has('save recovery') || has('save and close')) return 'Saving draft...';
+    if (has('waiting')) return 'Waiting for the page...';
+    if (has('=== done ===')) return 'Run finished.';
+    if (has('+ apply')) return 'Opening the application...';
+    return '';
+  }
+
+  function pollPhase() {
+    fetch('/api/status', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (st) {
+      var logs = (st && st.logs) || [];
+      var last = logs.length ? logs[logs.length - 1] : '';
+      var running = !!(st && st.running);
+      var label = phaseFromLog(last) || (running ? 'Working...' : '');
+      var p = st && st.progress;
+      var sub = p ? ('Job ' + p.current + ' of ' + p.total + (p.title ? ' - ' + p.title : '')) : String(last || '').trim().slice(0, 140);
+      // Once a frame has arrived we never cover it again: gaps in the CDP
+      // screencast (navigation, renderer swaps) simply leave the last good
+      // frame on screen, annotated by the pill.
+      if (haveFrame) {
+        phaseEl.classList.remove('show');
+        phasePill.textContent = label + (sub ? '  -  ' + sub : '');
+        phasePill.classList.add('show');
+        if (Date.now() - lastFrameAt > 4000) setStatus(running ? 'live (page busy)' : 'idle', 'on');
+      } else {
+        phaseText.textContent = running ? (label || 'Starting...') : 'No run in progress';
+        phaseSub.textContent = running ? sub : 'Start a run from the dashboard to see the browser here.';
+        phaseEl.classList.add('show');
+        phasePill.classList.remove('show');
+      }
+    }).catch(function () {});
+  }
+
   function connect() {
     var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     var ws = new WebSocket(proto + location.host + '/ws/watch');
@@ -594,12 +753,16 @@ canvas{max-width:100%;max-height:100%}
       createImageBitmap(ev.data).then(function (img) {
         if (cv.width !== img.width || cv.height !== img.height) { cv.width = img.width; cv.height = img.height; }
         ctx.drawImage(img, 0, 0);
+        haveFrame = true; lastFrameAt = Date.now();
+        phaseEl.classList.remove('show');
         setStatus('live', 'on');
       }).catch(function () {});
     };
     ws.onclose = function () { setStatus('disconnected - retrying...', 'err'); setTimeout(connect, 4000); };
     ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
+  setInterval(pollPhase, 1500);
+  pollPhase();
   connect();
 })();
 </script>

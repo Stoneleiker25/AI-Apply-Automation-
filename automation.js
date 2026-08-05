@@ -163,10 +163,56 @@ async function waitForLogin(pg, log){
   } finally { _control.setMode("auto"); }
 }
 
+// Human-ish pointer travel: a few eased steps along a slightly curved path with
+// tiny jitter, then a brief hesitation before the click. Used by the mouse rung
+// of clickWithRecovery so the pointer never teleports onto a control.
+let _lastMouse = null;
+async function humanMouseTo(pageObj, x, y){
+  try {
+    if (!pageObj || !pageObj.mouse) return;
+    const start = _lastMouse || { x: x - 180 - Math.random() * 120, y: y - 120 - Math.random() * 90 };
+    const steps = 12 + Math.floor(Math.random() * 8);
+    // Perpendicular offset gives the path a gentle arc instead of a straight line.
+    const dx = x - start.x, dy = y - start.y;
+    const bow = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 14);
+    for (let i = 1; i <= steps; i++) {
+      const t0 = i / steps;
+      // ease-in-out: slow start, quick middle, slow finish
+      const e = t0 < 0.5 ? 2 * t0 * t0 : 1 - Math.pow(-2 * t0 + 2, 2) / 2;
+      const arc = Math.sin(Math.PI * t0) * bow;
+      const px = start.x + dx * e - (dy / (Math.hypot(dx, dy) || 1)) * arc + (Math.random() - 0.5) * 1.2;
+      const py = start.y + dy * e + (dx / (Math.hypot(dx, dy) || 1)) * arc + (Math.random() - 0.5) * 1.2;
+      await pageObj.mouse.move(px, py);
+      if (i % 5 === 0) await new Promise(r => setTimeout(r, 8 + Math.random() * 14));
+    }
+    await pageObj.mouse.move(x, y);
+    _lastMouse = { x, y };
+    await new Promise(r => setTimeout(r, 90 + Math.random() * 160)); // hesitation before clicking
+  } catch {}
+}
+
+// Human-ish scrolling: variable wheel deltas with the occasional pause and a
+// small correction, instead of three identical jumps. The END STATE is
+// unchanged - the page still finishes scrolled to the bottom, which is what
+// button detection depends on.
 async function scrollAll(t){
-  try { await t.evaluate(() => window.scrollTo(0, document.body.scrollHeight / 3)); await t.waitForTimeout(50); } catch {}
-  try { await t.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 2 / 3)); await t.waitForTimeout(50); } catch {}
-  try { await t.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await t.waitForTimeout(50); } catch {}
+  try {
+    const pageObj = t.mouse ? t : (typeof t.page === "function" ? t.page() : null);
+    if (pageObj && pageObj.mouse) {
+      const passes = 3 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < passes; i++) {
+        await pageObj.mouse.wheel(0, 320 + Math.floor(Math.random() * 380));
+        await t.waitForTimeout(60 + Math.floor(Math.random() * 130));
+        if (Math.random() < 0.25) await t.waitForTimeout(140 + Math.floor(Math.random() * 220)); // read pause
+        if (Math.random() < 0.18) {                                                              // small correction
+          await pageObj.mouse.wheel(0, -(60 + Math.floor(Math.random() * 110)));
+          await t.waitForTimeout(70 + Math.floor(Math.random() * 90));
+        }
+      }
+    }
+  } catch {}
+  // Guarantee the bottom is reached regardless of wheel support / virtual lists.
+  try { await t.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await t.waitForTimeout(60); } catch {}
   try { await t.keyboard.press("End"); } catch {}
 }
 
@@ -214,8 +260,12 @@ async function clickWithRecovery(t, el, label){
     const pageObj = t.mouse ? t : (typeof t.page === "function" ? t.page() : null);
     const box = await el.boundingBox();
     if (pageObj && pageObj.mouse && box) {
-      await pageObj.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await pageObj.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      // Land on a random point near the middle, not dead centre, travelling
+      // along a curved eased path with a short hesitation before the click.
+      const tx = box.x + box.width / 2 + (Math.random() - 0.5) * Math.min(box.width * 0.35, 14);
+      const ty = box.y + box.height / 2 + (Math.random() - 0.5) * Math.min(box.height * 0.35, 8);
+      await humanMouseTo(pageObj, tx, ty);
+      await pageObj.mouse.click(tx, ty);
       console.log('[btn] mouse click used on "' + name + '"');
       return true;
     }
