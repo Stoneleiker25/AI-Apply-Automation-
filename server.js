@@ -394,6 +394,16 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
 #phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
   border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#9ab;display:none}
 #phasePill.show{display:block}
+/* Last-good-frame keeper: when x11vnc legitimately paints an empty desktop
+   (Chrome not up yet, mid-relaunch, window gone) cover it with the last frame
+   that actually had content, so the view never flashes to black. */
+#holdWrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:none;
+  align-items:center;justify-content:center;background:#000;z-index:4}
+#holdWrap.show{display:flex}
+#holdCanvas{max-width:100%;max-height:100%;filter:saturate(.85) brightness(.8)}
+#holdNote{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+  background:rgba(16,18,26,.92);border:1px solid #223046;border-radius:20px;
+  padding:6px 14px;font-size:12px;color:#9ab;white-space:nowrap}
 </style></head>
 <body>
 <div id="topbar">
@@ -408,6 +418,7 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
   <span id="hint">Same Chrome the AI drives &mdash; closing this tab never stops the automation.</span>
 </div>
 <div id="screen"></div>
+<div id="holdWrap"><canvas id="holdCanvas"></canvas><div id="holdNote">Chrome is painting - showing the last frame</div></div>
 <div id="phase"><div id="phaseSpin"></div><div id="phaseText">Connecting to the automation browser...</div><div id="phaseSub"></div></div>
 <div id="phasePill"></div>
 <script type="module">
@@ -603,6 +614,58 @@ function phaseFromLog(line) {
   return '';
 }
 
+// --- last-good-frame keeper -------------------------------------------
+// noVNC paints into its own canvas. x11vnc legitimately sends an empty desktop
+// whenever Chrome has no window up, which reads to a human as "frozen black".
+// Sample the live canvas cheaply (downscaled to 64x36); whenever it has real
+// content, cache it. When it goes blank, show the cached frame instead of the
+// blank desktop, and only swap back once a newer frame with content arrives.
+const holdWrap = document.getElementById('holdWrap');
+const holdCanvas = document.getElementById('holdCanvas');
+const holdNote = document.getElementById('holdNote');
+const hctx = holdCanvas.getContext('2d');
+const probe = document.createElement('canvas'); probe.width = 64; probe.height = 36;
+const pctx = probe.getContext('2d', { willReadFrequently: true });
+let haveGoodFrame = false, blankSince = 0;
+
+function liveCanvas() { return document.querySelector('#screen canvas'); }
+
+function frameHasContent(cv) {
+  try {
+    if (!cv || !cv.width || !cv.height) return false;
+    pctx.drawImage(cv, 0, 0, probe.width, probe.height);
+    const d = pctx.getImageData(0, 0, probe.width, probe.height).data;
+    let lit = 0;
+    const total = probe.width * probe.height;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 24 || d[i + 1] > 24 || d[i + 2] > 24) lit++;
+    }
+    return (lit / total) > 0.02; // >2% of sampled pixels are not near-black
+  } catch (e) { return false; }
+}
+
+function keepFrame() {
+  const cv = liveCanvas();
+  if (!cv) return;
+  if (frameHasContent(cv)) {
+    try {
+      if (holdCanvas.width !== cv.width || holdCanvas.height !== cv.height) {
+        holdCanvas.width = cv.width; holdCanvas.height = cv.height;
+      }
+      hctx.drawImage(cv, 0, 0);
+      haveGoodFrame = true;
+    } catch (e) {}
+    blankSince = 0;
+    holdWrap.classList.remove('show');   // live picture is good - show the real thing
+  } else if (haveGoodFrame) {
+    // Blank desktop but we have something better: hold it. Small delay avoids
+    // reacting to a single transient repaint.
+    if (!blankSince) blankSince = Date.now();
+    if (Date.now() - blankSince > 400) holdWrap.classList.add('show');
+  }
+}
+setInterval(keepFrame, 400);
+
 let vncConnected = false;
 async function pollPhase() {
   let st = null;
@@ -614,19 +677,26 @@ async function pollPhase() {
   const last = logs.length ? logs[logs.length - 1] : '';
   const running = !!(st && st.running);
   const bs = (st && st.browserStatus) || '';
-  const label = (bs === 'launching' ? 'Opening Chrome...' : '') || phaseFromLog(last) || (running ? 'Working...' : '');
+  // Chrome lifecycle first (the engine reports it), then the log-derived phase.
+  const chromeLabel = bs === 'launching' ? 'Launching Chrome...'
+                    : bs === 'closed'    ? 'Chrome closed - automation finished.'
+                    : '';
+  const label = chromeLabel || phaseFromLog(last) || (running ? 'Working...' : '');
   const p = st && st.progress;
   const sub = p ? ('Job ' + p.current + ' of ' + p.total + (p.title ? ' - ' + p.title : '')) : String(last || '').trim().slice(0, 140);
+  holdNote.textContent = label ? (label + ' - showing the last frame') : 'Chrome is painting - showing the last frame';
 
   if (!vncConnected) {
     phaseText.textContent = running ? (label || 'Connecting to the automation browser...') : 'Connecting to the automation browser...';
     phaseSub.textContent = sub;
     phaseEl.classList.add('show'); phasePill.classList.remove('show');
-  } else if (!running) {
-    phaseText.textContent = 'No run in progress';
+  } else if (!running && !haveGoodFrame) {
+    phaseText.textContent = bs === 'closed' ? 'Chrome closed - automation finished.' : 'No run in progress';
     phaseSub.textContent = 'This screen stays black until a run starts - there is no Chrome window to show yet. Start a run from the dashboard.';
     phaseEl.classList.add('show'); phasePill.classList.remove('show');
   } else {
+    // Either a run is live, or we still have a good frame worth keeping on
+    // screen after it ended - never cover the picture, just annotate it.
     phaseEl.classList.remove('show');
     phasePill.textContent = label + (sub ? '  -  ' + sub : '');
     phasePill.classList.add('show');
