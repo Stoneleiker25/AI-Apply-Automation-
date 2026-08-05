@@ -1880,11 +1880,38 @@ app.use((err, req, res, next) => {
 });
 
 if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
+
+// Chrome profiles hold each client's Indeed session. automation.js keeps them
+// at <cwd>/profiles, so on Render a persistent disk mounted at /app/profiles
+// makes logins survive restarts and deploys. Without that mount the container
+// filesystem is ephemeral and every deploy silently forces a fresh sign-in, so
+// report at boot which of the two is actually in effect.
+function profileStorageReport() {
+  const dir = path.join(process.cwd(), "profiles");
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  let mounted = false;
+  try {
+    // A disk shows up as its own mount point in /proc/mounts (Linux only).
+    const mounts = fs.readFileSync("/proc/mounts", "utf8").split("\n");
+    mounted = mounts.some(l => (l.split(" ")[1] || "") === dir);
+  } catch {}
+  let count = 0, writable = false;
+  try { count = fs.readdirSync(dir).length; } catch {}
+  try { const p = path.join(dir, ".writetest"); fs.writeFileSync(p, "ok"); fs.unlinkSync(p); writable = true; } catch {}
+  console.log("  Profiles: " + dir);
+  console.log("  Storage : " + (mounted ? "persistent disk (mounted)" : "container filesystem (EPHEMERAL)") +
+              " | writable: " + (writable ? "yes" : "NO") + " | existing profiles: " + count);
+  if (!mounted && process.env.RENDER) {
+    console.log("  WARNING : no disk mounted at " + dir + " - Indeed logins will be lost on every deploy/restart.");
+  }
+}
+
 const server = app.listen(PORT, () => {
   console.log("");
   console.log("  Stone AI Job Automation");
   console.log("  Port: " + PORT);
   console.log("  Open: http://localhost:" + PORT);
+  profileStorageReport();
   console.log("");
 });
 
