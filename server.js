@@ -4,9 +4,12 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import net from "net";
+import childProc from "child_process";
 import dotenv from "dotenv";
 import { WebSocketServer } from "ws";
-import { runAutomation, listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
+// The engine itself now runs inside worker.js child processes; the API server
+// only needs the profile helpers.
+import { listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 
 dotenv.config();
@@ -120,6 +123,24 @@ function sess(user) {
 // per-agent and fully concurrent.
 let cloudRunUser = null;
 
+// --- Phase 2: worker pool + job queue ---------------------------------------
+// Chrome is the memory hog, not Node: measured ~385 MB idle and ~521 MB on a
+// real search page, with the same launch options automation.js uses. A Render
+// Standard instance is 2048 MB, so the safe default is 2 concurrent workers.
+// Raise WORKER_COUNT after moving to a larger instance (4 GB fits ~7).
+// Workers are child processes in THIS container because a Render service with
+// a disk attached cannot scale to multiple instances.
+const WORKER_COUNT = Math.max(1, parseInt(process.env.WORKER_COUNT || "2", 10) || 2);
+// Worker i uses display :(BASE+i) and VNC port (VNC_PORT+i). Worker 0 reuses
+// the display and x11vnc the Dockerfile already starts, so the single-worker
+// path is byte-for-byte the behaviour that shipped before.
+const DISPLAY_BASE = 99;
+
+const workers = [];        // { id, proc, state, runId, user, display, vncPort, startedAt }
+const jobQueue = [];       // FIFO: { runId, user, client, cfg, name, queuedAt }
+const runIndex = new Map();// runId -> { user, workerId, state, name, queuedAt, startedAt, endedAt }
+let completedRuns = 0, failedRuns = 0;
+
 // Shared by the cloud onLog wrapper and agents' log messages.
 // Formats from automation.js:
 //   "[3/50] Job Title"    -> progress + current job
@@ -218,6 +239,165 @@ function finishRun(S, results) {
   S.mode = "idle";
   S.browserStatus = "closed";
   S.runEndedAt = Date.now();
+}
+
+// --- worker pool ------------------------------------------------------------
+// Each worker is a child process running worker.js, which calls the SAME
+// runAutomation() from automation.js. No second engine exists: worker.js has
+// no browser logic of its own, it only relays control flags and log lines.
+function spawnDisplay(display, vncPort) {
+  // Worker 0 reuses the Xvfb/x11vnc the Dockerfile already starts, so the
+  // single-worker path is unchanged. Extra workers get their own display so
+  // their Chrome - and their viewer - are fully isolated from each other.
+  if (process.platform === "win32") return;      // local dev: no X server
+  try {
+    childProc.spawn("Xvfb", [display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+      { stdio: "ignore", detached: true }).unref();
+    setTimeout(() => {
+      try {
+        childProc.spawn("fluxbox", ["-display", display], { stdio: "ignore", detached: true }).unref();
+        childProc.spawn("x11vnc", ["-display", display, "-localhost", "-rfbport", String(vncPort),
+          "-forever", "-shared", "-nopw", "-quiet", "-loop", "-xkb", "-add_keysyms",
+          "-clear_mods", "-skip_dups", "-noxrecord", "-wait", "5", "-defer", "5"],
+          { stdio: "ignore", detached: true }).unref();
+      } catch (e) { console.error("x11vnc spawn failed for " + display + ":", e.message); }
+    }, 1200);
+  } catch (e) { console.error("Xvfb spawn failed for " + display + ":", e.message); }
+}
+
+function workerById(id) { return workers.find(w => w.id === id); }
+
+function startWorker(i) {
+  const display = ":" + (DISPLAY_BASE + i);
+  const vncPort = VNC_PORT + i;
+  if (i > 0) spawnDisplay(display, vncPort);          // worker 0 already has one
+
+  const proc = childProc.fork(path.join(process.cwd(), "worker.js"), [], {
+    env: { ...process.env, WORKER_ID: String(i), DISPLAY: display },
+    stdio: ["ignore", "inherit", "inherit", "ipc"]
+  });
+
+  const w = { id: i, proc, state: "idle", runId: null, user: null, display, vncPort, startedAt: null };
+  const existing = workerById(i);
+  if (existing) Object.assign(existing, w); else workers.push(w);
+
+  proc.on("message", (msg) => onWorkerMessage(i, msg));
+  proc.on("exit", (code) => {
+    const ww = workerById(i);
+    console.error("worker " + i + " exited (code " + code + ")");
+    // A crash must fail only THIS job. Other workers and the API keep running.
+    if (ww && ww.runId) {
+      const S = sess(ww.user);
+      S.logs.push("Fatal error: worker crashed (exit " + code + ")");
+      finishRun(S, null);
+      const r = runIndex.get(ww.runId); if (r) { r.state = "failed"; r.endedAt = Date.now(); }
+      failedRuns++;
+    }
+    if (ww) { ww.state = "idle"; ww.runId = null; ww.user = null; }
+    setTimeout(() => { try { startWorker(i); } catch (e) { console.error("worker respawn failed:", e.message); } }, 2000);
+    setImmediate(dispatchQueue);
+  });
+  return w;
+}
+
+function onWorkerMessage(id, msg) {
+  const w = workerById(id);
+  if (!w || !msg || typeof msg !== "object") return;
+  if (msg.type === "ready") return;
+  const S = w.user ? sess(w.user) : null;
+  if (!S) return;
+
+  switch (msg.type) {
+    case "log":            ingestLog(S, msg.m); break;
+    case "mode":           S.mode = msg.mode; break;
+    case "browserStatus":  S.browserStatus = msg.browserStatus; break;
+    case "setup":
+      S.setupPending = !!msg.pending;
+      S.setupClient = msg.pending ? (msg.client || S.currentClient) : "";
+      if (!msg.pending) S.setupContinueRequested = false;
+      break;
+    case "state":
+      if (msg.state === "running") w.state = "busy";
+      break;
+    case "done": {
+      finishRun(S, msg.results || []);
+      const r = runIndex.get(msg.runId); if (r) { r.state = "done"; r.endedAt = Date.now(); }
+      completedRuns++;
+      releaseWorker(w);
+      break;
+    }
+    case "error": {
+      if (msg.message === "Stopped by user") { S.logs.push("! Stopping..."); S.logs.push("=== STOPPED ==="); }
+      else S.logs.push("Fatal error: " + msg.message);
+      finishRun(S, null);
+      const r = runIndex.get(msg.runId); if (r) { r.state = "failed"; r.endedAt = Date.now(); }
+      failedRuns++;
+      releaseWorker(w);
+      break;
+    }
+  }
+}
+
+function releaseWorker(w) {
+  w.state = "idle"; w.runId = null; w.user = null; w.startedAt = null;
+  setImmediate(dispatchQueue);
+}
+
+// Push the latest control flags to the worker running this user's job.
+function syncWorkerControl(S) {
+  const w = workers.find(x => x.user === S.user && x.runId);
+  if (!w) return false;
+  try {
+    w.proc.send({
+      type: "control",
+      stopRequested: !!S.stopRequested,
+      pauseRequested: !!S.pauseRequested,
+      setupContinueRequested: !!S.setupContinueRequested,
+      viewerConnected: vncViewerCount > 0
+    });
+    return true;
+  } catch { return false; }
+}
+
+// FIFO: the oldest queued job goes to the first idle worker.
+function dispatchQueue() {
+  for (;;) {
+    if (!jobQueue.length) return;
+    const w = workers.find(x => x.state === "idle" && x.proc && x.proc.connected);
+    if (!w) return;                       // everyone busy: the job waits, never rejected
+    const job = jobQueue.shift();
+    const S = sess(job.user);
+    w.state = "busy"; w.runId = job.runId; w.user = job.user; w.startedAt = Date.now();
+    const r = runIndex.get(job.runId);
+    if (r) { r.state = "running"; r.workerId = w.id; r.startedAt = Date.now(); }
+    S.workerId = w.id;
+    S.logs.push("Assigned to worker " + w.id + " (display " + w.display + ")");
+    try {
+      w.proc.send({ type: "start", runId: job.runId, client: job.client, cfg: job.cfg });
+    } catch (e) {
+      S.logs.push("Fatal error: could not hand the job to worker " + w.id + ": " + e.message);
+      finishRun(S, null);
+      if (r) { r.state = "failed"; r.endedAt = Date.now(); }
+      failedRuns++;
+      releaseWorker(w);
+    }
+  }
+}
+
+function queueView() {
+  return {
+    workerCount: WORKER_COUNT,
+    workers: workers.map(w => ({
+      id: w.id, state: w.state, runId: w.runId, user: w.user,
+      display: w.display, vncPort: w.vncPort,
+      runtimeSec: w.startedAt ? Math.floor((Date.now() - w.startedAt) / 1000) : null
+    })),
+    waiting: jobQueue.length,
+    running: workers.filter(w => w.state === "busy").length,
+    idle: workers.filter(w => w.state === "idle").length,
+    completed: completedRuns,
+    failed: failedRuns
+  };
 }
 
 // Container memory/CPU snapshot (cgroup v2 with v1 fallbacks; all nulls on
@@ -353,7 +533,7 @@ app.post("/api/logout", (req, res) => {
 app.use((req, res, next) => {
   const u = isAuthed(req);
   if (u) { req.user = u; return next(); }
-  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer" || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
+  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer" || req.path.startsWith("/viewer/") || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
   return res.status(401).json({ error: "Unauthorized" });
 });
 
@@ -530,7 +710,9 @@ function connect() {
   status('connecting...', '');
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   try {
-    rfb = new RFB(document.getElementById('screen'), proto + location.host + '/ws/vnc');
+    const runSeg = location.pathname.split('/viewer/')[1] || '';
+    const vncUrl = proto + location.host + '/ws/vnc' + (runSeg ? '?run=' + encodeURIComponent(runSeg) : '');
+    rfb = new RFB(document.getElementById('screen'), vncUrl);
     rfb.qualityLevel = 8;
     rfb.compressionLevel = 1;
     rfb.scaleViewport = fit;
@@ -711,6 +893,8 @@ connect();
 </body></html>`;
 
 app.get("/viewer", (req, res) => res.send(VIEWER_PAGE));
+// Per-run viewer: /viewer/<runId> shows only that run's worker.
+app.get("/viewer/:runId", (req, res) => res.send(VIEWER_PAGE));
 
 // --- Watch-only live view for desktop-agent runs ---
 // Streams JPEG frames of the run owner's local Chrome (CDP screencast
@@ -982,6 +1166,12 @@ app.get("/", (req, res) => {
       <div id="historyList" style="font-size:13px;color:#888">Loading...</div>
     </div>
 
+    <div class="log-section" id="poolSection">
+      <div class="log-header"><span class="log-title">Workers</span>
+        <span class="log-title" id="poolSummary" style="color:#666">-</span>
+      </div>
+      <div id="poolBox" style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;color:#aaa"></div>
+    </div>
     <div class="log-section">
       <div class="log-header"><span class="log-title">Live Log</span>
         <span style="display:flex;gap:8px;align-items:center">
@@ -1170,6 +1360,29 @@ app.get("/", (req, res) => {
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
     }
+    // Worker pool + queue panel. Each worker owns one Chrome; a run's viewer
+    // link goes to /viewer/<runId>, which connects only to that worker.
+    function renderPool(pool, myWorkerId) {
+      const box = document.getElementById('poolBox');
+      const sum = document.getElementById('poolSummary');
+      if (!pool || !pool.workers) { document.getElementById('poolSection').style.display = 'none'; return; }
+      document.getElementById('poolSection').style.display = '';
+      sum.textContent = 'Waiting: ' + pool.waiting + '  |  Running: ' + pool.running +
+                        '  |  Idle: ' + pool.idle + '  |  Completed: ' + pool.completed +
+                        (pool.failed ? '  |  Failed: ' + pool.failed : '');
+      box.innerHTML = pool.workers.map(function (w) {
+        const busy = w.state === 'busy';
+        const dot = busy ? '#4caf50' : '#555';
+        const who = busy ? (w.user || '') : 'Idle';
+        const secs = w.runtimeSec != null ? ' (' + Math.floor(w.runtimeSec / 60) + 'm' + (w.runtimeSec % 60) + 's)' : '';
+        const link = (busy && w.runId && (w.id === myWorkerId))
+          ? ' <a href="/viewer/' + encodeURIComponent(w.runId) + '" target="_blank" style="color:#4f8fff">view</a>' : '';
+        return '<div><span style="color:' + dot + '">&#9679;</span> Worker ' + w.id +
+               ' &mdash; ' + (busy ? 'Running' : 'Idle') +
+               (busy ? ' &middot; ' + who + secs : '') + link + '</div>';
+      }).join('');
+    }
+
     async function pollLogs() {
       try {
         const r = await fetch('/api/status');
@@ -1179,6 +1392,7 @@ app.get("/", (req, res) => {
           document.getElementById('statusBadge').textContent = d.running ? 'Running' : 'Idle';
         }
         pollFails = 0;
+        renderPool(d.pool, d.workerId);
         lastStatus = d;
         lastLogs = d.logs;
         renderLogs();
@@ -1613,77 +1827,35 @@ app.post("/api/start", async (req, res) => {
     return res.json({ status: "started", runOn: "desktop", runId: S.runId });
   }
 
-  // --- Cloud run: one at a time across all users (single container Chrome) ---
-  if (cloudRunUser) return res.status(400).json({ error: "The cloud browser is busy with another run (" + cloudRunUser + "). Use your desktop agent or wait." });
-  cloudRunUser = req.user.user;
+  // --- Cloud run: queued onto the worker pool -------------------------------
+  // Previously this ran runAutomation() in-process, so a second customer was
+  // rejected outright. Now the job is queued and handed to the first idle
+  // worker; if every worker is busy it WAITS instead of being refused.
   resetRunState(S, name);
   S.cloudRun = true;
-  res.json({ status: "started", runOn: "cloud", runId: S.runId });
 
-  try {
-    const results = await runAutomation(
-      client,
-      {
-        apiKey: ak,
-        maxJobs: maxJobs || 50,
-        sources: sources || ["indeed"],
-        speed: speed || "normal",
-        waitForSetupConfirmation: async (_ctx, log) => {
-          S.setupPending = true;
-          S.setupClient = name;
-          S.setupContinueRequested = false;
-          while (!S.setupContinueRequested) {
-            if (S.stopRequested) {
-              S.setupPending = false;
-              S.setupClient = "";
-              throw new Error("Stopped by user");
-            }
-            await new Promise((resolve) => setTimeout(resolve, 500));
-          }
-          S.setupPending = false;
-          S.setupClient = "";
-          S.setupContinueRequested = false;
-          log("Continue confirmed by user.");
-          return true;
-        },
-        control: {
-          stopRequested: () => S.stopRequested,
-          viewerConnected: () => vncViewerCount > 0,
-          setMode: (m) => { S.mode = m; },
-          setBrowserStatus: (s) => { S.browserStatus = s; },
-          // Awaited by automation.js at safe points (between jobs / form steps).
-          // While paused, automation makes zero Playwright calls, so the user
-          // can drive the browser without fighting the AI.
-          pauseGate: async (log) => {
-            if (!S.pauseRequested) return;
-            S.mode = "paused";
-            log("|| PAUSED - you have control. Click Resume AI when done.");
-            while (S.pauseRequested) {
-              // The normal stop path throws from the log callback, but a
-              // paused run logs nothing — check stop here too.
-              if (S.stopRequested) { S.mode = "auto"; throw new Error("Stopped by user"); }
-              await new Promise((r) => setTimeout(r, 500));
-            }
-            S.mode = "auto";
-            log("> Resumed by user.");
-          }
-        }
-      },
-      (m) => {
-        ingestLog(S, m);
-        if (S.stopRequested) throw new Error("Stopped by user");
-      }
-    );
-    finishRun(S, results || []);
-  } catch (e) {
-    if (e.message === "Stopped by user") {
-      S.logs.push("! Stopping...");
-      S.logs.push("=== STOPPED ===");
-    } else {
-      S.logs.push("Fatal error: " + e.message);
-    }
-    finishRun(S, null);
-  }
+  const job = {
+    runId: S.runId,
+    user: req.user.user,
+    name,
+    client,
+    cfg: {
+      apiKey: ak,
+      maxJobs: maxJobs || 50,
+      sources: sources || ["indeed"],
+      speed: speed || "normal"
+    },
+    queuedAt: Date.now()
+  };
+  runIndex.set(job.runId, { user: job.user, workerId: null, state: "queued", name, queuedAt: job.queuedAt, startedAt: null, endedAt: null });
+  jobQueue.push(job);
+
+  const idleNow = workers.some(w => w.state === "idle");
+  const position = idleNow ? 0 : jobQueue.length;
+  if (!idleNow) S.logs.push("All " + WORKER_COUNT + " workers busy - queued at position " + position + ".");
+  res.json({ status: "started", runOn: "cloud", runId: S.runId, queuePosition: position, workers: WORKER_COUNT });
+
+  dispatchQueue();
 });
 
 app.post("/api/continue-automation", (req, res) => {
@@ -1691,6 +1863,7 @@ app.post("/api/continue-automation", (req, res) => {
   if (!S.isRunning || !S.setupPending) return res.status(400).json({ error: "No setup confirmation is pending." });
   S.setupContinueRequested = true;
   S.logs.push("Continue Automation clicked.");
+  syncWorkerControl(S);
   res.json({ status: "continuing" });
 });
 
@@ -1700,6 +1873,15 @@ app.post("/api/stop", (req, res) => {
   S.stopRequested = true;
   S.logs.push("! Stop requested — finishing current application...");
   if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "stop" })); } catch {} }
+  // Drop it from the queue if it has not started yet.
+  const qi = jobQueue.findIndex(j => j.user === S.user);
+  if (qi >= 0) {
+    const [j] = jobQueue.splice(qi, 1);
+    const r = runIndex.get(j.runId); if (r) { r.state = "cancelled"; r.endedAt = Date.now(); }
+    S.logs.push("Removed from the queue before it started.");
+    finishRun(S, null);
+  }
+  syncWorkerControl(S);
   res.json({ status: "stopping" });
 });
 
@@ -1710,6 +1892,7 @@ app.post("/api/pause", (req, res) => {
   S.pauseRequested = true;
   S.logs.push("|| Pause requested - AI will pause at the next safe point...");
   if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "pause" })); } catch {} }
+  syncWorkerControl(S);
   res.json({ status: "pausing" });
 });
 
@@ -1719,6 +1902,7 @@ app.post("/api/resume", (req, res) => {
   S.pauseRequested = false;
   S.logs.push("> Resume requested.");
   if (S.desktopRun && S.agent) { try { S.agent.ws.send(JSON.stringify({ type: "resume" })); } catch {} }
+  syncWorkerControl(S);
   res.json({ status: "resuming" });
 });
 
@@ -1734,6 +1918,8 @@ app.get("/api/status", (req, res) => {
     mode: S.mode,
     browserStatus: S.browserStatus,
     viewerConnected: S.desktopRun ? S.watchers.size > 0 : vncViewerCount > 0,
+    workerId: S.workerId != null ? S.workerId : null,
+    pool: queueView(),
     viewerAvailable: VIEWER_AVAILABLE,
     progress: S.jobProgress,
     submitted: S.submittedCount,
@@ -1827,6 +2013,7 @@ app.get("/api/health", (req, res) => {
     // Whether Chrome profiles (and therefore Indeed logins) are on a persistent
     // disk. Exposed so the mount can be confirmed without reading deploy logs.
     profileStorage: profileStorageInfo(),
+    pool: queueView(),
     agents: agentsView
   });
 });
@@ -1922,6 +2109,13 @@ const server = app.listen(PORT, () => {
   console.log("  Port: " + PORT);
   console.log("  Open: http://localhost:" + PORT);
   profileStorageReport();
+  // Bring the worker pool up. Each worker owns one Chrome on its own X display,
+  // so customers never share a browser, a profile or a viewer.
+  for (let i = 0; i < WORKER_COUNT; i++) {
+    try { startWorker(i); } catch (e) { console.error("worker " + i + " failed to start:", e.message); }
+  }
+  console.log("  Workers : " + WORKER_COUNT + " (displays :" + DISPLAY_BASE + "-:" + (DISPLAY_BASE + WORKER_COUNT - 1) +
+              ", vnc " + VNC_PORT + "-" + (VNC_PORT + WORKER_COUNT - 1) + ")");
   console.log("");
 });
 
@@ -2063,18 +2257,30 @@ server.on("upgrade", (req, socket, head) => {
   }
 
   if (pathname !== "/ws/vnc") { socket.destroy(); return; }
-  // Cloud VNC shows the shared container desktop: only admins or the owner
-  // of the currently active cloud run may connect.
+  // Each worker owns its own X display and x11vnc port, so a viewer is bound
+  // to exactly one worker and can never show another customer's browser.
+  // Pick the worker by ?run=<runId>, else the caller's own active run.
   const vu = isAuthed(req);
-  if (!vu || (!vu.admin && cloudRunUser !== vu.user)) {
+  if (!vu) {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
+  let wantRun = null;
+  try { wantRun = new URL(req.url, "http://x").searchParams.get("run"); } catch {}
+  let target = wantRun ? workers.find(w => w.runId === wantRun)
+                       : workers.find(w => w.user === vu.user && w.runId);
+  if (target && !vu.admin && target.user !== vu.user) target = null;  // not your run
+  if (!target && !vu.admin) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  const vncPort = target ? target.vncPort : VNC_PORT;
   socket.setNoDelay(true); // flush key/mouse events immediately (no Nagle)
   wss.handleUpgrade(req, socket, head, (ws) => {
     trackSocket(ws);
-    const tcp = net.connect(VNC_PORT, "127.0.0.1");
+    const tcp = net.connect(vncPort, "127.0.0.1");
     tcp.setNoDelay(true);
     let counted = false;
     const teardown = () => {
