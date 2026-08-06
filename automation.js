@@ -563,7 +563,10 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  getSH, getIndeed, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  // Dynamic-form plumbing, so a probe can watch the reveal the engine watches.
+  installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
+  get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1967,6 +1970,160 @@ async function fillComboboxes(t, profile, log){
   return handled;
 }
 
+// --- Dynamic (conditional) forms --------------------------------------------
+// Answering one question routinely REVEALS others: work authorization -> visa
+// fields, "speak another language?" -> language + fluency, veteran / disability
+// / security clearance -> follow-up questions. fillForm() reads the DOM once,
+// so controls created by its OWN answers are invisible to that pass.
+//
+// The pieces below let the fill loop notice a reveal and then handle ONLY the
+// new controls, driven by real DOM mutations instead of a fixed sleep:
+//   AF_SEEN                stamped on every control a pass has already handled
+//   installControlWatcher  MutationObserver that timestamps control changes
+//   waitForQuiet           returns the moment those changes stop
+//   waitForControlChange   waits for a reveal that has not started yet
+//   countUnseenControls    how many visible controls the last pass never saw
+const AF_SEEN = "data-af-seen";
+const AF_REF = "data-af-ref";
+const MAX_DYNAMIC_PASSES = 5;
+// How long to keep watching for a reveal that has not started yet. Only spent
+// on a page that actually has a radio / checkbox / select to trigger one, and
+// only when the pass found nothing new - so a form with no conditional logic
+// pays it once, and a form with one pays nothing.
+const REVEAL_BUDGET_MS = 2000;
+
+// What counts as "a control appeared" for the watcher. Wider than the native
+// set the collector fills, because a React-Select / MUI popup rendering is also
+// a sign the form is still building itself and we should keep waiting.
+const AF_WATCH_SEL = 'input,select,textarea,[contenteditable="true"],[role="radio"],[role="combobox"],[role="listbox"]';
+
+// Only mutations that can add or reveal a control reset the clock. Spinners,
+// animations and text updates must not, or the settle wait would be held open
+// by unrelated page activity and we would be back to guessing at a duration.
+async function installControlWatcher(t){
+  try {
+    await t.evaluate((SEL) => {
+      try { if (window.__afWatch && window.__afWatch.obs) window.__afWatch.obs.disconnect(); } catch {}
+      const isCtl = n => !!(n && n.nodeType === 1 && ((n.matches && n.matches(SEL)) || (n.querySelector && n.querySelector(SEL))));
+      const st = { last: performance.now(), hits: 0, obs: null };
+      st.obs = new MutationObserver(list => {
+        for (const m of list) {
+          let relevant = false;
+          if (m.type === "childList") {
+            for (const n of m.addedNodes) if (isCtl(n)) { relevant = true; break; }
+            if (!relevant) for (const n of m.removedNodes) if (isCtl(n)) { relevant = true; break; }
+          } else if (isCtl(m.target)) relevant = true;
+          if (relevant) { st.last = performance.now(); st.hits++; return; }
+        }
+      });
+      st.obs.observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["style", "class", "hidden", "disabled", "aria-hidden", "aria-expanded"]
+      });
+      window.__afWatch = st;
+    }, AF_WATCH_SEL);
+  } catch {}
+}
+
+// How many control-affecting mutations the watcher has recorded so far.
+async function controlHits(t){
+  try { return await t.evaluate(() => (window.__afWatch ? window.__afWatch.hits : -1)); } catch { return -1; }
+}
+
+// Returns once control-affecting mutations have stopped for quietMs - i.e. a
+// reveal that is already under way has finished rendering. When nothing is
+// changing it returns on the first poll, so an idle page pays almost nothing.
+async function waitForQuiet(t, quietMs, maxWaitMs){
+  const quiet = quietMs || 250;
+  try {
+    await t.waitForFunction(q => {
+      const w = window.__afWatch;
+      if (!w) return true;
+      return performance.now() - w.last >= q;
+    }, quiet, { timeout: maxWaitMs || 3000, polling: 50 });
+  } catch {}
+}
+
+// Waits for the NEXT control-affecting mutation after `sinceHits`. This is the
+// late-reveal case: the answer has been given, the page has not reacted yet
+// (SmartApply fetches some follow-up questions), and the DOM is momentarily
+// quiet - so "quiet" alone would wrongly conclude nothing is coming. Resolves
+// true the instant the mutation lands, false if the budget expires.
+async function waitForControlChange(t, sinceHits, maxWaitMs){
+  try {
+    await t.waitForFunction(h => {
+      const w = window.__afWatch;
+      return !!w && w.hits > h;
+    }, sinceHits, { timeout: maxWaitMs || 2000, polling: 50 });
+    return true;
+  } catch { return false; }
+}
+
+// The identity a control keeps across a re-render. SmartApply re-mounts its
+// React nodes between passes, which throws away any attribute we stamped on
+// them - so a control we had already handled came back looking brand new and
+// the loop burned every pass on it. Tracking identity as well as the attribute
+// makes "already handled" survive the re-mount.
+// The identity of a control, as computed inside the page. Playwright cannot
+// pass a closure into evaluate(), and injecting it as source to eval() would
+// break on any page with a strict Content-Security-Policy - taking the whole
+// collector down with it. So this exact function is written out literally in
+// the two evaluates that need it (countUnseenControls and fillForm's
+// collector). KEEP THE TWO COPIES IDENTICAL.
+//
+//   const keyOf = el => {
+//     const nm = (el.getAttribute("name") || "").trim();
+//     const lab = ((el.getAttribute("aria-label") || "").trim()
+//       || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+//       || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+//     const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+//     const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+//     return (nm || lab) ? base : base + "|#" + (el.id || "");
+//   };
+//
+// It deliberately excludes id whenever anything stabler exists: SmartApply's
+// ids come from React's useId and are regenerated on every render, so an
+// id-based identity changed as often as the node did.
+
+// Visible native controls that no pass has handled == what a reveal added.
+// Restricted to the native set the collector actually stamps, so a control the
+// engine never claims to own cannot keep the loop running forever. Also reports
+// whether the page holds any control that COULD trigger a reveal, so a pure
+// text page never spends the late-reveal budget.
+async function countUnseenControls(t, seenKeys){
+  try {
+    return await t.evaluate(({ SEEN, keys }) => {
+      const keyOf = el => {                      // keep identical to fillForm's copy
+        const nm = (el.getAttribute("name") || "").trim();
+        const lab = ((el.getAttribute("aria-label") || "").trim()
+          || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+          || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+        const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+        const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+        return (nm || lab) ? base : base + "|#" + (el.id || "");
+      };
+      const seen = new Set(keys || []);
+      const hiddenBlock = el => {
+        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+          const s = getComputedStyle(n);
+          if (s.display === "none" || s.visibility === "hidden") return true;
+          if (n.hasAttribute("hidden")) return true;
+        }
+        return false;
+      };
+      let unseen = 0, triggers = 0;
+      for (const el of document.querySelectorAll("input,select,textarea")) {
+        if (el.type === "hidden" || el.disabled) continue;
+        if (hiddenBlock(el)) continue;
+        if (el.type === "radio" || el.type === "checkbox" || el.tagName === "SELECT") triggers++;
+        if (el.hasAttribute(SEEN) || seen.has(keyOf(el))) continue;
+        unseen++;
+      }
+      return { unseen, triggers };
+    }, { SEEN: AF_SEEN, keys: [...(seenKeys || [])] });
+  } catch { return { unseen: 0, triggers: 0 }; }
+}
+
 async function formFingerprint(t){
   return t.evaluate(() => {
     const vis = el => {
@@ -1984,18 +2141,58 @@ async function formFingerprint(t){
   }).catch(() => "?");
 }
 
+// fill visible controls -> answer radios -> wait for the DOM mutation ->
+// collect newly visible controls -> fill ONLY those -> repeat -> Continue.
+//
+// Pass 1 fills everything visible. Every later pass runs with onlyNew, so it
+// touches only controls the reveal added - identity fields are not cleared and
+// retyped over and over, and each control is handled exactly once. The loop
+// ends as soon as a pass reveals nothing, and can never run more than
+// MAX_DYNAMIC_PASSES times.
 async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
-  const cap = maxPasses || 4;
-  let ok = true, prev = null;
+  const cap = Math.max(1, Math.min(maxPasses || MAX_DYNAMIC_PASSES, MAX_DYNAMIC_PASSES));
+  const seenKeys = new Set();
+  let ok = true;
   for (let pass = 1; pass <= cap; pass++) {
-    ok = await fillForm(t, clientName, profile, log);
+    await installControlWatcher(t);
+    const handledBefore = seenKeys.size;
+
+    if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
-    try { await t.waitForTimeout(600); } catch { break; }   // let revealed fields render
-    const fp = await formFingerprint(t);
-    const unfilled = Number(fp.split(":")[1] || 0);
-    if (fp === prev || unfilled === 0 || pass === cap) break;
-    prev = fp;
-    log("  [Rescan] form changed while filling - checking for newly revealed fields (pass " + (pass + 1) + ")");
+    // A radio the safety net answers here can itself reveal fields, so it has
+    // to run INSIDE the loop - not only once after it, as it used to.
+    await ensureRadiosAnswered(t, profile, log).catch(() => true);
+
+    // Let whatever our answers started finish rendering, then look for fields
+    // we have not handled. If there are none, the reveal may still be in
+    // flight, so wait for the mutation itself - never for a fixed duration.
+    await waitForQuiet(t, 250, 3000);
+    let { unseen, triggers } = await countUnseenControls(t, seenKeys);
+    if (!unseen && triggers) {
+      if (await waitForControlChange(t, await controlHits(t), REVEAL_BUDGET_MS)) {
+        await waitForQuiet(t, 250, 3000);
+        ({ unseen } = await countUnseenControls(t, seenKeys));
+      }
+    }
+
+    if (!unseen) {
+      if (pass > 1) log("  [Dynamic] nothing further revealed - form complete after " + pass + " passes");
+      break;
+    }
+    // No-progress guard, measured as controls actually handled rather than as
+    // a count of what is left. A page that keeps revealing genuinely new fields
+    // keeps growing the seen-set and keeps going; a page whose controls we
+    // cannot handle (or that re-mounts them under a new identity) does not, and
+    // retrying it would just burn the remaining passes.
+    if (seenKeys.size <= handledBefore) {
+      log("  [Dynamic] " + unseen + " field(s) the engine cannot handle - not retrying them");
+      break;
+    }
+    if (pass === cap) {
+      log("  [Dynamic] pass limit (" + cap + ") reached with " + unseen + " newly revealed field(s) left");
+      break;
+    }
+    log("  [Dynamic] " + unseen + " field(s) revealed by pass " + pass + " - filling only those");
   }
   return ok;
 }
@@ -2246,7 +2443,10 @@ function pickOptionIndex(label, texts, profile){
   return i;
 }
 
-async function fillForm(t, clientName, profile, log) {
+// opts.onlyNew: skip every control a previous pass already stamped, so a rescan
+// pass fills the fields a reveal just added and nothing else.
+async function fillForm(t, clientName, profile, log, opts) {
+  const onlyNew = !!(opts && opts.onlyNew);
   const pName = properName(clientName);
 
   await scrollAll(t); await t.waitForTimeout(500); await scrollAll(t);
@@ -2281,12 +2481,53 @@ async function fillForm(t, clientName, profile, log) {
     if (isResumePage) return true;
   }
 
-  const formData = await t.evaluate(() => {
-    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [] };
+  const formData = await t.evaluate(({ onlyNew, SEEN, REF, seenKeys }) => {
+    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [], handledKeys: [] };
+    const keyOf = el => {                        // keep identical to countUnseenControls' copy
+      const nm = (el.getAttribute("name") || "").trim();
+      const lab = ((el.getAttribute("aria-label") || "").trim()
+        || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+        || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+      const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+      const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+      return (nm || lab) ? base : base + "|#" + (el.id || "");
+    };
+    const seenSet = new Set(seenKeys || []);
+
+    // A control inside a display:none / visibility:hidden / [hidden] container
+    // is a conditional block the page has NOT revealed yet. Collecting one used
+    // to abort the entire fill: a hidden radio can never be clicked, so the
+    // radio loop hit its "option not found" branch and returned, abandoning
+    // every field after it.
+    //
+    // This deliberately ignores opacity:0 and off-screen positioning. Indeed
+    // SmartApply (and most ATS forms) render the real <input> exactly that way
+    // behind a styled label, and those are genuine, fillable controls.
+    const hiddenBlock = el => {
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.display === "none" || s.visibility === "hidden") return true;
+        if (n.hasAttribute("hidden")) return true;
+      }
+      return false;
+    };
+    // "Already handled" is the attribute OR the identity, so a control that was
+    // re-mounted between passes (losing the attribute) is still recognised.
+    const skip = el => hiddenBlock(el) || (onlyNew && (el.hasAttribute(SEEN) || seenSet.has(keyOf(el))));
+
+    // A stable handle for controls with no id. Document-order indexes shift the
+    // moment a reveal inserts a field above them, which on a dynamic form means
+    // a later fill writes into the wrong box.
+    const refOf = (el, prefix, idx) => {
+      let r = el.getAttribute(REF);
+      if (!r) { r = prefix + idx + "-" + Math.random().toString(36).slice(2, 7); el.setAttribute(REF, r); }
+      return r;
+    };
 
     const groups = {};
     document.querySelectorAll('input[type="radio"]').forEach(r => {
       const n = r.getAttribute("name"); if (!n) return;
+      if (skip(r)) return;
       if (!groups[n]) groups[n] = [];
       const lbl = r.closest("label") || document.querySelector('label[for="' + r.id + '"]');
       groups[n].push({ id: r.id, text: lbl ? lbl.textContent.trim() : "", checked: r.checked });
@@ -2392,6 +2633,7 @@ async function fillForm(t, clientName, profile, log) {
 
     const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     document.querySelectorAll(TEXT_SEL).forEach((inp, idx) => {
+      if (skip(inp)) return;
       const lt = labelFor(inp).trim();
       const ph = inp.getAttribute("placeholder") || "";
       const nm = inp.getAttribute("name") || "";
@@ -2405,10 +2647,11 @@ async function fillForm(t, clientName, profile, log) {
 
       if (!isIdentity) { if (hasValue) return; if (!req && !isKnown) return; }
 
-      result.texts.push({ idx, id: inp.id, type: inp.type, label: lt, placeholder: ph, name: nm, autocomplete: ac, overwrite: isIdentity, required: req, current: inp.value || "" });
+      result.texts.push({ idx, ref: refOf(inp, "t", idx), id: inp.id, type: inp.type, label: lt, placeholder: ph, name: nm, autocomplete: ac, overwrite: isIdentity, required: req, current: inp.value || "" });
     });
 
-    document.querySelectorAll("textarea").forEach(ta => {
+    document.querySelectorAll("textarea").forEach((ta, tIdx) => {
+      if (skip(ta)) return;
       if (ta.value && ta.value.trim()) return;
       const req = ta.getAttribute("required") !== null || ta.getAttribute("aria-required") === "true";
       let ctx = ""; let p = ta.parentElement;
@@ -2416,7 +2659,9 @@ async function fillForm(t, clientName, profile, log) {
         if (p.textContent.length > 20 && p.textContent.length < 500) { ctx = p.textContent.trim(); break; }
         p = p.parentElement;
       }
-      if (req || ctx.toLowerCase().includes("n/a") || ctx.toLowerCase().includes("required")) result.textareas.push({ id: ta.id, context: ctx.substring(0, 200) });
+      // ref, not just id: a revealed essay box ("If yes, please describe...")
+      // usually has no id, and the id-only fill path silently did nothing.
+      if (req || ctx.toLowerCase().includes("n/a") || ctx.toLowerCase().includes("required")) result.textareas.push({ id: ta.id, ref: refOf(ta, "a", tIdx), context: ctx.substring(0, 200) });
     });
 
     try {
@@ -2424,6 +2669,7 @@ async function fillForm(t, clientName, profile, log) {
       const nodes = document.querySelectorAll(rteSelectors.join(','));
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
+        if (hiddenBlock(el)) continue;
         const txt = (el.textContent || el.innerText || '').trim();
         if (txt) continue;
         let autoId = el.getAttribute('data-auto-rte');
@@ -2437,6 +2683,7 @@ async function fillForm(t, clientName, profile, log) {
     } catch(e) {}
 
     document.querySelectorAll('input[type="checkbox"]:not(:checked)').forEach(cb => {
+      if (skip(cb)) return;
       if ((cb.id || "").includes("recaptcha")) return;
       const lbl = cb.closest("label") || document.querySelector('label[for="' + cb.id + '"]');
       const aria = cb.getAttribute("aria-label") || "";
@@ -2445,6 +2692,7 @@ async function fillForm(t, clientName, profile, log) {
     });
 
     document.querySelectorAll("select").forEach((sel, sIdx) => {
+      if (skip(sel)) return;
       if (sel.value && sel.selectedIndex > 0) return;
       // Reuse the same label resolver the text inputs use: a wrapping <label>
       // is only one of several ways a form labels a control, and government /
@@ -2454,13 +2702,28 @@ async function fillForm(t, clientName, profile, log) {
       const lt = (labelFor(sel) || (sel.closest("label") ? sel.closest("label").textContent : "") || "").trim();
       const opts = [...sel.querySelectorAll("option")].map(o => ({ value: o.value, text: o.textContent.trim() }));
       // idx lets us address a <select> that has no id at all.
-      result.dropdowns.push({ id: sel.id || null, idx: sIdx, label: lt,
+      result.dropdowns.push({ id: sel.id || null, idx: sIdx, ref: refOf(sel, "s", sIdx), label: lt,
         required: sel.hasAttribute("required") || sel.getAttribute("aria-required") === "true",
         options: opts });
     });
 
+    // Everything visible this collector looked at is now handled - including
+    // the controls it deliberately declined (already answered, optional and
+    // unrecognised). Stamping happens in the SAME synchronous task as the
+    // collection above, so a field revealed a moment later cannot be marked
+    // without ever having been considered: it stays unstamped and the next
+    // pass picks it up as newly revealed.
+    for (const el of document.querySelectorAll("input,select,textarea")) {
+      if (el.type === "hidden" || hiddenBlock(el)) continue;
+      el.setAttribute(SEEN, "1");
+      result.handledKeys.push(keyOf(el));
+    }
+
     return result;
-  });
+  }, { onlyNew, SEEN: AF_SEEN, REF: AF_REF, seenKeys: [...(opts && opts.seenKeys || [])] });
+
+  // Hand the identities back so the caller's seen-set outlives a re-render.
+  if (opts && opts.seenKeys) for (const k of formData.handledKeys || []) opts.seenKeys.add(k);
 
   for (const group of formData.radios) {
     const answer = decideAnswer(group.question, group.options, profile);
@@ -2619,9 +2882,15 @@ async function fillForm(t, clientName, profile, log) {
 
     const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     let ok = false;
+    // Prefer id, then the ref stamped at collection time. Document-order nth()
+    // is the last resort: on a dynamic form a reveal can insert a field above
+    // this one between the collect and the fill, which shifts every index.
+    const textEl = () => inp.id ? t.locator('#' + esc(inp.id))
+      : inp.ref ? t.locator('[' + AF_REF + '="' + inp.ref + '"]')
+      : t.locator(TEXT_SEL).nth(inp.idx);
 
     try {
-      const el = inp.id ? t.locator('#' + esc(inp.id)) : t.locator(TEXT_SEL).nth(inp.idx);
+      const el = textEl();
       if ((await el.count()) > 0) {
         await el.scrollIntoViewIfNeeded().catch(() => {});
         await el.click({ force: true }).catch(() => {});
@@ -2634,7 +2903,7 @@ async function fillForm(t, clientName, profile, log) {
 
     if (!ok) {
       try {
-        const el = inp.id ? t.locator('#' + esc(inp.id)) : t.locator(TEXT_SEL).nth(inp.idx);
+        const el = textEl();
         if ((await el.count()) > 0) {
           await el.click({ force: true }).catch(() => {});
           await el.press("Control+a").catch(() => {});
@@ -2648,8 +2917,10 @@ async function fillForm(t, clientName, profile, log) {
 
     if (!ok) {
       try {
-        await t.evaluate(({ sel, idx, id, val }) => {
-          const el = id ? document.getElementById(id) : document.querySelectorAll(sel)[idx];
+        await t.evaluate(({ sel, idx, id, ref, refAttr, val }) => {
+          const el = id ? document.getElementById(id)
+            : ref ? document.querySelector('[' + refAttr + '="' + ref + '"]')
+            : document.querySelectorAll(sel)[idx];
           if (!el) return;
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
           setter.call(el, "");
@@ -2658,7 +2929,7 @@ async function fillForm(t, clientName, profile, log) {
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
           el.dispatchEvent(new Event("blur", { bubbles: true }));
-        }, { sel: TEXT_SEL, idx: inp.idx, id: inp.id || null, val });
+        }, { sel: TEXT_SEL, idx: inp.idx, id: inp.id || null, ref: inp.ref || null, refAttr: AF_REF, val });
       } catch {}
     }
 
@@ -2696,15 +2967,15 @@ async function fillForm(t, clientName, profile, log) {
 
       // Plain textareas previously always received the literal "N/A".
       const text = answer || "N/A";
-      if (ta.id) {
-        const el = t.locator('#' + esc(ta.id));
-        if ((await el.count()) > 0) { await el.fill(text); continue; }
-      }
-      await t.evaluate(({ id, text }) => {
-        const el = document.getElementById(id); if (!el) return;
+      const taEl = ta.id ? t.locator('#' + esc(ta.id))
+        : ta.ref ? t.locator('[' + AF_REF + '="' + ta.ref + '"]') : null;
+      if (taEl && (await taEl.count()) > 0) { await taEl.fill(text); continue; }
+      await t.evaluate(({ id, ref, refAttr, text }) => {
+        const el = id ? document.getElementById(id) : (ref ? document.querySelector('[' + refAttr + '="' + ref + '"]') : null);
+        if (!el) return;
         const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
         nativeSet.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-      }, { id: ta.id, text });
+      }, { id: ta.id || null, ref: ta.ref || null, refAttr: AF_REF, text });
     } catch {}
   }
 
@@ -2819,7 +3090,9 @@ async function fillForm(t, clientName, profile, log) {
       // that silently selected nothing, reported "Dropdown validation failed"
       // and RETURNED - abandoning every remaining dropdown on the page. Address
       // by id when there is one, otherwise by document order.
-      const el = dd.id ? t.locator('#' + esc(dd.id)) : t.locator("select").nth(dd.idx);
+      const el = dd.id ? t.locator('#' + esc(dd.id))
+        : dd.ref ? t.locator('[' + AF_REF + '="' + dd.ref + '"]')
+        : t.locator("select").nth(dd.idx);
       let ok = false;
       try {
         if ((await el.count()) > 0) {
