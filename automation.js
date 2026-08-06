@@ -563,7 +563,7 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint,
+  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1848,6 +1848,125 @@ async function selectRadioOption(t, name, targetIdx, log){
 // textareas skip non-empty values, checkboxes skip checked ones) - so the
 // smallest correct fix is to run it again while the form keeps changing,
 // instead of restructuring fillForm.
+// Searchable / custom dropdowns (React Select, MUI Autocomplete, Ant Design,
+// Select2, plain ARIA combobox). These render an input plus a popup listbox
+// instead of a <select>, so fillForm never saw them. Detection is ARIA-first
+// with library class names as a fallback, and the choice comes from the SAME
+// pickOptionIndex() the native <select> path uses - no duplicated rules.
+const COMBO_SEL = [
+  '[role="combobox"]',
+  '.react-select__control', '[class*="react-select__control"]',
+  '.MuiAutocomplete-root', '.ant-select', '.select2-container'
+].join(",");
+
+async function fillComboboxes(t, profile, log){
+  let handled = 0;
+  let boxes = [];
+  try {
+    boxes = await t.evaluate((sel) => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      const labelOf = el => {
+        const id = el.getAttribute("aria-labelledby");
+        if (id) { const n = id.split(/\s+/).map(x => (document.getElementById(x) || {}).textContent || "").join(" ").trim(); if (n) return n; }
+        const al = el.getAttribute("aria-label"); if (al) return al;
+        const lab = el.closest("label"); if (lab) return lab.textContent.trim();
+        const inner = el.querySelector("input[aria-label]");
+        if (inner) return inner.getAttribute("aria-label");
+        // Walk from the element ITSELF, not its parent: starting at the parent
+        // skips the adjacent <span>Label</span> and grabs the whole previous
+        // block instead, which produced labels like "Country Select an option
+        // Canada United States" and defeated every label rule.
+        let n = el, hops = 0;
+        while (n && hops++ < 5) {
+          let prev = n.previousElementSibling;
+          while (prev) {
+            const txt = (prev.textContent || "").trim();
+            // A label is short and holds no controls of its own.
+            if (txt && txt.length < 80 && !prev.querySelector("input,select,textarea,[role=option]")) return txt;
+            prev = prev.previousElementSibling;
+          }
+          n = n.parentElement;
+        }
+        return "";
+      };
+      const already = el => {
+        const txt = (el.innerText || "").trim();
+        // react-select/ant show the chosen value as text inside the control
+        if (txt && !/^\s*(select|choose|please select)/i.test(txt)) return true;
+        const inp = el.querySelector("input");
+        return !!(inp && inp.value && inp.value.trim());
+      };
+      const out = [];
+      document.querySelectorAll(sel).forEach((el, i) => {
+        if (!vis(el)) return;
+        if (el.closest("select")) return;                 // native handled elsewhere
+        if (already(el)) return;                          // already answered
+        el.setAttribute("data-auto-combo", String(i));
+        out.push({ key: String(i), label: labelOf(el).slice(0, 120) });
+      });
+      return out;
+    }, COMBO_SEL);
+  } catch { return 0; }
+  if (!boxes.length) return 0;
+
+  for (const box of boxes) {
+    const root = t.locator('[data-auto-combo="' + box.key + '"]').first();
+    try {
+      await root.scrollIntoViewIfNeeded().catch(() => {});
+      await root.click({ timeout: 4000 }).catch(() => {});
+      await t.waitForTimeout(450);                        // let the popup render
+
+      // Options can be portalled to <body>, so read them document-wide.
+      const opts = await t.evaluate(() => {
+        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
+        return [...document.querySelectorAll(sel)].filter(vis).map(o => (o.innerText || o.textContent || "").trim()).filter(Boolean).slice(0, 200);
+      }).catch(() => []);
+      if (!opts.length) { await t.keyboard.press("Escape").catch(() => {}); continue; }
+
+      const idx = pickOptionIndex(box.label, opts, profile || {});
+      if (idx < 0) { await t.keyboard.press("Escape").catch(() => {}); continue; }
+      const want = opts[idx];
+
+      // Searchable ones filter as you type; typing also narrows long lists.
+      const typer = root.locator("input").first();
+      if ((await typer.count().catch(() => 0)) > 0) {
+        await typer.type(want.slice(0, 24), { delay: 20 }).catch(() => {});
+        await t.waitForTimeout(400);
+      }
+
+      const clicked = await t.evaluate((w) => {
+        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
+        const list = [...document.querySelectorAll(sel)].filter(vis);
+        const exact = list.find(o => (o.innerText || "").trim() === w);
+        const loose = list.find(o => (o.innerText || "").trim().toLowerCase().startsWith(String(w).toLowerCase().slice(0, 12)));
+        const target = exact || loose || list[0];
+        if (!target) return false;
+        target.scrollIntoView({ block: "center" });
+        target.click();
+        return true;
+      }, want).catch(() => false);
+
+      if (!clicked) { await t.keyboard.press("Enter").catch(() => {}); }
+      await t.waitForTimeout(400);
+
+      const ok = await root.evaluate(el => {
+        const txt = (el.innerText || "").trim();
+        const inp = el.querySelector("input");
+        return (!!txt && !/^\s*(select|choose|please select)/i.test(txt)) || !!(inp && inp.value && inp.value.trim());
+      }).catch(() => false);
+
+      if (ok) { handled++; log("  ? " + (box.label || "dropdown").slice(0, 70)); log("    = " + want.slice(0, 60)); }
+      else log("  ! searchable dropdown would not accept a value: " + (box.label || box.key).slice(0, 60));
+    } catch (e) {
+      log("  ! searchable dropdown error (" + (box.label || box.key).slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return handled;
+}
+
 async function formFingerprint(t){
   return t.evaluate(() => {
     const vis = el => {
@@ -1870,6 +1989,7 @@ async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
   let ok = true, prev = null;
   for (let pass = 1; pass <= cap; pass++) {
     ok = await fillForm(t, clientName, profile, log);
+    await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
     try { await t.waitForTimeout(600); } catch { break; }   // let revealed fields render
     const fp = await formFingerprint(t);
     const unfilled = Number(fp.split(":")[1] || 0);
@@ -2067,6 +2187,63 @@ function decideAnswer(qText, optTexts, pr) {
 
   // For non-Yes/No questions, defer to AI
   return "__AI__";
+}
+
+// Chooses which option to take for a labelled option-list control, given the
+// option TEXTS. Shared by native <select> and by custom comboboxes so both obey
+// the same rules - the combobox handler does not re-implement them.
+// Returns the index of the chosen option, or -1.
+// US state abbreviation -> full name. A profile stores "TX"; option lists show
+// "Texas". Data only, used by pickOptionIndex.
+const US_STATES = {
+  AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",
+  DE:"Delaware",DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",
+  IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",
+  MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",
+  NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",NM:"New Mexico",NY:"New York",
+  NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",PA:"Pennsylvania",
+  RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",
+  VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"
+};
+
+function pickOptionIndex(label, texts, profile){
+  const lt = String(label || "").toLowerCase();
+  const t = texts.map(x => String(x || ""));
+  const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+  const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
+  let i = -1;
+
+  if (lt.includes("country")) i = find(/united states|usa|u\.s\.|^us$/i);
+
+  if (i < 0 && lt.includes("state")) {
+    const prefer = ((profile.location || "").split(",")[1] || profile.state || "").trim();
+    if (prefer) {
+      // A profile stores "TX" but a combobox lists "Texas", and "texas" does
+      // not contain "tx" - so match the abbreviation against the full name too.
+      // Native <select> got away with this by matching option.value; custom
+      // comboboxes have no values, only text.
+      const pl = prefer.toLowerCase();
+      const full = (US_STATES[prefer.toUpperCase()] || "").toLowerCase();
+      for (let k = 0; k < t.length; k++) {
+        if (!real(k)) continue;
+        const ot = t[k].toLowerCase();
+        if (ot === pl || (full && ot === full) || (full && ot.includes(full)) || (pl.length > 3 && ot.includes(pl))) { i = k; break; }
+      }
+    }
+  }
+  if (i < 0 && (lt.includes("authorized") || lt.includes("work authorization") || lt.includes("eligible to work")))
+    i = find(/yes|i am authorized|citizen|work authorized|authorized to work/i);
+  if (i < 0 && (lt.includes("experience") || lt.includes("years")))
+    i = find(/\d+\+?\s*years|\d+-\d+\s*years|^\d+$/i);
+  if (i < 0 && lt.includes("education"))
+    i = find(/bachelor|master|associate|high school|phd|doctoral/i);
+  if (i < 0 && lt.includes("notice"))
+    i = find(/immediate|immediately|2 weeks|one week|1 week|30 days|soon|two weeks/i);
+
+  // Nothing matched: take the first real option rather than leaving a required
+  // control empty.
+  if (i < 0) { for (let k = 0; k < t.length; k++) if (real(k)) { i = k; break; } }
+  return i;
 }
 
 async function fillForm(t, clientName, profile, log) {
