@@ -16,6 +16,14 @@ let _resumeCtx = null, _jobCtx = null;
 // True once this run has a confirmed Indeed session. A SimplyHired-only run
 // starts false and establishes it lazily, the first time a Quick Apply needs it.
 let _indeedSessionOk = false;
+// Verification only: when cfg.dryRun is set the engine behaves identically
+// except that it never presses Submit - it saves the draft at the submit screen
+// and reports status "reached_submit_dryrun".
+let _dryRun = false;
+// Verification only: cfg.diagnose is awaited at the points where the engine
+// concludes it cannot advance, so a test run can record WHICH control blocked
+// it. Never set in normal operation and never changes what the engine does.
+let _diagnose = null;
 
 // Dashboard control hooks (pause/resume, mode + browser status reporting).
 // Defaults keep standalone test scripts working without a server.
@@ -3502,6 +3510,20 @@ async function handleResumeDetailsPage(p, log) {
   }
 }
 
+// True when the page is offering to send the application. Deliberately matches
+// ANY visible submit-labelled control rather than one exact string: the dry-run
+// guard that uses this must never be fooled by a label variant into letting a
+// real application go out.
+async function submitScreenPresent(wt){
+  try {
+    return await wt.evaluate(() =>
+      [...document.querySelectorAll('button,[role="button"],input[type="submit"]')]
+        .filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 || r.height > 0; })
+        .some(b => /submit/i.test(b.innerText || b.value || ""))
+    );
+  } catch { return false; }
+}
+
 async function cleanup(mp){ try { for (const p of mp.context().pages()) if (p !== mp) await p.close().catch(() => {}); } catch {} }
 
 export async function runAutomation(cl, cfg, onLog){
@@ -3515,6 +3537,9 @@ export async function runAutomation(cl, cfg, onLog){
   _resumeCtx = buildResumeContext(_rt); // parsed once per run, reused for every question
   _jobCtx = null;
   _indeedSessionOk = false;
+  _dryRun = !!cfg.dryRun;
+  _diagnose = typeof cfg.diagnose === "function" ? cfg.diagnose : null;
+  if (_dryRun) log("[Dry run] Applications will be filled and saved as drafts, never submitted.");
 
   const st = cl.searchQuery || cl.role;
   if (!cl.name || !st || !_rp) {
@@ -3881,6 +3906,7 @@ async function apply(mp, job, cl, log){
           logValidationFailure(log, r.company || job.company || '', 'Validation Loop',
             !loopRecovered ? 'No recovery button found'
               : (draftConfirmed ? 'Application saved for manual completion' : 'Save clicked but draft save not confirmed'), cur);
+          if (_diagnose) await _diagnose(wt, { job, result: r, where: "validation-loop" }).catch(() => {});
           r.status = "stuck_in_form";
           break;
         }
@@ -3902,6 +3928,18 @@ async function apply(mp, job, cl, log){
       await handleResumeDetailsPage(wt, log);
 
       await scrollAll(wt);
+
+      // Dry run (verification only): drive the whole application exactly as
+      // normal, but stop at the submit screen and save the draft instead of
+      // sending it. Placed BEFORE every submit path - including the Review /
+      // Continue clicks below, which use fallbackPrimary and would otherwise
+      // press the review page's primary button, which is Submit.
+      if (_dryRun && await submitScreenPresent(wt)) {
+        log("  [Dry run] Reached the submit screen - saving the draft instead of submitting.");
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'DryRun');
+        r.status = "reached_submit_dryrun";
+        break;
+      }
 
       let sub = await btn(wt, ["Submit your application", "Submit application", "Submit"]);
       if (sub) {
@@ -4044,6 +4082,7 @@ async function apply(mp, job, cl, log){
       // mark it for manual completion, and move straight on to the next job.
       // The user finishes these few from Indeed's Saved Applications list.
       if (aiExhausted()) {
+        if (_diagnose) await _diagnose(wt, { job, result: r, where: "ai-exhausted" }).catch(() => {});
         log("  ! " + aiFailureReason() + " - stopping retries for this application.");
         logValidationFailure(log, r.company || job.company || '', 'AI', aiFailureReason(), cur);
         await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'AI');
@@ -4068,6 +4107,17 @@ async function apply(mp, job, cl, log){
       } catch {}
 
       await scrollAll(wt);
+
+      // Second dry-run guard. Filling this page can turn it into the submit
+      // screen, so the check at the top of the iteration is not sufficient on
+      // its own - and letting a real application go out is not a mistake worth
+      // risking for one line.
+      if (_dryRun && await submitScreenPresent(wt)) {
+        log("  [Dry run] Submit screen appeared after filling - saving the draft instead of submitting.");
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'DryRun');
+        r.status = "reached_submit_dryrun";
+        break;
+      }
 
       sub = await btn(wt, ["Submit your application", "Submit application", "Submit"]);
       if (sub) {
@@ -4128,6 +4178,7 @@ async function apply(mp, job, cl, log){
         }
       }
 
+      if (_diagnose) await _diagnose(wt, { job, result: r, where: "step-limit" }).catch(() => {});
       log("  ! Stuck " + (step+1)); r.status = "stuck_in_form"; break;
     }
 
