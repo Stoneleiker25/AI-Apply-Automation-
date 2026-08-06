@@ -563,7 +563,7 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm,
+  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1835,6 +1835,49 @@ async function selectRadioOption(t, name, targetIdx, log){
   await t.waitForTimeout(300);
   if (await radio.isChecked().catch(() => false)) { if (log) log("    ✓ radio selected (retry)"); return true; }
   return false;
+}
+
+// Conditional fields: answering a radio, checkbox or dropdown can REVEAL new
+// required fields ("Do you speak another language?" -> Yes -> language,
+// fluency, years). fillForm() reads the DOM once, so anything revealed by its
+// own answers is invisible to that pass and only got filled on the NEXT step,
+// after Continue had already been rejected.
+//
+// fillForm() is idempotent - every extractor skips controls that already have a
+// value (radios skip answered groups, selects skip a chosen option, texts and
+// textareas skip non-empty values, checkboxes skip checked ones) - so the
+// smallest correct fix is to run it again while the form keeps changing,
+// instead of restructuring fillForm.
+async function formFingerprint(t){
+  return t.evaluate(() => {
+    const vis = el => {
+      const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+      return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none";
+    };
+    let total = 0, unfilled = 0;
+    for (const el of document.querySelectorAll("input,select,textarea")) {
+      if (el.type === "hidden" || el.disabled || !vis(el)) continue;
+      total++;
+      if (el.type === "radio" || el.type === "checkbox") { if (!el.checked) unfilled++; }
+      else if (!String(el.value || "").trim()) unfilled++;
+    }
+    return total + ":" + unfilled;
+  }).catch(() => "?");
+}
+
+async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
+  const cap = maxPasses || 4;
+  let ok = true, prev = null;
+  for (let pass = 1; pass <= cap; pass++) {
+    ok = await fillForm(t, clientName, profile, log);
+    try { await t.waitForTimeout(600); } catch { break; }   // let revealed fields render
+    const fp = await formFingerprint(t);
+    const unfilled = Number(fp.split(":")[1] || 0);
+    if (fp === prev || unfilled === 0 || pass === cap) break;
+    prev = fp;
+    log("  [Rescan] form changed while filling - checking for newly revealed fields (pass " + (pass + 1) + ")");
+  }
+  return ok;
 }
 
 // Final safety net before Continue: no required Yes/No (or any) radio group
@@ -3485,7 +3528,7 @@ async function apply(mp, job, cl, log){
               // Second no-progress attempt: Full refill
               log("  [Retry " + (attempt+1) + "] Full form refill strategy...");
               try {
-                await fillForm(wt, cl.name, cl.profile || {}, log);
+                await fillFormWithRescan(wt, cl.name, cl.profile || {}, log);
                 await ensureRadiosAnswered(wt, cl.profile || {}, log);
               } catch (err) {
                 logValidationFailure(log, r.company || job.company || '', 'Submit', 'Refill attempt threw exception', err?.message || '');
@@ -3540,7 +3583,7 @@ async function apply(mp, job, cl, log){
         break;
       }
 
-      await fillForm(wt, cl.name, cl.profile || {}, log);
+      await fillFormWithRescan(wt, cl.name, cl.profile || {}, log);
       // Safety net: never press Continue with a required Yes/No left blank.
       await ensureRadiosAnswered(wt, cl.profile || {}, log);
 
