@@ -563,7 +563,7 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer,
+  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -2224,12 +2224,19 @@ async function fillForm(t, clientName, profile, log) {
       result.checkboxes.push({ id: cb.id, label: lbl ? lbl.textContent.trim() : "", aria, parent });
     });
 
-    document.querySelectorAll("select").forEach(sel => {
+    document.querySelectorAll("select").forEach((sel, sIdx) => {
       if (sel.value && sel.selectedIndex > 0) return;
-      const lbl = sel.closest("label") || document.querySelector('label[for="' + sel.id + '"]');
-      const lt = lbl ? lbl.textContent.trim() : "";
+      // Reuse the same label resolver the text inputs use: a wrapping <label>
+      // is only one of several ways a form labels a control, and government /
+      // ATS forms usually use a sibling node or aria-labelledby instead. When
+      // the label came back empty the old code matched no rule and left the
+      // dropdown on "Select an option".
+      const lt = (labelFor(sel) || (sel.closest("label") ? sel.closest("label").textContent : "") || "").trim();
       const opts = [...sel.querySelectorAll("option")].map(o => ({ value: o.value, text: o.textContent.trim() }));
-      result.dropdowns.push({ id: sel.id, label: lt, options: opts });
+      // idx lets us address a <select> that has no id at all.
+      result.dropdowns.push({ id: sel.id || null, idx: sIdx, label: lt,
+        required: sel.hasAttribute("required") || sel.getAttribute("aria-required") === "true",
+        options: opts });
     });
 
     return result;
@@ -2333,24 +2340,24 @@ async function fillForm(t, clientName, profile, log) {
     else if (ctx.includes("salary") || ctx.includes("pay") || ctx.includes("rate") || ctx.includes("wage") || ctx.includes("compensation"))
       val = profile.expectedSalary || profile.salary || "20";
     else if (ctx.includes("zip") || ctx.includes("postal")) {
-      if (!profile.zip) continue;
-      val = profile.zip.trim();
+      if (!profile.zip && !inp.required) continue;
+      val = (profile.zip || "").trim();
     }
     else if (ctx.includes("street") || ctx.includes("address line") || ctx.includes("address 1") || ctx.includes("address1")) {
-      if (!profile.address) continue;
-      val = profile.address.trim();
+      if (!profile.address && !inp.required) continue;
+      val = (profile.address || "").trim();
     }
     else if (ctx.includes("city") || ctx.includes("town")) {
-      if (!profile.location) continue;
-      val = profile.location.trim();
+      if (!profile.location && !inp.required) continue;
+      val = (profile.location || "").split(",")[0].trim();
     }
     else if (ctx.includes("state") || ctx.includes("province")) {
-      if (!profile.location) continue;
-      val = (profile.location.split(",")[1] || profile.location).trim();
+      if (!profile.location && !inp.required) continue;
+      val = ((profile.location || "").split(",")[1] || profile.location || "").trim();
     }
     else if (ctx.includes("address")) {
-      if (!profile.address && !profile.location) continue;
-      val = (profile.address || profile.location).trim();
+      if (!profile.address && !profile.location && !inp.required) continue;
+      val = (profile.address || profile.location || "").trim();
     }
     else if (ctx.includes("year") || ctx.includes("experience") || ctx.includes("how many years")) {
       val = await aiGetExperienceYears(inp.label || inp.placeholder);
@@ -2375,6 +2382,18 @@ async function fillForm(t, clientName, profile, log) {
     else
       continue;
 
+    // A REQUIRED field that matched a profile rule but produced nothing (the
+    // client profile has no street address, no zip, ...) must still be
+    // answered - otherwise the form blocks on "Answer this question to
+    // continue" and the whole application stalls. Fall back exactly the way an
+    // unmatched required field already does.
+    if ((val === null || val === "") && inp.required) {
+      const qLabel = (inp.label || inp.placeholder || inp.name || "").replace(/\*/g, "").trim();
+      val = (inp.type !== "number" && looksLikeQuestion(qLabel))
+        ? ((await aiFreeTextAnswer(qLabel, { maxWords: 45 })) || "N/A")
+        : "N/A";
+      log("  ! required field had no profile value - answering \"" + val.slice(0, 30) + "\": " + qLabel.slice(0, 50));
+    }
     if (val === null || val === "") continue;
     if (inp.overwrite && inp.current && inp.current.trim() === val) continue;
 
@@ -2576,28 +2595,36 @@ async function fillForm(t, clientName, profile, log) {
     if (!targetVal) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
+      // A <select> with no id used to fall into a getElementById(null) branch
+      // that silently selected nothing, reported "Dropdown validation failed"
+      // and RETURNED - abandoning every remaining dropdown on the page. Address
+      // by id when there is one, otherwise by document order.
+      const el = dd.id ? t.locator('#' + esc(dd.id)) : t.locator("select").nth(dd.idx);
+      let ok = false;
       try {
-        if (dd.id) {
-          const el = t.locator('#' + esc(dd.id));
-          if ((await el.count()) > 0) {
-            await el.selectOption(targetVal);
-            const got = await el.inputValue().catch(() => '');
-            if (String(got) !== String(targetVal)) {
-              logValidationFailure(log, profile.company || '', 'Form fill', 'Dropdown validation failed', dd.label || dd.id);
-              return false;
-            }
-          }
-        } else {
-          await t.evaluate(({ id, val }) => { const s = document.getElementById(id); if (s) { s.value = val; s.dispatchEvent(new Event('change', { bubbles: true })); } }, { id: dd.id, val: targetVal });
-          const got = await t.evaluate((id) => { const s = document.getElementById(id); return s ? s.value : ''; }, dd.id).catch(() => '');
-          if (String(got) !== String(targetVal)) {
-            logValidationFailure(log, profile.company || '', 'Form fill', 'Dropdown validation failed', dd.label || dd.id);
-            return false;
+        if ((await el.count()) > 0) {
+          await el.selectOption(targetVal).catch(() => {});
+          ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
+          if (!ok) {   // native setter + change event for custom-wrapped selects
+            await el.evaluate((s, val) => {
+              const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+              setter.call(s, val);
+              s.dispatchEvent(new Event("input", { bubbles: true }));
+              s.dispatchEvent(new Event("change", { bubbles: true }));
+            }, targetVal).catch(() => {});
+            ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
           }
         }
       } catch (e) {
-        logValidationFailure(log, profile.company || '', 'Form fill', 'Dropdown exception: ' + (e && e.message), dd.label || dd.id);
-        return false;
+        logValidationFailure(log, profile.company || '', 'Form fill', 'Dropdown exception: ' + (e && e.message), dd.label || ('select#' + dd.idx));
+      }
+      if (ok) {
+        log("  ? " + (dd.label || ('dropdown ' + dd.idx)).replace(/\s+/g, " ").slice(0, 70));
+        log("    = " + (opts.find(o => o.v === targetVal) || {}).t);
+      } else {
+        // Report it, but keep filling the rest of the page: one stubborn
+        // dropdown must not abandon every field after it.
+        logValidationFailure(log, profile.company || '', 'Form fill', 'Dropdown could not be set', dd.label || ('select#' + dd.idx));
       }
     }
   }
