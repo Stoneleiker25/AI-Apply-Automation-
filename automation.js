@@ -574,6 +574,8 @@ export const __testables = {
   getSH, getIndeed, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
   // Dynamic-form plumbing, so a probe can watch the reveal the engine watches.
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
+  // Application-surface resolution (preload iframe / tab handoff / analytics frames).
+  isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
@@ -3510,6 +3512,133 @@ async function handleResumeDetailsPage(p, log) {
   }
 }
 
+// --- Application surface resolution -----------------------------------------
+// One Easy Apply application can live in several places over its lifetime: an
+// iframe on the job page, a preload interstitial, a new browser tab, and back
+// into an iframe after a reload or a React remount. Binding the surface once
+// and keeping that handle is what killed 25 of 30 verification applications -
+// the engine held a dead preload iframe while the real form ran in a new tab.
+// So the surface is re-resolved on every step, and validated three ways:
+// hostname, pathname, and the presence of actual application controls.
+
+// Frames belonging to tag managers, analytics, error reporters, ad networks and
+// service workers. These must NEVER be driven: several of them are served from
+// an indeed.com subdomain and carry the apply URL in their query string, so a
+// substring test over the whole URL happily selects them.
+const NON_APP_HOST = /(^|\.)(sgtm|gtm|googletagmanager|google-analytics|googlesyndication|doubleclick|adservice|adsystem|analytics|segment|sentry|datadoghq|optimizely|hotjar|fullstory|mixpanel|amplitude|criteo|scorecardresearch|quantserve)\./i;
+const NON_APP_PATH = /service_worker|sw_iframe|\/gtm\b|\/analytics\b|\/pixel\b|\/beacon\b|\/ads?\/|adframe|\/tracking\b|recaptcha|gstatic/i;
+
+// Indeed's loading interstitials: real apply URLs, but nothing to drive yet.
+const PRELOAD_PATH = /preloadresumeapply|\/indeedapply\/a$/i;
+
+// The job boards' own browsing surfaces. Landing here means the application
+// flow has ended - never fill these, and never press their primary button
+// (which is "Search Jobs").
+const BROWSING_PATH = /^\/(jobs|search|salaries|career|careers|companies|cmp|browsejobs|jobs-in|q-)\b/i;
+
+function urlOfSurface(o){ try { return (o && o.url) ? (o.url() || "") : ""; } catch { return ""; } }
+
+// Structural test, applied to the URL alone. Passing this only makes a surface
+// a CANDIDATE; isApplicationSurface() then confirms it actually renders an
+// application.
+function isApplyUrl(u){
+  let host, pathname;
+  try { ({ host, pathname } = new URL(String(u || ""))); } catch { return false; }
+  if (NON_APP_HOST.test(host)) return false;
+  if (NON_APP_PATH.test(pathname)) return false;
+  if (!/(^|\.)indeed\.com$/i.test(host)) return false;
+  if (PRELOAD_PATH.test(pathname)) return false;
+  return host.toLowerCase() === "smartapply.indeed.com" || /\/indeedapply\//i.test(pathname);
+}
+
+// Is the URL one of the job boards' browsing pages rather than an application?
+function isBrowsingUrl(u){
+  let host, pathname;
+  try { ({ host, pathname } = new URL(String(u || ""))); } catch { return false; }
+  if (!/(^|\.)(indeed|simplyhired)\.com$/i.test(host)) return false;
+  return pathname === "/" || BROWSING_PATH.test(pathname);
+}
+
+// Does this surface actually render an application step? A utility or ad frame
+// that slips past the URL test renders no fields and no flow buttons, so this
+// is what keeps the engine off them even if a new tracking host appears.
+async function hasApplicationControls(obj){
+  try {
+    return await obj.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      for (const el of document.querySelectorAll('input,select,textarea,[contenteditable="true"]')) {
+        if (el.type !== "hidden" && vis(el)) return true;
+      }
+      for (const b of document.querySelectorAll('button,[role="button"],input[type="submit"]')) {
+        if (!vis(b)) continue;
+        if (/continue|next|submit|review|save|apply|back/i.test(b.innerText || b.value || "")) return true;
+      }
+      return false;
+    });
+  } catch { return false; }
+}
+
+async function isApplicationSurface(obj){
+  return isApplyUrl(urlOfSurface(obj)) && await hasApplicationControls(obj);
+}
+
+// Finds where the application lives RIGHT NOW.
+//   { ok:true, changed:false }                     - current surface still good
+//   { ok:true, changed:true, at, wt, kind }        - it moved; follow it
+//   { ok:false, reason, where }                    - no application surface at
+//                                                    all; the caller must stop
+// A real apply tab wins over an iframe; a preload interstitial never wins.
+async function resolveApplySurface(mp, curAt, curWt, waitMs){
+  if (await isApplicationSurface(curWt)) return { changed: false, ok: true };
+
+  const deadline = Date.now() + (waitMs == null ? 8000 : waitMs);
+  for (;;) {
+    // Prefer a dedicated tab - that is where Indeed hands the flow off to.
+    try {
+      for (const p of mp.context().pages()) {
+        if (p === mp || p.isClosed()) continue;
+        if (!isApplyUrl(p.url())) continue;
+        await p.waitForLoadState("domcontentloaded").catch(() => {});
+        if (!(await hasApplicationControls(p))) continue;
+        if (p === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: p, wt: p, kind: "apply tab" };
+      }
+    } catch {}
+
+    // Otherwise an iframe on the job page.
+    try {
+      for (const f of mp.frames()) {
+        if (f === mp.mainFrame() || !isApplyUrl(f.url())) continue;
+        if (!(await hasApplicationControls(f))) continue;
+        if (f === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: curAt && !curAt.isClosed() ? curAt : null, wt: f, kind: "apply iframe" };
+      }
+    } catch {}
+
+    // The main page itself can be the application (the SimplyHired handoff
+    // navigates it straight to smartapply).
+    try {
+      if (isApplyUrl(mp.url()) && await hasApplicationControls(mp)) {
+        if (mp === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: null, wt: mp, kind: "main page" };
+      }
+    } catch {}
+
+    if (Date.now() >= deadline) break;
+    try { await mp.waitForTimeout(500); } catch { break; }
+  }
+
+  // Whatever we are looking at, it is not an application. Report the more
+  // specific reason when the surface is recognisably a job board's own
+  // browsing page (search results, listings, company pages, the homepage).
+  const where = urlOfSurface(curWt) || urlOfSurface(mp);
+  const landed = urlOfSurface(mp);
+  const browsing = isBrowsingUrl(landed) || isBrowsingUrl(where) ||
+                   /\/(job|viewjob)\b/i.test((() => { try { return new URL(where || landed).pathname; } catch { return ""; } })());
+  return { ok: false, changed: false, where,
+           reason: browsing ? "NOT_APPLICATION_PAGE" : "NO_APPLICATION_SURFACE" };
+}
+
 // True when the page is offering to send the application. Deliberately matches
 // ANY visible submit-labelled control rather than one exact string: the dry-run
 // guard that uses this must never be fooled by a label variant into letting a
@@ -3878,10 +4007,45 @@ async function apply(mp, job, cl, log){
       if (at) { await at.waitForTimeout(_speed.step); await at.waitForLoadState("domcontentloaded").catch(() => {}); }
       else await mp.waitForTimeout(_speed.step);
 
+      // Indeed often opens the apply flow in an IFRAME first
+      // (.../indeedapply/preloadresumeapply) and only hands off to a real tab a
+      // second or two later. The surface was resolved once, 3s after the Apply
+      // click, so whenever that tab was slow the engine latched onto the
+      // preload iframe - a page with no buttons and no fields - and never
+      // looked again. Every later step then saw nothing to click and the
+      // application died at step 1 with "Stuck". Re-resolve each step.
+      const re = await resolveApplySurface(mp, at, wt);
+      if (re.changed) {
+        at = re.at; wt = re.wt;
+        log("  [Surface] application moved to the " + re.kind + " - following it");
+        await handleResumeDetailsPage(wt, log);
+      } else if (!re.ok) {
+        // The flow has ended or bounced out. Continuing here means driving
+        // whatever page we landed on - which is how the engine ended up filling
+        // SimplyHired's own job-search box and pressing "Search Jobs" through
+        // the Continue fallback.
+        log("  x LEFT_APPLICATION_FLOW");
+        log("    Reason: " + re.reason + " (" + hostOf(re.where) + ")");
+        r.status = "left_application_flow";
+        r.reason = re.reason;
+        break;
+      }
+
       const cur = at ? at.url() : (wt.url ? wt.url() : "");
       if (cur === lastUrl) {
         same++;
         if (same >= 3) {
+          // The page can navigate away AFTER the surface check at the top of
+          // this iteration, so confirm we are still on the application before
+          // running recovery - otherwise the recovery clicks land on a job
+          // board's search page.
+          if (!(await isApplicationSurface(wt))) {
+            log("  x LEFT_APPLICATION_FLOW");
+            log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
+            r.status = "left_application_flow";
+            r.reason = "NOT_APPLICATION_PAGE";
+            break;
+          }
           log("  ! Loop -- URL has not advanced. Attempting save/close recovery...");
           await wt.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
           const loopRecoveryButtons = ["Save Draft", "Save & Close", "Save and Close", "Save", "Close", "Exit"];
@@ -4124,6 +4288,17 @@ async function apply(mp, job, cl, log){
         log("  +++ SUBMITTED +++"); r.status = "submitted";
         await wt.waitForTimeout(3000); await btn(wt, ["Return to job search", "Return", "Done", "Close"]).catch(() => {});
         if (at) { await at.waitForTimeout(500); await at.close().catch(() => {}); }
+        break;
+      }
+
+      // Last line of defence before the two clicks that use fallbackPrimary.
+      // On a job board's search page the primary button is "Search Jobs", so
+      // pressing it here is how the engine wandered off into browsing.
+      if (!(await isApplicationSurface(wt))) {
+        log("  x LEFT_APPLICATION_FLOW");
+        log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
+        r.status = "left_application_flow";
+        r.reason = "NOT_APPLICATION_PAGE";
         break;
       }
 
