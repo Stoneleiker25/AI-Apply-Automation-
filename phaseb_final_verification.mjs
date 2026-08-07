@@ -126,6 +126,12 @@ function classify(d) {
   if (vis.some(isDate) || openGroups.some(g => /date/i.test(g.testid) || /date/i.test(g.legendId))) return "DATE_PICKER";
   if (vis.some(isCombo)) return "SEARCHABLE_DROPDOWN";
   if ((d.unanswered || []).some(u => u.hidden && u.required)) return "HIDDEN_FIELD";
+  // A file input the engine could not satisfy is a resume-upload block, not an
+  // unknown control.
+  if (vis.some(u => u.type === "file") || /resume|cv\b/i.test((d.url || "")) && vis.length) return "RESUME_UPLOAD";
+  // A control that is neither a native field nor a recognised widget - a custom
+  // component the engine has no handler for.
+  if (vis.some(u => u.role && !/textbox|combobox|radio|checkbox/i.test(u.role))) return "CUSTOM_COMPONENT";
   if (vis.length) return "UNKNOWN_CONTROL";
   if ((d.errors || []).length) return "VALIDATION";
   return "UNKNOWN_ERROR";
@@ -134,6 +140,12 @@ function classify(d) {
 const PHASE_FOR = {
   MULTI_SELECT: "Phase C (multi-select)",
   DATE_PICKER: "Phase D (calendar / date picker)",
+  NO_APPLICATION_SURFACE: "the application never opened - Indeed side",
+  LEFT_APPLICATION_FLOW: "the flow left Indeed - engine stopped correctly",
+  CUSTOM_COMPONENT: "Phase C/D (custom component)",
+  RESUME_UPLOAD: "resume upload - investigate",
+  AI_UNABLE_TO_ANSWER: "saved for manual review (AI could not answer)",
+  MANUAL_REVIEW_REQUIRED: "saved for manual review (engine refused to guess)",
   SEARCHABLE_DROPDOWN: "Phase B REGRESSION - must be fixed",
   CONDITIONAL_REVEAL: "Phase B REGRESSION - must be fixed",
   HIDDEN_FIELD: "Phase B REGRESSION - must be fixed",
@@ -243,13 +255,30 @@ const PHASE_FOR = {
                   // Evidence for the report's explicit questions.
                   badSurface: mySteps.filter(x => /sgtm|service_worker|sw_iframe|googletagmanager|google-analytics|doubleclick|googlesyndication/i.test(x.url)).map(x => x.url),
                   preloadDriven: mySteps.filter(x => /preloadresumeapply/i.test(x.url)).map(x => x.url),
-                  browsingDriven: mySteps.filter(x => !x.left && /(indeed|simplyhired)\.com\/(jobs|search|salaries|cmp|companies)?(\?|$|\/)/i.test(x.url) && !/\/(indeedapply|form)\//i.test(x.url)).map(x => x.url) };
+                  browsingDriven: mySteps.filter(x => !x.left && /(indeed|simplyhired)\.com\/(jobs|search|salaries|cmp|companies)?(\?|$|\/)/i.test(x.url) && !/\/(indeedapply|form)\//i.test(x.url)).map(x => x.url),
+                  // Per-application reporting fields.
+                  sourceName: r.source === "SH" ? "SimplyHired" : (r.source === "Indeed" ? "Indeed" : (r.source || "unknown")),
+                  savedForManualReview: r.status === "saved_for_manual_completion" || r.status === "validation_saved",
+                  surfaceDetected: mySteps.some(x => x.surface && x.surface !== "none"),
+                  surfaceLost: mySteps.some(x => x.left) || r.status === "left_application_flow",
+                  timeMs: r.durationMs || 0,
+                  finalPage: (() => {
+                    const last = mySteps.filter(x => x.url)[mySteps.length - 1] || mySteps[mySteps.length - 1];
+                    const u = last ? String(last.url || "") : "";
+                    return (u.split("/form/")[1] || u.replace(/^https?:\/\//, "")).split("?")[0].slice(0, 52) || "(never opened)";
+                  })() };
 
     if (counted && r.status !== "reached_submit_dryrun" && r.status !== "submitted") {
       // Blocked: attach the diagnosis captured for this job, if any.
       const hit = captured.find(c => c.job && (c.job.url === r.url || c.job.title === r.title));
       const d = hit && hit.diag;
-      const category = d ? classify(d) : "UNKNOWN_ERROR";
+      // Statuses the engine itself reports carry more information than a DOM
+      // diagnosis taken afterwards, so they win.
+      let category = d ? classify(d) : "UNKNOWN_ERROR";
+      if (r.status === "left_application_flow")
+        category = r.reason === "NOT_APPLICATION_PAGE" ? "LEFT_APPLICATION_FLOW" : "NO_APPLICATION_SURFACE";
+      else if (r.reason === "UNCERTAIN_QUESTION") category = "MANUAL_REVIEW_REQUIRED";
+      else if (r.status === "saved_for_manual_completion") category = "AI_UNABLE_TO_ANSWER";
       const worstGroup = d ? (d.groups || []).find(g => !g.answered && g.required) : null;
       const worst = d ? (d.unanswered || []).filter(u => !u.hidden)[0] : null;
       rec.blocked = {
@@ -277,7 +306,31 @@ const PHASE_FOR = {
   // Session-level evidence for the report's explicit questions. Taken from the
   // engine's own log so it reflects what the engine did, not what we expected.
   state.evidence = state.evidence ||
-    { aiAuthErrors: [], aiGaveUp: [], searchBoxTouched: [], surfaceMoves: [], leftFlow: [], submitClicks: [] };
+    { aiAuthErrors: [], aiGaveUp: [], searchBoxTouched: [], surfaceMoves: [], leftFlow: [], submitClicks: [], blindNo: [] };
+  state.answers = state.answers || {};
+
+  // Grade the high-stakes categories from what the engine actually wrote on
+  // these real forms. The engine logs "  ? <question>" then "    = <answer>".
+  const A = (k, ok) => { const a = state.answers[k] = state.answers[k] || { seen: 0, ok: 0, bad: [] };
+                         a.seen++; if (ok) a.ok++; };
+  for (let i = 0; i < logLines.length - 1; i++) {
+    const qm = /^\s*\?\s+(.*)$/.exec(logLines[i]);
+    if (!qm) continue;
+    const am = /^\s*=\s+(.*)$/.exec(logLines[i + 1] || "");
+    if (!am) continue;
+    const q = qm[1].toLowerCase(), a = am[1].trim(), al = a.toLowerCase();
+    const yes = /^yes|^accept|^agree|^i accept|^i have read/.test(al);
+    if (/sponsor/.test(q))                       A("sponsorship", /^no/.test(al));
+    else if (/authoriz|eligible to work|right to work|legally eligible|work permit/.test(q)) A("workAuth", yes);
+    else if (/\b(18|21|25)\b|older|minimum age/.test(q))  A("age", yes);
+    else if (/agreement|terms|policy|signature|acknowledg|certify/.test(q)) A("esign", yes || /accept/.test(al));
+    else if (/country\s*code/.test(q))           A("country", /united states|\+1/.test(al) && !/canada|afghan/.test(al));
+    else if (/hear about|source|how did you learn/.test(q)) A("jobSource", !/refer|friend|employee|recruiter|internal/.test(al));
+    else if (/^(mon|tues|wednes|thurs|fri|satur|sun)day|availability|available/.test(q)) A("availability", yes);
+  }
+
+  // A blind "No" fallback would show up as this exact log line from the engine.
+  for (const l of logLines) if (/conservative No/i.test(l)) state.evidence.blindNo.push(l.trim().slice(0, 160));
   for (const l of logLines) {
     if (/401|Incorrect API key|invalid_api_key/i.test(l)) state.evidence.aiAuthErrors.push(l.slice(0, 160));
     if (/\[AI Retry\].*gave up/i.test(l)) state.evidence.aiGaveUp.push(l.slice(0, 160));

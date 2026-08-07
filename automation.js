@@ -4259,7 +4259,10 @@ export async function runAutomation(cl, cfg, onLog){
           catch (e) { log("x Browser relaunch failed: " + e.message + " - ending run."); break; }
         }
         log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
-        res.push(await apply(pg, jobs[i], cl, log));
+        const _t0 = Date.now();
+        const _r = await apply(pg, jobs[i], cl, log);
+        _r.durationMs = Date.now() - _t0;      // how long this application took
+        res.push(_r);
         await cleanup(pg);
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (i < jobs.length - 1) {

@@ -1,23 +1,54 @@
-// Renders the Phase B results report from screenshots/phaseb-final-state.json.
-// Read-only: it never touches a browser or a live site.
+// Renders the Phase B verification report from screenshots/phaseb-final-state.json.
+// Read-only: no browser, no live site.
 import fs from "fs";
 
 const STATE = process.env.PHASEB_STATE || "screenshots/phaseb-final-state.json";
 const s = JSON.parse(fs.readFileSync(STATE, "utf8"));
 
 const counted   = s.results.filter(r => r.counted);
-const completed = counted.filter(r => r.status === "reached_submit_dryrun" || r.status === "submitted");
-const blocked   = counted.filter(r => !(r.status === "reached_submit_dryrun" || r.status === "submitted"));
+const isDone    = r => r.status === "reached_submit_dryrun" || r.status === "submitted";
+const completed = counted.filter(isDone);
+const blocked   = counted.filter(r => !isDone(r));
 const skipped   = s.results.filter(r => !r.counted);
+const manual    = counted.filter(r => r.savedForManualReview);
 
-// The brief's skip buckets. EXPIRED_OR_THROTTLED is reported separately because
-// conflating a throttled handoff with an expired posting would overstate how
-// many jobs are actually dead.
+const out = [];
+const P = l => out.push(l);
+const pad = (l, n) => String(l).padEnd(n);
+const dot = (l, v, n) => "  " + l + " " + ".".repeat(Math.max(2, n - l.length)) + " " + v;
+
+P("PHASE B VERIFICATION - FINAL REPORT");
+P("===================================");
+P("Engine: production runAutomation() with dry-run safeguards.");
+P("Sources: Indeed Easy Apply and SimplyHired Quick Apply only.");
+P("");
+
+// ------------------------------------------------------------- headline ----
+P("Jobs discovered ......... " + s.jobsSeen);
+P("Jobs skipped ............ " + skipped.length);
+P("Applications started .... " + counted.length);
+P("  reached the form ...... " + counted.filter(r => r.reachedForm).length);
+P("  reached 1st question .. " + counted.filter(r => r.reachedQuestions).length);
+P("Completed ............... " + completed.length);
+P("Blocked ................. " + blocked.length);
+P("Saved for manual review . " + manual.length);
+P("Really submitted ........ " + (s.submitted || 0) + "   (dry run: all others saved as drafts)");
+P("");
+
+// --------------------------------------------------------------- source ----
+P("By source");
+for (const src of ["Indeed", "SimplyHired"]) {
+  const rows = counted.filter(r => r.sourceName === src);
+  P("  " + pad(src, 14) + "started " + pad(rows.length, 4) +
+    "completed " + pad(rows.filter(isDone).length, 4) +
+    "blocked " + rows.filter(r => !isDone(r)).length);
+}
+P("");
+
+// ------------------------------------------------------------ skip table ---
 const SKIP_LABEL = {
-  COMPANY_SITE: "Company Website",
-  DUPLICATE: "Duplicate",
-  LOGIN_REQUIRED: "Login Required",
-  UNSUPPORTED: "Unsupported",
+  COMPANY_SITE: "Company website", DUPLICATE: "Duplicate",
+  LOGIN_REQUIRED: "Login required", UNSUPPORTED: "Unsupported",
   EXPIRED_OR_THROTTLED: "Expired / handoff throttled"
 };
 const skipCounts = {};
@@ -25,65 +56,97 @@ for (const r of skipped) {
   const k = SKIP_LABEL[r.skipReason] || "Unsupported";
   skipCounts[k] = (skipCounts[k] || 0) + 1;
 }
+P("Skip reasons");
+for (const k of Object.values(SKIP_LABEL)) P(dot(k, skipCounts[k] || 0, 32));
+P("");
 
+// --------------------------------------------------------- blocked table ---
 const CAT_LABEL = {
+  NO_APPLICATION_SURFACE: "No application surface",
+  LEFT_APPLICATION_FLOW: "Left application flow",
   MULTI_SELECT: "Multi-select",
-  DATE_PICKER: "Date Picker",
-  CONDITIONAL_REVEAL: "Conditional Reveal",
-  HIDDEN_FIELD: "Hidden Field",
-  SEARCHABLE_DROPDOWN: "Searchable Dropdown",
+  DATE_PICKER: "Calendar / date picker",
+  CUSTOM_COMPONENT: "Custom component",
+  RESUME_UPLOAD: "Resume upload",
+  AI_UNABLE_TO_ANSWER: "AI unable to answer",
+  MANUAL_REVIEW_REQUIRED: "Manual review required",
+  CONDITIONAL_REVEAL: "Conditional reveal",
+  HIDDEN_FIELD: "Hidden field",
+  SEARCHABLE_DROPDOWN: "Searchable dropdown",
   VALIDATION: "Validation",
-  UNKNOWN_CONTROL: "Unknown Control",
-  UNKNOWN_ERROR: "Unknown Error",
-  LEFT_APPLY_FLOW: "Left apply flow (navigation defect)"
+  UNKNOWN_CONTROL: "Unknown control",
+  UNKNOWN_ERROR: "Other / unknown error"
 };
-const ORDER = ["MULTI_SELECT", "DATE_PICKER", "CONDITIONAL_REVEAL", "HIDDEN_FIELD",
-               "SEARCHABLE_DROPDOWN", "VALIDATION", "UNKNOWN_CONTROL", "UNKNOWN_ERROR", "LEFT_APPLY_FLOW"];
-const catCounts = Object.fromEntries(ORDER.map(k => [k, 0]));
+const catCounts = {};
 for (const b of s.blocked) catCounts[b.category] = (catCounts[b.category] || 0) + 1;
-
-const out = [];
-const P = l => out.push(l);
-
-P("Phase B Results");
-P("===============");
-P("");
-P("Jobs Seen                  " + s.jobsSeen);
-P("Applications Attempted     " + counted.length);
-P("Applications Completed     " + completed.length + "   (filled through to the submit screen)");
-P("Blocked Applications       " + blocked.length);
-P("Really submitted           " + (s.submitted || 0) + "   (dry run: everything else saved as a draft)");
-P("");
-P("Skipped                    " + skipped.length);
-for (const k of ["Company Website", "Duplicate", "Login Required", "Unsupported", "Expired / handoff throttled"])
-  P("  " + k.padEnd(30) + (skipCounts[k] || 0));
-P("");
-P("Reasons Blocked");
-for (const k of ORDER) P("  " + CAT_LABEL[k].padEnd(38) + catCounts[k]);
+P("Blocked reasons");
+for (const [k, lab] of Object.entries(CAT_LABEL)) P(dot(lab, catCounts[k] || 0, 32));
 P("");
 
-// ---- success criteria ------------------------------------------------------
-const CRITERIA = [
-  ["Conditional reveal failures", catCounts.CONDITIONAL_REVEAL],
-  ["Hidden field failures", catCounts.HIDDEN_FIELD],
-  ["Searchable dropdown failures", catCounts.SEARCHABLE_DROPDOWN],
-  ["Validation regressions", catCounts.VALIDATION]
+// -------------------------------------------------- per-application table --
+P("Per application");
+P("  " + pad("source", 12) + pad("outcome", 22) + pad("surface", 10) + pad("lost", 6) +
+  pad("time", 8) + "final page");
+for (const r of counted) {
+  const outcome = isDone(r) ? "completed"
+    : (r.savedForManualReview ? "saved for manual review" : "blocked");
+  P("  " + pad(r.sourceName, 12) + pad(outcome, 22) +
+    pad(r.surfaceDetected ? (r.surfacesUsed.filter(x => x !== "none")[0] || "yes") : "none", 10) +
+    pad(r.surfaceLost ? "yes" : "no", 6) +
+    pad(((r.timeMs || 0) / 1000).toFixed(0) + "s", 8) + (r.finalPage || ""));
+}
+P("");
+
+// ------------------------------------------------- answer-category health --
+// Measured from what the engine logged while filling these real forms.
+const ev = s.evidence || {};
+const ans = s.answers || {};
+P("High-stakes answer categories (on the forms that presented them)");
+const CATS = [
+  ["Work authorization", ans.workAuth], ["Sponsorship", ans.sponsorship],
+  ["Age", ans.age], ["Electronic signature", ans.esign],
+  ["Country selector", ans.country], ["Job source", ans.jobSource],
+  ["Availability", ans.availability]
+];
+for (const [name, v] of CATS) {
+  if (!v || !v.seen) { P(dot(name, "not presented", 30)); continue; }
+  P(dot(name, v.ok + "/" + v.seen + (v.ok === v.seen ? "  OK" : "  CHECK"), 30));
+}
+P("");
+
+// ------------------------------------------------------- safety evidence ---
+P("Safety and correctness evidence");
+P(dot("Real submissions", (s.submitted || 0), 34));
+P(dot("AI authentication errors", (ev.aiAuthErrors || []).length, 34));
+P(dot("AI gave up on a question", (ev.aiGaveUp || []).length, 34));
+P(dot("Search boxes filled", (ev.searchBoxTouched || []).length, 34));
+P(dot("Analytics / SW frames attached", counted.reduce((n, r) => n + (r.badSurface || []).length, 0), 34));
+P(dot("Preload frames driven", counted.reduce((n, r) => n + (r.preloadDriven || []).length, 0), 34));
+P(dot("Browsing pages driven", counted.reduce((n, r) => n + (r.browsingDriven || []).length, 0), 34));
+P(dot("Surface handoffs followed", (ev.surfaceMoves || []).length, 34));
+P("");
+
+// ------------------------------------------------------ success criteria ---
+const CRIT = [
+  ["Conditional reveal failures", catCounts.CONDITIONAL_REVEAL || 0],
+  ["Hidden field failures", catCounts.HIDDEN_FIELD || 0],
+  ["Searchable dropdown failures", catCounts.SEARCHABLE_DROPDOWN || 0],
+  ["Validation regressions", catCounts.VALIDATION || 0]
 ];
 P("Success criteria (all must be 0)");
 let pass = true;
-for (const [label, n] of CRITERIA) { if (n !== 0) pass = false; P("  " + (n === 0 ? "PASS  " : "FAIL  ") + label.padEnd(34) + n); }
-const unclassified = catCounts.UNKNOWN_CONTROL + catCounts.UNKNOWN_ERROR;
+for (const [l, n] of CRIT) { if (n !== 0) pass = false; P("  " + (n === 0 ? "PASS  " : "FAIL  ") + pad(l, 34) + n); }
+const noBlindNo = (ev.blindNo || []).length === 0;
+P("  " + (noBlindNo ? "PASS  " : "FAIL  ") + pad("No blind \"No\" fallbacks", 34) + (ev.blindNo || []).length);
+if (!noBlindNo) pass = false;
 P("");
-P("  Acceptable remaining blockers: Multi-select (" + catCounts.MULTI_SELECT +
-  "), Date Picker (" + catCounts.DATE_PICKER + ")");
-if (unclassified) P("  NOTE: " + unclassified + " blocked application(s) are unclassified - see detail below.");
-if (catCounts.LEFT_APPLY_FLOW) P("  NOTE: " + catCounts.LEFT_APPLY_FLOW + " left the apply flow - pre-existing navigation defect, not a form-filling failure.");
+P("  Acceptable remaining blockers: Multi-select (" + (catCounts.MULTI_SELECT || 0) +
+  "), Calendar (" + (catCounts.DATE_PICKER || 0) + ")");
 P("");
-P("VERDICT: Phase B " + (pass ? "MEETS" : "DOES NOT MEET") + " the stated success criteria" +
-  (pass && unclassified ? " (with unclassified blockers to review)" : ""));
+P("VERDICT: Phase B " + (pass ? "MEETS" : "DOES NOT MEET") + " the stated success criteria");
 P("");
 
-// ---- blocked detail --------------------------------------------------------
+// ------------------------------------------------------- blocked detail ----
 P("");
 P("Blocked applications in detail");
 P("==============================");
@@ -94,25 +157,26 @@ for (const b of s.blocked) {
   P("Job title:    " + (b.title || "(unknown)"));
   P("Website:      " + (b.url || "(unknown)"));
   P("Form page:    " + (b.page || "(unknown)"));
-  P("Question:     " + (b.question || "(none captured)").slice(0, 200));
-  P("Control:      " + (b.controlType || "unknown") + "   [" + CAT_LABEL[b.category] + "]");
-  P("Why Continue could not be pressed:");
-  P("              " + (b.whyBlocked || "(not captured)"));
-  if (b.errors && b.errors.length) P("Page errors:  " + b.errors.join(" | "));
+  P("Reason:       " + (CAT_LABEL[b.category] || b.category));
+  if (b.question) P("Question:     " + b.question.slice(0, 190));
+  if (b.controlType && b.controlType !== "unknown") P("Control:      " + b.controlType);
+  P("Why:          " + (b.whyBlocked || "(not captured)").slice(0, 190));
+  if (b.errors && b.errors.length) P("Page errors:  " + b.errors.join(" | ").slice(0, 190));
   if (b.controlHtml) {
-    P("HTML snippet:");
-    for (const line of String(b.controlHtml).replace(/></g, ">\n<").split("\n").slice(0, 8)) P("              " + line.slice(0, 150));
+    P("HTML:");
+    for (const line of String(b.controlHtml).replace(/></g, ">\n<").split("\n").slice(0, 6))
+      P("              " + line.slice(0, 140));
   }
   P("Future phase: " + (b.futurePhase || "unclassified"));
 }
 
-// ---- completed detail ------------------------------------------------------
 P("");
 P("");
 P("Completed applications");
 P("======================");
-for (const c of completed) P("  " + (c.status === "submitted" ? "[SUBMITTED] " : "[draft]     ") +
-                             (c.company || "").slice(0, 32).padEnd(34) + (c.title || "").slice(0, 50));
+for (const c of completed)
+  P("  " + (c.status === "submitted" ? "[SUBMITTED] " : "[draft]     ") +
+    pad((c.company || "").slice(0, 30), 32) + (c.title || "").slice(0, 46));
 
 const text = out.join("\n");
 fs.writeFileSync("screenshots/PHASE_B_RESULTS.txt", text);
