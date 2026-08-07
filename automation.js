@@ -611,6 +611,9 @@ export const __testables = {
   __setDryRun: v => { _dryRun = !!v; },
   // High-stakes answer helpers, for the answer-quality audit.
   pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
+  // Phase C: searchable dropdowns.
+  desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText,
+  readDropdownOptions, waitForOptionsSettle, scrollDropdownFor, clickDropdownOption, readDropdownValue,
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
@@ -1909,6 +1912,305 @@ const COMBO_SEL = [
   '.MuiAutocomplete-root', '.ant-select', '.select2-container'
 ].join(",");
 
+// --- Searchable dropdowns ---------------------------------------------------
+// React Select, MUI Autocomplete, Ant Design, Select2 and plain ARIA comboboxes
+// all render an input plus a popup listbox instead of a <select>. Three things
+// make them harder than they look:
+//   * the popup is often PORTALLED to <body>, so it is not inside the control
+//   * the list is often VIRTUALIZED, so the option you want is not in the DOM
+//     until you scroll or type
+//   * the list is often ASYNC, so it arrives after a request you cannot time
+// The engine therefore types, waits for the list to settle, scrolls when the
+// option is absent, and verifies the control afterwards. It never selects by
+// list position: an unmatched list is left alone rather than answered wrongly.
+
+const DD_OPTION_SEL = [
+  '[role="option"]', '.react-select__option', '[class*="react-select__option"]',
+  '.ant-select-item-option', '.MuiAutocomplete-option', '.select2-results__option',
+  'li[role="option"]', '[data-option-index]'
+].join(",");
+
+const DD_LISTBOX_SEL = [
+  '[role="listbox"]', '.react-select__menu-list', '[class*="react-select__menu-list"]',
+  '.ant-select-dropdown .rc-virtual-list-holder', '.ant-select-dropdown',
+  '.MuiAutocomplete-listbox', '.select2-results__options', '.MuiAutocomplete-popper'
+].join(",");
+
+// Country and state synonyms, so "United States" is found on a list that calls
+// it "USA", "U.S.A." or "United States of America", and Texas on one that only
+// carries "TX". Matching is by MEANING, never by position in the list.
+// "us" belongs to the ISO tier, not here - keeping it as a synonym made a bare
+// ISO code score the same as a spelled-out synonym and flattened the priority
+// order the brief specifies.
+const COUNTRY_SYNONYMS = {
+  "united states": ["united states", "united states of america", "usa", "u.s.a.", "u.s.", "america"]
+};
+
+function normalizeOptionText(s){
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .replace(/[‘’]/g, "'")
+    .trim().toLowerCase();
+}
+
+// What the applicant's profile says this dropdown should contain, expressed as
+// a search query plus ranked matchers. Returns null when the engine has no
+// business answering the control.
+function desiredDropdownValue(label, profile){
+  const lt = String(label || "").toLowerCase();
+  const pr = profile || {};
+  const mk = (query, exact, syn, iso) => ({ query, exact: exact || [], syn: syn || [], iso: iso || [] });
+
+  // Phone country code: name only, never a shared dialling code.
+  if (isCountryCodeLabel(lt)) {
+    const want = preferredPhoneCountry(pr);
+    if (want.dial === "1") return mk("United States", ["united states"], COUNTRY_SYNONYMS["united states"], ["us"]);
+    return mk(want.label || "", [normalizeOptionText(want.label)], [], []);
+  }
+
+  // "How did you hear about this job?" - handled by its own ranked list, and
+  // never a referral.
+  if (JOB_SOURCE_Q_RE.test(lt)) return mk("Indeed", ["indeed"], ["indeed.com"], []);
+
+  if (/\bcountry\b/.test(lt)) {
+    const raw = String(pr.country || "").trim();
+    if (raw && !/^(us|usa|united states)$/i.test(raw)) return mk(raw, [normalizeOptionText(raw)], [], []);
+    return mk("United States", ["united states"], COUNTRY_SYNONYMS["united states"], ["us"]);
+  }
+
+  if (/\b(state|province|region)\b/.test(lt)) {
+    const abbr = ((pr.location || "").split(",")[1] || pr.state || "").trim().toUpperCase();
+    const full = US_STATES[abbr] || "";
+    if (full) return mk(full, [normalizeOptionText(full)], [], [abbr.toLowerCase()]);
+    if (abbr) return mk(abbr, [abbr.toLowerCase()], [], []);
+    return null;
+  }
+
+  if (/\beducation\b|\bdegree\b|\bhighest\b/.test(lt)) {
+    const rank = applicantEducationRank(pr, _rt);
+    const byRank = { 0: "High school", 1: "High school", 2: "Associate", 3: "Bachelor", 4: "Master", 5: "Doctorate" };
+    const wantTxt = byRank[rank == null ? 1 : rank];
+    return mk(wantTxt, [normalizeOptionText(wantTxt)], [], []);
+  }
+
+  if (/\b(experience|years)\b/.test(lt)) return mk("year", [], [], []);
+  if (/\bnotice\b/.test(lt)) return mk("2 weeks", ["2 weeks", "two weeks"], ["immediately"], []);
+  return null;
+}
+
+// How well one option text answers the desired value. Higher is better; -1
+// means it does not answer it at all. The order IS the priority the brief
+// requires: exact, then synonym, then ISO code, then a safe prefix match.
+function scoreDropdownOption(text, want){
+  const t = normalizeOptionText(text);
+  if (!t) return -1;
+  if (/^(select|choose|please select|-{2,}|none|n\/a)$/i.test(t)) return -1;
+
+  for (const e of want.exact) if (t === e) return 100;                    // exact
+  for (const e of want.exact) if (t.replace(/\s*\(.*\)\s*$/, "") === e) return 95;  // "United States (+1)"
+  for (const s of want.syn)   if (t === s) return 80;                     // synonym
+  for (const s of want.syn)   if (t.replace(/\s*\(.*\)\s*$/, "") === s) return 78;
+  for (const i of want.iso)   if (t === i) return 60;                     // ISO code
+  for (const i of want.iso)   if (new RegExp("^" + i + "\\b").test(t)) return 55;
+  for (const e of want.exact) if (e && t.startsWith(e)) return 40;        // safe prefix
+  for (const s of want.syn)   if (s && t.startsWith(s)) return 30;
+  const q = normalizeOptionText(want.query);
+  if (q && t.startsWith(q)) return 20;
+  if (q && q.length > 3 && t.includes(q)) return 10;
+  return -1;
+}
+
+// Best option from a list of texts, or -1. Deliberately has no "otherwise take
+// the first one" branch.
+function pickDropdownOption(texts, want){
+  let best = -1, bestScore = 0;
+  (texts || []).forEach((txt, i) => {
+    const s = scoreDropdownOption(txt, want);
+    if (s > bestScore) { bestScore = s; best = i; }
+  });
+  return best;
+}
+
+// Reads every currently rendered option, wherever the popup lives. Prefers the
+// listbox this control owns (aria-controls / aria-owns) so a page with two open
+// popups cannot cross-contaminate.
+async function readDropdownOptions(t, key){
+  try {
+    return await t.evaluate(({ k, OPT, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const root = document.querySelector('[data-auto-combo="' + k + '"]');
+      let scope = null;
+      if (root) {
+        const owns = root.getAttribute("aria-controls") || root.getAttribute("aria-owns") ||
+                     (root.querySelector("[aria-controls]") || {}).getAttribute?.("aria-controls");
+        if (owns) scope = document.getElementById(owns);
+        if (!scope) scope = root.querySelector(LIST);
+      }
+      // Portalled popups are not inside the control, so fall back to the
+      // visible listbox anywhere in the document.
+      if (!scope) scope = [...document.querySelectorAll(LIST)].filter(vis).pop() || document;
+      // Remember which popup this control is using. Verification needs to ask
+      // whether THIS control's popup closed; a document-wide check is answered
+      // by any other widget that happens to be open.
+      if (scope && scope.setAttribute) {
+        document.querySelectorAll('[data-auto-combo-pop="' + k + '"]').forEach(e => e.removeAttribute("data-auto-combo-pop"));
+        scope.setAttribute("data-auto-combo-pop", k);
+      }
+      const seen = new Set(), out = [];
+      for (const o of scope.querySelectorAll(OPT)) {
+        if (!vis(o)) continue;
+        if (o.getAttribute("aria-disabled") === "true" || o.classList.contains("select2-results__option--disabled")) continue;
+        const txt = (o.innerText || o.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || seen.has(txt)) continue;
+        seen.add(txt); out.push(txt);
+      }
+      return out;
+    }, { k: key, OPT: DD_OPTION_SEL, LIST: DD_LISTBOX_SEL });
+  } catch { return []; }
+}
+
+// Waits for the option list to stop changing. Covers async dropdowns, whose
+// results arrive after a request we cannot time, without a fixed sleep: it
+// returns as soon as two consecutive reads agree and at least one option is
+// present, and gives up at maxMs so a list that never loads cannot stall.
+async function waitForOptionsSettle(t, key, maxMs){
+  const deadline = Date.now() + (maxMs || 4000);
+  let prev = null, stable = 0;
+  for (;;) {
+    const now = await readDropdownOptions(t, key);
+    const sig = now.length + "|" + now.slice(0, 8).join("~");
+    if (sig === prev && now.length) { if (++stable >= 2) return now; }
+    else stable = 0;
+    prev = sig;
+    if (Date.now() >= deadline) return now;
+    try { await t.waitForTimeout(120); } catch { return now; }
+  }
+}
+
+// Virtualized lists only render what is on screen, so an option can be absent
+// from the DOM entirely. Scrolls the popup in steps, reading as it goes, and
+// stops as soon as the wanted option appears or the list stops moving.
+async function scrollDropdownFor(t, key, want, maxSteps){
+  // A country list is ~200 rows and a virtualized viewport shows ~12, so the
+  // budget has to cover the whole list: twelve steps reached row 88 of 200 and
+  // stopped short of the United States. Exits as soon as the option appears, or
+  // after three steps that reveal nothing new, so a short list stays cheap.
+  const steps = maxSteps || 60;
+  let all = await readDropdownOptions(t, key);
+  if (pickDropdownOption(all, want) >= 0) return all;
+  let barren = 0;
+
+  for (let i = 0; i < steps; i++) {
+    const moved = await t.evaluate(({ k, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const root = document.querySelector('[data-auto-combo="' + k + '"]');
+      let box = null;
+      const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+      if (owns) box = document.getElementById(owns);
+      if (!box) box = [...document.querySelectorAll(LIST)].filter(vis).pop();
+      if (!box) return false;
+      // The scroller may be the listbox or an inner viewport (rc-virtual-list).
+      let sc = box;
+      if (sc.scrollHeight <= sc.clientHeight) {
+        sc = [...box.querySelectorAll("*")].find(e => e.scrollHeight > e.clientHeight + 4) || box;
+      }
+      const before = sc.scrollTop;
+      sc.scrollTop = before + Math.max(120, sc.clientHeight);
+      return sc.scrollTop !== before;
+    }, { k: key, LIST: DD_LISTBOX_SEL }).catch(() => false);
+
+    try { await t.waitForTimeout(120); } catch {}
+    const now = await readDropdownOptions(t, key);
+    let fresh = 0;
+    for (const x of now) if (!all.includes(x)) { all.push(x); fresh++; }
+    if (pickDropdownOption(now, want) >= 0) return now;
+    if (!moved) break;
+    barren = fresh ? 0 : barren + 1;
+    if (barren >= 3) break;          // bottom reached, or nothing more to load
+  }
+  return all;
+}
+
+// Clicks the option by TEXT, in the popup this control owns. Mouse first,
+// because keyboard-only selection silently picks the highlighted row on several
+// of these libraries.
+async function clickDropdownOption(t, key, text){
+  return await t.evaluate(({ k, OPT, LIST, want }) => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const root = document.querySelector('[data-auto-combo="' + k + '"]');
+    let scope = null;
+    const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+    if (owns) scope = document.getElementById(owns);
+    if (!scope && root) scope = root.querySelector(LIST);
+    if (!scope) scope = [...document.querySelectorAll(LIST)].filter(vis).pop() || document;
+    const norm = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const list = [...scope.querySelectorAll(OPT)].filter(vis);
+    const target = list.find(o => norm(o.innerText || o.textContent) === norm(want));
+    if (!target) return false;
+    target.scrollIntoView({ block: "center" });
+    // Some libraries commit on mousedown rather than click.
+    for (const type of ["mouseover", "mousedown", "mouseup", "click"]) {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    }
+    return true;
+  }, { k: key, OPT: DD_OPTION_SEL, LIST: DD_LISTBOX_SEL, want: text }).catch(() => false);
+}
+
+// What the control now displays. Used to verify, so "it looked like it worked"
+// is never good enough.
+// What the control has actually COMMITTED.
+//
+// The search input cannot be trusted for this: we typed the wanted value into
+// it ourselves, so reading it back reports success for a click that never
+// landed - a widget that shows options and silently refuses to commit looked
+// like a win. A committed selection either fills a dedicated display element or
+// closes the popup, so an input's value only counts once the popup is gone.
+async function readDropdownValue(t, key){
+  try {
+    return await t.evaluate(({ k, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const el = document.querySelector('[data-auto-combo="' + k + '"]');
+      if (!el) return "";
+
+      // A dedicated display element is unambiguous - it only ever holds a
+      // committed selection.
+      const single = el.querySelector(".ant-select-selection-item, .react-select__single-value, [class*='singleValue'], .select2-selection__rendered");
+      const sTxt = single ? (single.innerText || single.textContent || "").replace(/\s+/g, " ").trim() : "";
+      if (sTxt) return sTxt;
+      const dv = (el.getAttribute("data-value") || "").trim();
+      if (dv) return dv;
+
+      // Otherwise the value lives in an input - which is also where we typed.
+      // Only believe it once this control's popup has closed.
+      // Whether the popup is RENDERED is fact; aria-expanded is advisory and
+      // plenty of widgets forget to reset it, which would make every correct
+      // selection read as a failure. So when this control's popup can be
+      // identified, its visibility alone decides.
+      // The widget's own statement that a value is committed.
+      const chosen = el.querySelector('[aria-selected="true"], .react-select__option--is-selected, .ant-select-item-option-selected');
+      if (chosen) {
+        const c = (chosen.innerText || chosen.textContent || "").replace(/\s+/g, " ").trim();
+        if (c) return c;
+      }
+
+      // Otherwise: has THIS control's popup closed? aria-expanded is not used
+      // for this - widgets routinely set it on open and never reset it, which
+      // makes every correct selection read as a failure. Only the popup we
+      // actually read options from counts, and when none can be identified the
+      // input's value is the best evidence available.
+      const owns = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+      const pop = document.querySelector('[data-auto-combo-pop="' + k + '"]') ||
+                  (owns ? document.getElementById(owns) : null);
+      if (pop && vis(pop)) return "";
+
+      if (el.tagName === "INPUT") return (el.value || "").trim();
+      const inp = el.querySelector("input:not([type=hidden])");
+      if (inp && inp.value && inp.value.trim()) return inp.value.trim();
+      return (el.innerText || "").replace(/\s+/g, " ").trim();
+    }, { k: key, LIST: DD_LISTBOX_SEL });
+  } catch { return ""; }
+}
+
 async function fillComboboxes(t, profile, log){
   let handled = 0;
   let boxes = [];
@@ -1962,56 +2264,105 @@ async function fillComboboxes(t, profile, log){
 
   for (const box of boxes) {
     const root = t.locator('[data-auto-combo="' + box.key + '"]').first();
+    const name = (box.label || box.key).slice(0, 70);
     try {
+      // 1. What should this control contain? Profile first; if the engine has
+      //    no view, leave the control alone rather than picking something.
+      const want = desiredDropdownValue(box.label, profile || {});
+      if (!want) continue;
+
+      // 2. Open it.
       await root.scrollIntoViewIfNeeded().catch(() => {});
       await root.click({ timeout: 4000 }).catch(() => {});
-      await t.waitForTimeout(450);                        // let the popup render
+      await waitForOptionsSettle(t, box.key, 2500);
 
-      // Options can be portalled to <body>, so read them document-wide.
-      const opts = await t.evaluate(() => {
+      // 3. Find the search input. It is often NOT inside the control - Ant
+      //    Design and several others put it in the portalled popup.
+      const typer = await t.evaluate(({ k, LIST }) => {
         const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
-        return [...document.querySelectorAll(sel)].filter(vis).map(o => (o.innerText || o.textContent || "").trim()).filter(Boolean).slice(0, 200);
-      }).catch(() => []);
-      if (!opts.length) { await t.keyboard.press("Escape").catch(() => {}); continue; }
+        const root = document.querySelector('[data-auto-combo="' + k + '"]');
+        const cand = [];
+        if (root) cand.push(...root.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+        const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+        const pop = owns ? document.getElementById(owns) : [...document.querySelectorAll(LIST)].filter(vis).pop();
+        if (pop) cand.push(...pop.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+        // Any combobox input the page just focused counts too.
+        if (document.activeElement && document.activeElement.tagName === "INPUT") cand.push(document.activeElement);
+        const el = cand.find(e => vis(e) || e === document.activeElement);
+        if (!el) return null;
+        // Tag with THIS control's key. A shared marker left behind by an
+        // earlier control makes every later one type into the first input on
+        // the page - which is how the State box ended up holding a country.
+        document.querySelectorAll('[data-auto-combo-input]').forEach(e => e.removeAttribute('data-auto-combo-input'));
+        el.setAttribute("data-auto-combo-input", k);
+        return true;
+      }, { k: box.key, LIST: DD_LISTBOX_SEL }).catch(() => null);
 
-      const idx = pickOptionIndex(box.label, opts, profile || {});
-      if (idx < 0) { await t.keyboard.press("Escape").catch(() => {}); continue; }
-      const want = opts[idx];
-
-      // Searchable ones filter as you type; typing also narrows long lists.
-      const typer = root.locator("input").first();
-      if ((await typer.count().catch(() => 0)) > 0) {
-        await typer.type(want.slice(0, 24), { delay: 20 }).catch(() => {});
-        await t.waitForTimeout(400);
+      // 4. Type the value we want, so async lists fetch it and long lists filter.
+      let opts = [];
+      if (typer) {
+        const input = t.locator('[data-auto-combo-input="' + box.key + '"]').first();
+        await input.fill("").catch(() => {});
+        await input.type(String(want.query).slice(0, 30), { delay: 25 }).catch(() => {});
+        // 5. Wait for the filtered/async results rather than sleeping.
+        opts = await waitForOptionsSettle(t, box.key, 4500);
+      } else {
+        opts = await readDropdownOptions(t, box.key);
       }
 
-      const clicked = await t.evaluate((w) => {
-        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
-        const list = [...document.querySelectorAll(sel)].filter(vis);
-        const exact = list.find(o => (o.innerText || "").trim() === w);
-        const loose = list.find(o => (o.innerText || "").trim().toLowerCase().startsWith(String(w).toLowerCase().slice(0, 12)));
-        const target = exact || loose || list[0];
-        if (!target) return false;
-        target.scrollIntoView({ block: "center" });
-        target.click();
-        return true;
-      }, want).catch(() => false);
+      // 6. Still not there? Scroll - a virtualized list only renders what is
+      //    on screen.
+      // No step cap here: scrollDropdownFor's own default has to cover a full
+      // country list, and it exits early once the option appears or the list
+      // stops yielding anything new.
+      if (pickDropdownOption(opts, want) < 0) opts = await scrollDropdownFor(t, box.key, want);
 
-      if (!clicked) { await t.keyboard.press("Enter").catch(() => {}); }
-      await t.waitForTimeout(400);
+      if (!opts.length) {
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! searchable dropdown showed no options: " + name);
+        continue;
+      }
 
-      const ok = await root.evaluate(el => {
-        const txt = (el.innerText || "").trim();
-        const inp = el.querySelector("input");
-        return (!!txt && !/^\s*(select|choose|please select)/i.test(txt)) || !!(inp && inp.value && inp.value.trim());
-      }).catch(() => false);
+      // 7. Select - exact, then synonym, then ISO, then a safe prefix. Never by
+      //    position: an unmatched list is left alone.
+      const idx = pickDropdownOption(opts, want);
+      if (idx < 0) {
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! no option matched " + JSON.stringify(want.query) + " in " + name +
+            " (" + opts.length + " option(s), e.g. " + opts.slice(0, 3).join(" / ").slice(0, 70) + ")");
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Searchable dropdown had no option matching the profile value - left unset rather than guessed', name);
+        continue;
+      }
+      const chosen = opts[idx];
 
-      if (ok) { handled++; log("  ? " + (box.label || "dropdown").slice(0, 70)); log("    = " + want.slice(0, 60)); }
-      else log("  ! searchable dropdown would not accept a value: " + (box.label || box.key).slice(0, 60));
+      let ok = false;
+      if (await clickDropdownOption(t, box.key, chosen)) {
+        await waitForOptionsSettle(t, box.key, 800);
+        ok = scoreDropdownOption(await readDropdownValue(t, box.key), want) >= 0;
+      }
+      // Keyboard is the fallback, not the primary route.
+      if (!ok) {
+        await t.keyboard.press("Enter").catch(() => {});
+        try { await t.waitForTimeout(300); } catch {}
+        ok = scoreDropdownOption(await readDropdownValue(t, box.key), want) >= 0;
+      }
+
+      // 8. Verify before moving on.
+      if (ok) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + chosen.slice(0, 60));
+      } else {
+        const shown = await readDropdownValue(t, box.key);
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! searchable dropdown would not accept a value: " + name +
+            (shown ? " (shows " + JSON.stringify(shown.slice(0, 40)) + ")" : ""));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Searchable dropdown did not take the selected value', name);
+      }
     } catch (e) {
-      log("  ! searchable dropdown error (" + (box.label || box.key).slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+      log("  ! searchable dropdown error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
     }
   }
   return handled;
