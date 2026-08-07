@@ -74,6 +74,7 @@ const CAT_LABEL = {
   HIDDEN_FIELD: "Hidden field",
   SEARCHABLE_DROPDOWN: "Searchable dropdown",
   VALIDATION: "Validation",
+  EMPLOYER_SPECIFIC: "Employer-specific (specialised role)",
   UNKNOWN_CONTROL: "Unknown control",
   UNKNOWN_ERROR: "Other / unknown error"
 };

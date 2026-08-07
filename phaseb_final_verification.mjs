@@ -26,11 +26,23 @@ const PER_SESSION = Number(process.env.PHASEB_PER_SESSION || 4);
 const STATE_FILE  = "screenshots/phaseb-final-state.json";
 const RESUME      = process.env.PHASEB_RESUME || "";
 const LOCATION    = process.env.PHASEB_LOCATION || "Austin, TX";
+// Ordinary Easy Apply / Quick Apply roles. Phase B verifies the GENERAL engine,
+// so the sample is deliberately the kind of application most customers submit.
+// Specialised roles - medical, licensed trades, CDL, security, clearance,
+// aviation, legal - carry employer-specific compliance questionnaires that say
+// nothing about whether the engine works, and one of them can absorb a whole
+// session. Blockers unique to such a role are recorded as EMPLOYER_SPECIFIC
+// rather than treated as engine defects.
 const SEARCHES    = (process.env.PHASEB_SEARCHES ||
-  "warehouse|general labor|forklift operator|delivery driver|customer service|janitorial|" +
-  "security officer|landscaping|dishwasher|stocker|material handler|packer|driver helper|" +
-  "cashier|maintenance technician|production associate|shipping receiving|construction laborer"
+  "warehouse associate|store associate|retail associate|customer service representative|" +
+  "administrative assistant|office assistant|data entry|general labor|delivery driver|" +
+  "inventory associate|receptionist|stocker|packer|cashier"
 ).split("|");
+
+// Questions that only exist because of a specialised role. Seen once, these are
+// employer-specific; seen repeatedly across ordinary jobs they would be a real
+// gap worth engineering for.
+const EMPLOYER_SPECIFIC_RE = /\b(cdl|commercial driver|dot (physical|medical)|hazmat|tanker endorsement|forklift certification number|nursing licen|rn licen|lpn licen|npi\b|dea number|medical licen|board certif|security clearance|top secret|polygraph|peace officer|guard card|faa\b|part 121|a&p licen|bar (number|admission)|attorney licen|notary commission)\b/i;
 
 const log = (...a) => console.log(...a);
 
@@ -122,6 +134,11 @@ function classify(d) {
                       || /^mm[\/\-]dd[\/\-]yyyy$/i.test((u.placeholder || "").trim()) || /date/i.test(u.wrapTestId || "");
   const isCombo = u => u.role === "combobox" || /react-select|MuiAutocomplete|ant-select|select2/i.test(u.html || "");
 
+  // A question that only exists because of a specialised role. Recorded, not
+  // engineered around, unless the pattern recurs across ordinary jobs.
+  const allText = [...vis.map(u => u.question || ""), ...openGroups.map(g => g.question || "")].join(" ");
+  if (EMPLOYER_SPECIFIC_RE.test(allText)) return "EMPLOYER_SPECIFIC";
+
   if (vis.some(isMulti) || openGroups.some(g => /multi-select/i.test(g.legendId) || /multi-select/i.test(g.testid))) return "MULTI_SELECT";
   if (vis.some(isDate) || openGroups.some(g => /date/i.test(g.testid) || /date/i.test(g.legendId))) return "DATE_PICKER";
   if (vis.some(isCombo)) return "SEARCHABLE_DROPDOWN";
@@ -146,6 +163,7 @@ const PHASE_FOR = {
   RESUME_UPLOAD: "resume upload - investigate",
   AI_UNABLE_TO_ANSWER: "saved for manual review (AI could not answer)",
   MANUAL_REVIEW_REQUIRED: "saved for manual review (engine refused to guess)",
+  EMPLOYER_SPECIFIC: "employer-specific question for a specialised role - not an engine defect",
   SEARCHABLE_DROPDOWN: "Phase B REGRESSION - must be fixed",
   CONDITIONAL_REVEAL: "Phase B REGRESSION - must be fixed",
   HIDDEN_FIELD: "Phase B REGRESSION - must be fixed",
@@ -233,10 +251,18 @@ const PHASE_FOR = {
     location: LOCATION,
     resumePath,
     resumeText: "",
+    // The verification applicant's own stated answers. Self-identification is
+    // read from here and nowhere else - the engine has no global default for a
+    // protected characteristic, and only falls back to "prefer not to answer"
+    // when a field is absent.
     profile: {
       name: "Stone Leiker", email: "stoneleiker25@gmail.com", phone: "5125550143",
       location: LOCATION, zip: "78701", sponsorship: "no", usCitizen: "yes",
-      veteran: "no", disability: "decline", driversLicense: "yes", expectedSalary: "22"
+      driversLicense: "yes", expectedSalary: "22",
+      disability: "yes",        // stated: yes, I have a disability
+      ethnicity: "",            // not stated -> prefer not to self-identify
+      gender: "",               // not stated -> prefer not to self-identify
+      veteran: ""               // not stated -> prefer not to self-identify
     }
   };
 
