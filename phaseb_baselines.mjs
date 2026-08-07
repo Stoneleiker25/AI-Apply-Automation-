@@ -16,7 +16,9 @@ const BASELINES = [
   { file: "phaseb_preaq_engine.mjs", ref: "380a080",
     why: "before the age / country-code fixes - for phaseb_answer_quality_probe.mjs" },
   { file: "phaseb_baseline_engine.mjs", ref: "372b356",
-    why: "before the high-stakes audit - for phaseb_highstakes_probe.mjs" }
+    why: "before the high-stakes audit - for phaseb_highstakes_probe.mjs" },
+  { file: "phaseb_preselfid_engine.mjs", ref: "895a7bd",
+    why: "before the self-identification fix - for phaseb_selfid_probe.mjs" }
 ];
 
 let bad = 0;

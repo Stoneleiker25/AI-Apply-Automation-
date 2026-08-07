@@ -30,7 +30,12 @@ const quiet = () => {};
 const PROFILE = {
   name: "Stone Leiker", email: "stone@example.com", phone: "5125550143",
   location: "Austin, TX", zip: "78701",
-  sponsorship: "no", veteran: "yes", driversLicense: "yes"
+  // veteran and disability are STATED here so the engine answers them and the
+  // conditional follow-ups fire. With them unstated the engine now declines to
+  // self-identify - correct behaviour, covered by phaseb_selfid_probe.mjs - and
+  // this probe would be testing self-identification policy instead of dynamic
+  // forms, which is what it exists to test.
+  sponsorship: "no", veteran: "yes", disability: "yes", driversLicense: "yes"
 };
 
 // ---------------------------------------------------------------- fixtures --

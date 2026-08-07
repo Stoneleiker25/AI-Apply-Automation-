@@ -2296,7 +2296,23 @@ async function ensureRadiosAnswered(t, profile, log){
       answer = g.options[ai2 >= 0 ? ai2 : 0] || "Yes";
     }
     if (answer === "__AI__") { try { answer = g.options[await aiPickOption(g.question, g.options)] || "Yes"; } catch { answer = "Yes"; } }
-    let idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
+
+    // Same rule as the fill pass: a voluntary self-identification question with
+    // no "prefer not to say" option is left blank, never guessed. Falling
+    // through to option 0 here would declare a protected characteristic.
+    let idx = -1;
+    if (answer === "decline") {
+      const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
+                        "not to disclose", "choose not", "rather not", "opt out", "not to answer",
+                        "not to self", "no answer", "unspecified"];
+      idx = g.options.findIndex(o => variants.some(v => o.toLowerCase().includes(v)));
+      if (idx < 0) {
+        log("  ! No 'prefer not to say' option - leaving this voluntary question blank: " +
+            (g.question || g.name).replace(/\s+/g, " ").slice(0, 90));
+        continue;
+      }
+    }
+    if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
     if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
     if (idx < 0) idx = 0;
     log("  ? " + (g.question || g.name).slice(0, 90));
@@ -2542,8 +2558,20 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("opt out") || q.includes("optout") || q.includes("opt-out"))
     return "No";
 
-  if (q.includes("disability") || q.includes("disabled") || q.includes("disability status") || q.includes("disability questionnaire") || q.includes("disability form") || q.includes("voluntary disability") || q.includes("boxes below") || q.includes("check one of the boxes") || q.includes("check one of the following"))
-    return "Yes";
+  // Voluntary self-identification of disability. This returned a hardcoded
+  // "Yes" - so the engine DECLARED A DISABILITY on the applicant's behalf,
+  // regardless of what their profile said, on a form where the applicant had
+  // chosen "decline". That is a false statement about a protected
+  // characteristic. It is answered from the profile now, and the default is to
+  // decline to self-identify, which is what these voluntary questions exist to
+  // allow.
+  //
+  // The old rule also matched "boxes below" / "check one of the boxes" /
+  // "check one of the following", which are generic EEO form wording. That
+  // hijacked the RACE question: it returned "Yes", no option matched, and the
+  // picker fell to option 0 - declaring an ethnicity the applicant never gave.
+  if (q.includes("disability") || q.includes("disabled") || q.includes("voluntary disability"))
+    return tri(pr.disability, "decline");
 
   if (q.includes("do not currently employ") || q.includes("do not employ"))
     return "No";
@@ -3129,12 +3157,24 @@ async function fillForm(t, clientName, profile, log, opts) {
     } else if (answer === "__AI__") {
       targetIdx = await aiPickOption(group.question, group.options);
     } else if (answer === "decline") {
-      const variants = ["do not wish", "don't wish", "prefer not", "decline", "not to disclose", "do not want", "choose not", "rather not", "opt out", "i do not want to answer", "no, i do not have a disability"];
+      const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
+                        "not to disclose", "choose not", "rather not", "opt out", "not to answer",
+                        "not to self", "no answer", "unspecified", "i do not wish to self-identify"];
       for (let i = 0; i < group.options.length && targetIdx === -1; i++) {
         const o = group.options[i].toLowerCase();
         if (variants.some(v => o.includes(v))) targetIdx = i;
       }
-      if (targetIdx === -1) targetIdx = 0;
+      if (targetIdx === -1) {
+        // No "prefer not to say" option. Falling back to option 0 here used to
+        // declare a race, a gender or a disability the applicant never stated -
+        // these are voluntary questions about protected characteristics, and
+        // guessing one is a misrepresentation. Leave it blank instead.
+        const qt = (group.question || group.name).replace(/\s+/g, " ").slice(0, 140);
+        log("  ! No 'prefer not to say' option - leaving this voluntary question blank: " + qt.slice(0, 90));
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Voluntary self-identification with no decline option - left blank rather than guessing', qt);
+        continue;
+      }
     } else {
       for (let i = 0; i < group.options.length; i++) {
         if (group.options[i].toLowerCase().startsWith(answer.toLowerCase()) || group.options[i] === answer) { targetIdx = i; break; }
