@@ -606,6 +606,9 @@ export const __testables = {
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
+  // High-stakes answer helpers, for the answer-quality audit.
+  pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
+  get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
   // getter: these consts are declared later in the module, so reading them
@@ -2285,6 +2288,10 @@ async function ensureRadiosAnswered(t, profile, log){
       if (!_uncertain.includes(qt)) _uncertain.push(qt);
       continue;
     }
+    if (answer === "__AFFIRM__") {
+      const ai2 = pickAffirmativeIndex(g.options);
+      answer = g.options[ai2 >= 0 ? ai2 : 0] || "Yes";
+    }
     if (answer === "__AI__") { try { answer = g.options[await aiPickOption(g.question, g.options)] || "Yes"; } catch { answer = "Yes"; } }
     let idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
     if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
@@ -2367,6 +2374,120 @@ function applicantAgeLowerBound(pr, resumeText){
   return null;
 }
 
+// --- High-stakes question intent ---------------------------------------------
+// Everything below decides a question that can REJECT the applicant or put a
+// false statement on their application. Three rules apply throughout:
+//   * match on intent, not on one phrasing - every bug found on real forms so
+//     far was an exact substring that the employer happened to word differently
+//   * never confuse "will you consent to X" with "have you done X"
+//   * when the profile and resume do not establish an answer, refuse
+//     (__UNCERTAIN__) instead of guessing
+
+// Sponsorship is "will you REQUIRE sponsorship", which is the opposite of being
+// authorised. Deliberately does not claim every mention of a visa: "do you hold
+// a valid work visa" is an authorisation question, and "No" would disqualify.
+// "authorized to work WITHOUT sponsorship" is likewise an authorisation
+// question and is excluded here.
+const SPONSORSHIP_RE = /\bsponsor\w*/i;
+const H1B_RE = /\bh-?\s?1-?\s?b\b/i;
+const WITHOUT_SPONSOR_RE = /\b(without|not\s+require|no\s+need\s+for|do\s+not\s+need)\b[^.?]{0,30}\bsponsor/i;
+
+const WORK_AUTH_RE = new RegExp([
+  "\\b(citizen|citizenship)\\b",
+  "\\b(work|employment)\\s+authoris?z?\\w*",          // work/employment authorization
+  "authoris?z?\\w*\\s+to\\s+work\\b",                 // authorized / authorization to work
+  "\\blegal\\w*\\s+authoris?z?\\w*",                  // legal authorization
+  "\\b(eligible|eligibility|elligible)\\s+for\\s+employment\\b",
+  "\\blegally\\s+(eligible|able|entitled|permitted|allowed)\\b",
+  "\\b(eligible|eligibility|right|permitted|entitled|able|allowed|cleared)\\s+to\\s+work\\b",
+  "\\bwork\\s+permit\\b",
+  "\\blawfully\\s+(employed|authoriz)"
+].join("|"), "i");
+
+// Consenting to a check is safe. Having a record is a statement of fact.
+const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check|screen\w*|investigation|inquiry|verification)\b|\bconsent\w*\s+to\b[^.?]{0,40}\b(background|screen)/i;
+const CRIMINAL_HISTORY_RE = /\b(convict\w*|felon\w*|misdemean\w*|criminal\s+(history|record|conviction|offen[cs]e)|plead\w*\s+(guilty|no\s+contest)|been\s+arrested|incarcerat\w*)\b/i;
+
+// Agreeing to be tested is safe. Admitting use is a statement of fact.
+const DRUG_CONSENT_RE = /\bdrug\b[^.?]{0,40}\b(test|screen\w*|policy|free\s+workplace)\b|\b(willing|consent|agree|submit|able)\w*\b[^.?]{0,40}\bdrug\b|\bdrug[-\s]free\b/i;
+const DRUG_USE_RE = /\b(use|user|uses|using|used|take|taking|abuse|abuser)\b[^.?]{0,30}\b(illegal|illicit|controlled|narcotic|substance)\w*\b|\bdrug\s+(user|abuse|abuser)\b|\bcurrently\s+using\b[^.?]{0,20}\bdrug|\b(illegal|illicit|controlled)\s+substance/i;
+
+const EMPLOYMENT_STATUS_RE = /\b(currently|presently)\s+(employed|working)\b|\bare\s+you\s+(currently\s+)?employed\b|\bcurrent\s+employ(er|ment)\s*(status)?\b|\bemployment\s+status\b/i;
+
+const PRO_LICENSE_RE = /\b(professional|state|trade|business|contractor|nursing|medical|cdl|commercial)\s+(licen[sc]e|certificat\w*)\b|\bdo\s+you\s+(hold|have)\b[^.?]{0,30}\b(licen[sc]e|certificat\w*)\b|\bcertification\b/i;
+
+// Education levels, lowest to highest.
+const EDU_RANK = { none: 0, highschool: 1, associate: 2, bachelor: 3, master: 4, doctorate: 5 };
+function educationRankFromText(s){
+  const t = String(s || "").toLowerCase();
+  if (/\b(phd|ph\.d|doctorate|doctoral|d\.?sc|ed\.?d|m\.?d\b|j\.?d\b)\b/.test(t)) return EDU_RANK.doctorate;
+  if (/\b(master|m\.?s\b|m\.?a\b|mba|m\.?eng|graduate degree|post-?graduate|advanced degree)\b/.test(t)) return EDU_RANK.master;
+  if (/\b(bachelor|b\.?s\b|b\.?a\b|undergraduate degree|4[- ]year degree)\b/.test(t)) return EDU_RANK.bachelor;
+  if (/\b(associate|a\.?a\b|a\.?s\b|2[- ]year degree)\b/.test(t)) return EDU_RANK.associate;
+  if (/\b(high school|highschool|h\.?s\.? diploma|ged|secondary school)\b/.test(t)) return EDU_RANK.highschool;
+  return null;
+}
+// The level the QUESTION is asking about.
+function requiredEducationRank(q){
+  if (!/\b(diploma|degree|ged|education|graduat\w*|school)\b/.test(q)) return null;
+  return educationRankFromText(q);
+}
+// The level the APPLICANT has, from the profile first and the resume second.
+function applicantEducationRank(pr, resumeText){
+  const fromProfile = educationRankFromText(
+    [pr && pr.education, pr && pr.educationLevel, pr && pr.highestEducation, pr && pr.degree].filter(Boolean).join(" "));
+  if (fromProfile != null) return fromProfile;
+  const t = String(resumeText || "");
+  // Only look at the education part of the resume where one is marked out, so
+  // "Bachelor" appearing in a job description does not become a qualification.
+  const m = t.match(/education[\s\S]{0,400}/i);
+  const rank = educationRankFromText(m ? m[0] : t);
+  return rank;
+}
+
+// Agreements and acknowledgements rendered as RADIOS rather than checkboxes -
+// "I accept the agreement. *Accept/Decline", "I have read the agreement.
+// *Yes/No". The checkbox path already accepts these, but the radio path fell
+// through to the resume-evidence default and DECLINED them, which blocks the
+// application outright. Excludes the voluntary self-identification questions,
+// where declining to answer is a legitimate choice and is handled elsewhere.
+const AGREEMENT_Q_RE = /\b(i\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\w*|have\s+read|understand)\b[^.?]{0,60}\b(agreement|terms|conditions|policy|policies|disclosure|statement|release|waiver|notice|acknowledgement|above|foregoing|information)\b|\b(electronic\s+signature|e-?signature)\b|\bi\s+have\s+read\b/i;
+const SELF_ID_Q_RE = /\b(gender|sex|ethnicit|race|hispanic|latino|veteran|disabilit|self-?identif)/i;
+
+// Picks the affirmative side of an agreement control, never the negative.
+function pickAffirmativeIndex(texts){
+  const t = (texts || []).map(x => String(x || "").toLowerCase());
+  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|no\b|opt\s*out)/;
+  const POS = /\b(accept|agree|acknowledge|yes\b|confirm|certify|i have read|understood|understand|consent)/;
+  for (let i = 0; i < t.length; i++) if (POS.test(t[i]) && !NEG.test(t[i])) return i;
+  for (let i = 0; i < t.length; i++) if (!NEG.test(t[i]) && t[i].trim()) return i;
+  return -1;
+}
+
+// "How did you hear about this job?" - the answer must never claim a referral
+// the applicant did not have, because employers route referrals differently and
+// it misrepresents them.
+const JOB_SOURCE_Q_RE = /\bhow\s+did\s+you\s+(hear|learn|find)\b|\bwhere\s+did\s+you\s+(hear|learn|find)\b|\b(source|referral\s+source|how\s+were\s+you\s+referred|lead\s+source)\b|\bhow\s+do\s+you\s+know\s+about\b/i;
+// Never chosen automatically: each asserts a personal connection.
+const JOB_SOURCE_NEVER_RE = /\brefer\w*\b|\bfriend\b|\bfamily\b|\brelative\b|\bcurrent\s+employee\b|\bemployee\b|\brecruiter\b|\binternal\b|\bword\s+of\s+mouth\b|\bcolleague\b/i;
+// In priority order.
+const JOB_SOURCE_PREFS = [
+  /\bindeed\b/i, /\blinkedin\b/i,
+  /\bcompany\s+(web)?site\b/i, /\bcareers?\s+(web)?site\b|\bcareers?\s+page\b/i,
+  /\bjob\s+board\b/i, /\b(internet|online|web)\s+search\b|\bsearch\s+engine\b|\bgoogle\b/i,
+  /\bonline\b/i, /\bother\b/i
+];
+function pickJobSourceIndex(texts){
+  const t = (texts || []).map(x => String(x || ""));
+  const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+  for (const pref of JOB_SOURCE_PREFS)
+    for (let i = 0; i < t.length; i++)
+      if (real(i) && pref.test(t[i]) && !JOB_SOURCE_NEVER_RE.test(t[i])) return i;
+  // Nothing preferred: take any option that does not assert a referral.
+  for (let i = 0; i < t.length; i++) if (real(i) && !JOB_SOURCE_NEVER_RE.test(t[i])) return i;
+  return -1;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
@@ -2377,15 +2498,40 @@ function decideAnswer(qText, optTexts, pr) {
     optTexts.some(o => o.toLowerCase().startsWith("yes")) &&
     optTexts.some(o => o.toLowerCase().startsWith("no"));
 
-  // High-confidence hardcoded answers based on profile data
-  if (q.includes("sponsor") || q.includes("sponsorship") || q.includes("visa") || q.includes("immigration") || q.includes("h-1b") || q.includes("h1b") || q.includes("work permit"))
+  // Sponsorship, but NOT when the question is really about authorisation
+  // ("authorized to work without sponsorship" asks whether they are eligible).
+  // Note "work permit" is deliberately no longer here: holding a work permit is
+  // authorisation, and answering that "No" disqualifies the applicant.
+  if ((SPONSORSHIP_RE.test(q) || H1B_RE.test(q)) && !WITHOUT_SPONSOR_RE.test(q))
     return String(pr.sponsorship).toLowerCase() === "yes" ? "Yes" : "No";
 
-  if (q.includes("current team member") || q.includes("current employee") || q.includes("currently employed"))
-    return "No";
+  // Work authorisation. Kept strictly separate from sponsorship above.
+  if (WORK_AUTH_RE.test(q))
+    return String(pr.usCitizen).toLowerCase() === "no" ? "No" : "Yes";
 
-  if (q.includes("referred") || q.includes("were you referred") || q.includes("referral"))
-    return "No";
+  // Employment status. This used to be a hardcoded "No", which is simply a
+  // guess about the applicant - and a misleading one for anyone currently
+  // working. Answer from the profile, then from the resume, and refuse if
+  // neither says.
+  if (EMPLOYMENT_STATUS_RE.test(q)) {
+    const v = yesNoOrNull(pr.currentlyEmployed || pr.employed || pr.isEmployed);
+    if (v) return v;
+    if (pr.currentEmployer && String(pr.currentEmployer).trim()) return "Yes";
+    // A resume that shows a role running to the present establishes it.
+    if (/\b(present|current|now|to\s+date|ongoing)\b/i.test(String(_rt || "").slice(0, 4000))) return "Yes";
+    return "__UNCERTAIN__";
+  }
+
+  // Claims about a personal connection to the company - referred by, related
+  // to, friends with an employee. "No" unless the profile says otherwise:
+  // asserting a connection that does not exist misrepresents the applicant,
+  // and unlike an authorisation question it does not disqualify them.
+  // A referral SOURCE dropdown is a different question, handled by
+  // pickJobSourceIndex.
+  if ((/\brefer(red|ral)\b/.test(q) ||
+       /\b(related|relative|family member|friend|acquainted|know\s+anyone)\b[^.?]{0,40}\b(employee|employed|work(s|ing)?\s+(here|for|at))\b/.test(q))
+      && !JOB_SOURCE_Q_RE.test(q))
+    return yesNoOrNull(pr.referred) || "No";
 
   if (q.includes("non-compete") || q.includes("noncompete") || q.includes("prohibit you from"))
     return "No";
@@ -2399,14 +2545,52 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("do not currently employ") || q.includes("do not employ"))
     return "No";
 
-  if (q.includes("citizen") || q.includes("authorized") || q.includes("eligible to work") || q.includes("right to work") || q.includes("work authorization") || q.includes("employment authorization") || q.includes("legally authorized"))
-    return String(pr.usCitizen).toLowerCase() === "no" ? "No" : "Yes";
-
-  if (q.includes("background") || q.includes("background check") || q.includes("criminal"))
+  // Criminal history. Consenting to a background CHECK is safe and expected.
+  // Having a record is a statement of fact about the applicant - the old rule
+  // answered "Yes" to anything containing "criminal", so "Have you ever been
+  // convicted of a felony?" produced a false confession.
+  if (CRIMINAL_HISTORY_RE.test(q)) {
+    const v = yesNoOrNull(pr.criminalHistory || pr.convicted || pr.felony || pr.criminalRecord);
+    if (v) return v;
+    return "__UNCERTAIN__";
+  }
+  if (BACKGROUND_CONSENT_RE.test(q) || /\bbackground\b/.test(q))
     return "Yes";
 
-  if (q.includes("drug") || q.includes("drug test") || q.includes("drug screen") || q.includes("drug screening"))
+  // Drug screening. Same split: agreeing to be tested is safe, admitting use is
+  // a statement of fact.
+  if (DRUG_USE_RE.test(q)) {
+    const v = yesNoOrNull(pr.drugUse || pr.usesDrugs);
+    if (v) return v;
+    return "__UNCERTAIN__";
+  }
+  if (DRUG_CONSENT_RE.test(q) || /\bdrug\b/.test(q))
     return "Yes";
+
+  // Education. Answer only from the profile or the resume; claiming a degree
+  // the applicant does not hold misrepresents them.
+  {
+    const need = requiredEducationRank(q);
+    if (need != null && hasYesNo) {
+      const have = applicantEducationRank(pr, _rt);
+      if (have != null) return have >= need ? "Yes" : "No";
+      return "__UNCERTAIN__";
+    }
+  }
+
+  // Professional licences and certifications - from the profile only. The
+  // driver's licence question is handled separately below.
+  if (PRO_LICENSE_RE.test(q) && !/\bdriver/.test(q)) {
+    const v = yesNoOrNull(pr.professionalLicense || pr.licensed || pr.certified);
+    if (v) return v;
+    const list = String(pr.licenses || pr.certifications || "").trim();
+    if (list) {
+      // Name the certification the question asks about, if we hold it.
+      const words = (q.match(/[a-z][a-z+#.-]{2,}/g) || []).filter(w => w.length > 3);
+      if (words.some(w => list.toLowerCase().includes(w))) return "Yes";
+    }
+    return "__UNCERTAIN__";
+  }
 
   // Age requirements. This used to match only the literal "18": anything else
   // ("Are you 21 years or older?") fell through to the resume-evidence path,
@@ -2453,6 +2637,15 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("weekend") || q.includes("evening") || q.includes("night shift") || q.includes("overtime") || q.includes("shift work"))
     return "Yes";
 
+  // Availability grids ask one Yes/No per day - "Monday: *Yes No". Seen live,
+  // where every day was answered "No", which makes the applicant unschedulable.
+  // Availability is the applicant's own choice, and they are applying, so Yes
+  // unless the profile says otherwise.
+  if (/^\s*(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q.trim()) ||
+      /\bavailable\s+(to\s+work\s+)?(on\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q) ||
+      /\bavailability\b/.test(q))
+    return tri(pr.availabilityAllDays, "Yes");
+
   if (q.includes("start immediately") || q.includes("immediate start") || q.includes("start right away") || q.includes("start asap"))
     return (pr.noticePeriod && !/none|immediate|asap|^0/i.test(String(pr.noticePeriod).trim())) ? "No" : "Yes";
 
@@ -2473,6 +2666,10 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("type") && (q.includes("mobile") || q.includes("home") || q.includes("work")))
     return "Mobile";
 
+  // Agreements rendered as radios. Must come before the resume-evidence
+  // fallback, which has no notion of consent and was declining them.
+  if (AGREEMENT_Q_RE.test(q) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
+
   // Use intelligent resume analysis for questions without hardcoded answers
   if (hasYesNo && _candidateProfile) {
     const evidence = analyzeResumeEvidence(qText, _candidateProfile);
@@ -2489,10 +2686,20 @@ function decideAnswer(qText, optTexts, pr) {
       return "__AI__";
     }
 
-    // Low confidence (<45%): prefer conservative answer (No)
+    // Low confidence (<45%): ASK, do not guess.
+    //
+    // This branch used to answer "No" whenever the resume offered no evidence,
+    // and that single default is what produced every answer-quality defect
+    // found during verification: "Are you 21 or older?" -> No, "Legal
+    // Authorization to Work" -> No, "I accept the agreement" -> Decline,
+    // "Wednesday:" -> No. The engine has no evidence either way here, and "No"
+    // is not the safe answer - on a screener question it is usually the
+    // disqualifying one. Defer to the AI, which has the resume and the posting;
+    // if it cannot answer, the caller's existing AI-exhaustion path saves the
+    // application for a human instead of sending a guess.
     if (evidence.confidence < 45) {
-      console.log(`[DecideAnswer] LOW confidence (${evidence.confidence}%): conservative No - ${evidence.reason}`);
-      return "No";
+      console.log(`[DecideAnswer] LOW confidence (${evidence.confidence}%): defer to AI - ${evidence.reason}`);
+      return "__AI__";
     }
   }
 
@@ -2530,25 +2737,32 @@ function isCountryCodeLabel(label){
 
 // Which country the applicant's phone belongs to. Defaults to the United
 // States, which is what the profile's location implies for this product.
+// Dialling codes shared by more than one country. Matching on the code alone
+// is meaningless for these: +1 covers the United States, Canada and much of the
+// Caribbean, and the list is alphabetical, so Canada always wins.
+const SHARED_DIAL = new Set(["1", "7", "44", "61", "212", "262", "590", "596", "599"]);
+
 function preferredPhoneCountry(pr){
+  const US = { names: /\bunited states\b|\bu\.?s\.?a\.?\b|\bus\b|\bamerica\b/i, dial: "1" };
   const raw = String((pr && (pr.phoneCountry || pr.country || pr.countryCode)) || "").trim();
-  if (raw) {
-    if (/^(us|usa|u\.s\.?a?\.?|united states(?: of america)?|\+?1)$/i.test(raw))
-      return { names: /united states|u\.?s\.?a\.?\b|^us\b/i, dial: "1" };
-    return { names: new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), dial: null, label: raw };
-  }
-  return { names: /united states|u\.?s\.?a\.?\b|^us\b/i, dial: "1" };
+  if (!raw) return US;
+  if (/^(us|usa|u\.s\.?a?\.?|united states(?: of america)?|america|\+?1)$/i.test(raw)) return US;
+  return { names: new RegExp("\\b" + raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i"), dial: null, label: raw };
 }
 
 // Index of the right country-code option, or -1. Never falls back to "the first
-// real option": on a country-code list that is Afghanistan (+93), which puts a
-// wrong dialling code on the applicant's phone number.
+// real option" - on a country-code list that is Afghanistan (+93) - and never
+// falls back to a shared dialling code, which is how "+1" became Canada.
 function pickCountryCodeIndex(texts, pr){
   const want = preferredPhoneCountry(pr);
   const t = (texts || []).map(x => String(x || ""));
   const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+
+  // The country NAME is the only unambiguous signal.
   for (let i = 0; i < t.length; i++) if (real(i) && want.names.test(t[i])) return i;
-  if (want.dial) {
+
+  // A dialling code is only decisive when exactly one country uses it.
+  if (want.dial && !SHARED_DIAL.has(want.dial)) {
     const dial = new RegExp("(^|[^\\d])\\+?" + want.dial + "(?![\\d])");
     for (let i = 0; i < t.length; i++) if (real(i) && dial.test(t[i])) return i;
   }
@@ -2570,6 +2784,11 @@ function pickOptionIndex(label, texts, profile){
     if (i < 0) return -1;
     return i;
   }
+
+  // "How did you hear about this job?" - must never land on a referral option,
+  // which would claim a personal connection the applicant does not have. The
+  // generic "first real option" fallback below could pick exactly that.
+  if (JOB_SOURCE_Q_RE.test(lt)) return pickJobSourceIndex(t);
 
   if (lt.includes("country")) i = find(/united states|usa|u\.s\.|^us$/i);
 
@@ -2901,7 +3120,10 @@ async function fillForm(t, clientName, profile, log, opts) {
       continue;
     }
 
-    if (answer === "__AI__") {
+    if (answer === "__AFFIRM__") {
+      targetIdx = pickAffirmativeIndex(group.options);
+      if (targetIdx < 0) targetIdx = 0;
+    } else if (answer === "__AI__") {
       targetIdx = await aiPickOption(group.question, group.options);
     } else if (answer === "decline") {
       const variants = ["do not wish", "don't wish", "prefer not", "decline", "not to disclose", "do not want", "choose not", "rather not", "opt out", "i do not want to answer", "no, i do not have a disability"];
@@ -3241,12 +3463,30 @@ async function fillForm(t, clientName, profile, log, opts) {
     if (countryCode) {
       targetIdx = pickCountryCodeIndex(opts.map(o => o.t), profile);
       if (targetIdx >= 0) targetVal = opts[targetIdx].v;
-      else logValidationFailure(log, profile.company || '', 'Form fill',
-        'Country code list had no entry for the applicant\'s country - left unset rather than guessed', dd.label || ('select#' + dd.idx));
+      else {
+        // Include a sample of what the list actually offered, so a list that
+        // labels its entries in an unexpected way is diagnosable rather than
+        // just "unmatched".
+        const sample = opts.slice(0, 6).map(o => o.t).join(" / ");
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Country code list had no entry for the applicant\'s country - left unset rather than guessed. Options began: ' + sample,
+          dd.label || ('select#' + dd.idx));
+      }
     }
 
     if (!countryCode && lt.includes("country")) {
       targetVal = opts.find(o => /united states|usa|u\.s\.|us\b/i.test(o.t))?.v;
+    }
+
+    // Job source: prefer Indeed, then LinkedIn, then a neutral web/board
+    // option - and never an option that claims a referral.
+    const jobSource = !countryCode && JOB_SOURCE_Q_RE.test(lt);
+    if (jobSource) {
+      const ji = pickJobSourceIndex(opts.map(o => o.t));
+      if (ji >= 0) { targetIdx = ji; targetVal = opts[ji].v; }
+      else logValidationFailure(log, profile.company || '', 'Form fill',
+        'Job-source list offered only referral options - left unset rather than claiming a referral',
+        dd.label || ('select#' + dd.idx));
     }
 
     if (!targetVal && lt.includes("state")) {
@@ -3274,7 +3514,7 @@ async function fillForm(t, clientName, profile, log, opts) {
     // Last resort so a required dropdown is not left empty - but never for a
     // country code, where "the first option that isn't the placeholder" is a
     // meaningless answer rather than a harmless one.
-    if (!targetVal && !countryCode) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    if (!targetVal && !countryCode && !jobSource) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
@@ -4227,7 +4467,11 @@ async function apply(mp, job, cl, log){
       // preload iframe - a page with no buttons and no fields - and never
       // looked again. Every later step then saw nothing to click and the
       // application died at step 1 with "Stuck". Re-resolve each step.
-      const re = await resolveApplySurface(mp, at, wt);
+      // The first step is generous: the application is still opening, and
+      // Indeed can render the Apply control as a "loading" stub that accepts a
+      // click before the flow exists. Later steps only need to cover a normal
+      // page transition.
+      const re = await resolveApplySurface(mp, at, wt, step === 0 ? 25000 : 8000);
       if (re.changed) {
         at = re.at; wt = re.wt;
         log("  [Surface] application moved to the " + re.kind + " - following it");

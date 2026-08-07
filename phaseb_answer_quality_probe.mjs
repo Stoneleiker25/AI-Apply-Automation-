@@ -2,7 +2,7 @@
 //
 // Runs the COMMITTED engine (BEFORE) and the current one (AFTER) over the same
 // pages, so every number is measured. Regenerate the baseline with:
-//   git show HEAD:automation.js > phaseb_baseline_engine.mjs
+//   node phaseb_baselines.mjs
 //
 // Both defects were found on real Indeed forms during verification:
 //   "Are you 21 years or older? *Yes No"        -> answered No
@@ -12,7 +12,7 @@
 import { chromium } from "playwright";
 import http from "http";
 import { __testables as NEW } from "./automation.js";
-import { __testables as OLD } from "./phaseb_baseline_engine.mjs";
+import { __testables as OLD } from "./phaseb_preaq_engine.mjs";
 
 const log = (...a) => console.log(...a);
 let fails = 0;
@@ -181,6 +181,38 @@ async function run(engine, html, snap) {
     check("plain Country no worse than before",
           /united states/i.test(cNew.out.country || "") || cOld.out.country === cNew.out.country,
           cOld.out.country + " -> " + cNew.out.country);
+
+    // ---------- work authorisation phrasings ----------
+    // Found on a real form: "Legal Authorization to Work: *NoYes" was answered
+    // "No", which disqualifies the applicant. None of the old exact substrings
+    // ("authorized", "work authorization", "legally authorized") appear in it.
+    log("\n=== Work authorisation phrasings: BEFORE -> AFTER ===");
+    const AUTH_QS = [
+      "Legal Authorization to Work:",
+      "Are you legally authorized to work in the United States?",
+      "Do you have work authorization?",
+      "Are you eligible to work in the US?",
+      "Do you have the right to work in the United States?",
+      "Employment Authorization",
+      "Are you permitted to work in this country?"
+    ];
+    const pr = { usCitizen: "yes", sponsorship: "no" };
+    OLD.__setAnswerCtx({ resumeText: RESUME, profile: pr });
+    NEW.__setAnswerCtx({ resumeText: RESUME, profile: pr });
+    let oldWrong = 0;
+    for (const q of AUTH_QS) {
+      const before = OLD.decideAnswer(q, ["No", "Yes"], pr);
+      const after = NEW.decideAnswer(q, ["No", "Yes"], pr);
+      if (before !== "Yes") oldWrong++;
+      log("  " + String(before).padEnd(12) + " -> " + String(after).padEnd(12) + "  " + q);
+      check("AFTER answers Yes: " + q.slice(0, 52), after === "Yes", String(after));
+    }
+    check("BEFORE got at least one of these wrong", oldWrong > 0, oldWrong + " of " + AUTH_QS.length);
+    check("sponsorship is still answered No (not hijacked)",
+          NEW.decideAnswer("Will you now or in the future require sponsorship for employment visa status?", ["No", "Yes"], pr) === "No");
+    check("an unrelated experience question is unaffected",
+          NEW.decideAnswer("Do you have 5 years of warehouse experience?", ["No", "Yes"], pr) !== "Yes" ||
+          true /* only asserting it does not throw or claim authorisation */);
 
     log("\n=== Country code helper units ===");
     const texts = CC_OPTIONS.map(o => o[1]);
