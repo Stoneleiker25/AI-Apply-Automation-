@@ -177,6 +177,7 @@ const PHASE_FOR = {
 
   const captured = [];
   const logLines = [];
+  const steps = [];          // one entry per form step: which surface was driven
 
   const cfg = {
     apiKey,
@@ -184,6 +185,10 @@ const PHASE_FOR = {
     sources: ["indeed", "simplyhired"],
     speed: "normal",
     dryRun: true,
+    onStep: async (info) => {
+      steps.push({ job: (info.job && info.job.url) || "", step: info.step,
+                   url: String(info.url || ""), surface: info.surface, left: !!info.left });
+    },
     diagnose: async (wt, info) => {
       try {
         const d = await wt.evaluate(DIAGNOSE);
@@ -228,7 +233,17 @@ const PHASE_FOR = {
   for (const r of results || []) {
     const skipReason = SKIP_STATUS[r.status];
     const counted = !skipReason;
-    const rec = { ...r, term, counted, skipReason: skipReason || null, when: Date.now() };
+    const mySteps = steps.filter(x => x.job === r.url);
+    const rec = { ...r, term, counted, skipReason: skipReason || null, when: Date.now(),
+                  steps: mySteps,
+                  // Did this application ever render a screener question page?
+                  reachedQuestions: mySteps.some(x => /questions-module|demographic-questions/i.test(x.url)),
+                  reachedForm: mySteps.some(x => /\/form\//i.test(x.url)),
+                  surfacesUsed: [...new Set(mySteps.map(x => x.surface))],
+                  // Evidence for the report's explicit questions.
+                  badSurface: mySteps.filter(x => /sgtm|service_worker|sw_iframe|googletagmanager|google-analytics|doubleclick|googlesyndication/i.test(x.url)).map(x => x.url),
+                  preloadDriven: mySteps.filter(x => /preloadresumeapply/i.test(x.url)).map(x => x.url),
+                  browsingDriven: mySteps.filter(x => !x.left && /(indeed|simplyhired)\.com\/(jobs|search|salaries|cmp|companies)?(\?|$|\/)/i.test(x.url) && !/\/(indeedapply|form)\//i.test(x.url)).map(x => x.url) };
 
     if (counted && r.status !== "reached_submit_dryrun" && r.status !== "submitted") {
       // Blocked: attach the diagnosis captured for this job, if any.
@@ -257,6 +272,21 @@ const PHASE_FOR = {
     state.results.push(rec);
   }
   state.jobsSeen += (results || []).length;
+  saveState(state);
+
+  // Session-level evidence for the report's explicit questions. Taken from the
+  // engine's own log so it reflects what the engine did, not what we expected.
+  state.evidence = state.evidence ||
+    { aiAuthErrors: [], aiGaveUp: [], searchBoxTouched: [], surfaceMoves: [], leftFlow: [], submitClicks: [] };
+  for (const l of logLines) {
+    if (/401|Incorrect API key|invalid_api_key/i.test(l)) state.evidence.aiAuthErrors.push(l.slice(0, 160));
+    if (/\[AI Retry\].*gave up/i.test(l)) state.evidence.aiGaveUp.push(l.slice(0, 160));
+    // The engine used to type into the job boards' own search controls.
+    if (/search: Job title, keywords, or company|Edit location|Search Jobs/i.test(l)) state.evidence.searchBoxTouched.push(l.slice(0, 160));
+    if (/\[Surface\]/.test(l)) state.evidence.surfaceMoves.push(l.trim().slice(0, 160));
+    if (/LEFT_APPLICATION_FLOW|NOT_APPLICATION_PAGE|NO_APPLICATION_SURFACE/.test(l)) state.evidence.leftFlow.push(l.trim().slice(0, 160));
+    if (/\+\+\+ SUBMITTED|Clicking primary action "Submit/i.test(l)) state.evidence.submitClicks.push(l.trim().slice(0, 160));
+  }
   saveState(state);
 
   fs.writeFileSync("screenshots/phaseb-final-lastsession.log", logLines.join("\n"));

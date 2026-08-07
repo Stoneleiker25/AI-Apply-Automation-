@@ -24,6 +24,14 @@ let _dryRun = false;
 // concludes it cannot advance, so a test run can record WHICH control blocked
 // it. Never set in normal operation and never changes what the engine does.
 let _diagnose = null;
+// Verification only: awaited once per step with the surface being driven, so a
+// test run can prove which surface type was used and that no analytics frame
+// was ever attached. Never set in normal operation.
+let _onStep = null;
+// Questions the engine refused to guess at (currently age requirements it cannot
+// establish). Reset per application; a non-empty list saves the application for
+// manual completion rather than sending a harmful answer.
+let _uncertain = [];
 
 // Dashboard control hooks (pause/resume, mode + browser status reporting).
 // Defaults keep standalone test scripts working without a server.
@@ -341,6 +349,14 @@ async function clickSolePrimaryButton(t, note){
       return { count: 1, text: cands[0].text };
     }, { navSel: NAV_SEL, denySrc: BTN_DENY.source });
     if (!info || info.count !== 1) return null;
+    // Dry-run interlock. This fallback clicks whatever the page's single
+    // primary button is, WITHOUT matching a label - and on the review screen
+    // that button is "Submit your application". Refusing here means a dry run
+    // cannot send an application even if a caller reaches this path.
+    if (_dryRun && /submit/i.test(info.text || "")) {
+      note('  [Dry run] Refusing to press the primary action "' + info.text + '".');
+      return null;
+    }
     note('  [Button] Fallback: single primary action "' + info.text + '" - clicking...');
     const el = t.locator('[data-auto-univ-cta="1"]').first();
     if (await clickWithRecovery(t, el, info.text)) return info.text;
@@ -352,6 +368,17 @@ async function btn(t, texts, opts){
   opts = opts || {};
   const note = m => { console.log(m); if (opts.log) opts.log(m); };
   const done = x => { note('  [Button] Clicked "' + x + '"'); return x; };
+  // Dry-run interlock, applied to every caller: a verification run must not be
+  // able to send a real application through ANY path, including ones added
+  // later. The submit screen is handled by the dry-run branch in apply().
+  if (_dryRun) {
+    const wanted = texts.filter(x => /submit/i.test(x));
+    if (wanted.length) {
+      note('  [Dry run] Refusing to look for ' + wanted.join(" / ") + ".");
+      texts = texts.filter(x => !/submit/i.test(x));
+      if (!texts.length) return null;
+    }
+  }
   if (opts.log) note('  [Button] Searching: ' + texts.join(" / "));
 
   // --- existing layers, unchanged order: these already work ---
@@ -577,6 +604,10 @@ export const __testables = {
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
+  // Test-only: lets the dry-run interlocks be exercised without a full run.
+  __setDryRun: v => { _dryRun = !!v; },
+  requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
+  handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -2246,6 +2277,14 @@ async function ensureRadiosAnswered(t, profile, log){
   for (const g of open) {
     let answer;
     try { answer = decideAnswer(g.question || g.name, g.options, profile || {}); } catch { answer = "Yes"; }
+    // The safety net must not override a deliberate refusal to guess: forcing
+    // an answer here is exactly what put a false "No" on an age question.
+    if (answer === "__UNCERTAIN__") {
+      const qt = (g.question || g.name).replace(/\s+/g, " ").slice(0, 140);
+      log("  ! Cannot answer truthfully - leaving blank for manual completion: " + qt);
+      if (!_uncertain.includes(qt)) _uncertain.push(qt);
+      continue;
+    }
     if (answer === "__AI__") { try { answer = g.options[await aiPickOption(g.question, g.options)] || "Yes"; } catch { answer = "Yes"; } }
     let idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
     if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
@@ -2269,6 +2308,63 @@ function tri(v, dflt){
   if (s === "yes" || s === "true") return "Yes";
   if (s === "no" || s === "false") return "No";
   return dflt;
+}
+
+// The minimum age a question is asking about, or null if it is not an age
+// question. Covers "at least 21", "21 years or older", "must be 18+",
+// "minimum age of 21", "over the age of 18".
+function requiredAgeFrom(q){
+  const s = String(q || "").toLowerCase();
+  if (!/\bage\b|\byears?\s+(or\s+)?(old|older)\b|\bolder\b|\b\d{2}\s*\+/.test(s) && !/at least \d{2}|minimum age/.test(s)) return null;
+  const pats = [
+    /at least (\d{2})/, /minimum age (?:of |requirement of |is )?(\d{2})/,
+    /(\d{2})\s*years? (?:of age )?(?:or )?older/, /(\d{2})\s*or older/,
+    /over (?:the age of )?(\d{2})/, /(\d{2})\s*\+\s*(?:years|yrs)?\s*(?:of age)?/,
+    /\bage of (\d{2})/, /\bbe (?:at least )?(\d{2})\b/, /\byou (\d{2})\b/
+  ];
+  for (const p of pats) {
+    const m = s.match(p);
+    if (m) { const n = parseInt(m[1], 10); if (n >= 14 && n <= 70) return n; }
+  }
+  return null;
+}
+
+// A LOWER BOUND on the applicant's age, or null when nothing establishes one.
+// A lower bound is all an age requirement needs, and it is the only thing that
+// can be claimed honestly from a profile or a resume.
+function applicantAgeLowerBound(pr, resumeText){
+  const now = new Date();
+  const num = v => { const n = parseInt(String(v == null ? "" : v).trim(), 10); return Number.isFinite(n) ? n : null; };
+
+  const direct = num(pr && (pr.age || pr.applicantAge));
+  if (direct != null && direct > 0 && direct < 120) return direct;
+
+  const dobRaw = pr && (pr.dateOfBirth || pr.dob || pr.birthDate || pr.birthdate);
+  if (dobRaw) {
+    const d = new Date(dobRaw);
+    if (!isNaN(d.getTime())) {
+      let a = now.getFullYear() - d.getFullYear();
+      const m = now.getMonth() - d.getMonth();
+      if (m < 0 || (m === 0 && now.getDate() < d.getDate())) a--;
+      if (a > 0 && a < 120) return a;
+    }
+  }
+
+  const by = num(pr && (pr.birthYear || pr.yearOfBirth));
+  if (by && by > 1900 && by <= now.getFullYear()) return now.getFullYear() - by;
+
+  // Nothing explicit. The resume still bounds it: someone whose work or study
+  // history starts in year Y was old enough to work or study then - take a
+  // deliberately cautious 16 - so they are at least (thisYear - Y) + 16 today.
+  const years = String(resumeText || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/g);
+  if (years && years.length) {
+    const earliest = Math.min(...years.map(Number).filter(y => y >= 1950 && y <= now.getFullYear()));
+    if (Number.isFinite(earliest)) {
+      const bound = (now.getFullYear() - earliest) + 16;
+      if (bound >= 16 && bound < 100) return bound;
+    }
+  }
+  return null;
 }
 
 function decideAnswer(qText, optTexts, pr) {
@@ -2312,8 +2408,22 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("drug") || q.includes("drug test") || q.includes("drug screen") || q.includes("drug screening"))
     return "Yes";
 
-  if (q.includes("18 years") || q.includes("at least 18") || q.includes("over 18") || q.includes("age of 18"))
-    return "Yes";
+  // Age requirements. This used to match only the literal "18": anything else
+  // ("Are you 21 years or older?") fell through to the resume-evidence path,
+  // scored 0% confidence and got the conservative "No" - a false answer that
+  // disqualifies the applicant outright. Now the threshold is read from the
+  // question and checked against what we actually know about the applicant.
+  {
+    const need = requiredAgeFrom(q);
+    if (need != null) {
+      const known = applicantAgeLowerBound(pr, _rt);
+      if (known != null) return known >= need ? "Yes" : "No";
+      // Nothing in the profile or resume establishes it. Guessing "No" is the
+      // one answer guaranteed to be harmful, so refuse and let the caller
+      // report it instead.
+      return "__UNCERTAIN__";
+    }
+  }
 
   // --- Answered straight from the dashboard profile; no AI reasoning needed --
   // driversLicense / willingToRelocate / willingToTravel are tri-state in the
@@ -2413,12 +2523,53 @@ const US_STATES = {
   VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"
 };
 
+// Is this control asking for a telephone country/dialling code?
+function isCountryCodeLabel(label){
+  return /country\s*code|dial(?:ling)?\s*code|calling\s*code|phone\s*code|country\s*calling/i.test(String(label || ""));
+}
+
+// Which country the applicant's phone belongs to. Defaults to the United
+// States, which is what the profile's location implies for this product.
+function preferredPhoneCountry(pr){
+  const raw = String((pr && (pr.phoneCountry || pr.country || pr.countryCode)) || "").trim();
+  if (raw) {
+    if (/^(us|usa|u\.s\.?a?\.?|united states(?: of america)?|\+?1)$/i.test(raw))
+      return { names: /united states|u\.?s\.?a\.?\b|^us\b/i, dial: "1" };
+    return { names: new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), dial: null, label: raw };
+  }
+  return { names: /united states|u\.?s\.?a\.?\b|^us\b/i, dial: "1" };
+}
+
+// Index of the right country-code option, or -1. Never falls back to "the first
+// real option": on a country-code list that is Afghanistan (+93), which puts a
+// wrong dialling code on the applicant's phone number.
+function pickCountryCodeIndex(texts, pr){
+  const want = preferredPhoneCountry(pr);
+  const t = (texts || []).map(x => String(x || ""));
+  const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+  for (let i = 0; i < t.length; i++) if (real(i) && want.names.test(t[i])) return i;
+  if (want.dial) {
+    const dial = new RegExp("(^|[^\\d])\\+?" + want.dial + "(?![\\d])");
+    for (let i = 0; i < t.length; i++) if (real(i) && dial.test(t[i])) return i;
+  }
+  return -1;
+}
+
 function pickOptionIndex(label, texts, profile){
   const lt = String(label || "").toLowerCase();
   const t = texts.map(x => String(x || ""));
   const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
   const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
   let i = -1;
+
+  // Country CODE lists are country lists with a dialling code attached, so they
+  // must be matched before the plain country rule and must never fall through
+  // to "first real option".
+  if (isCountryCodeLabel(lt)) {
+    i = pickCountryCodeIndex(t, profile || {});
+    if (i < 0) return -1;
+    return i;
+  }
 
   if (lt.includes("country")) i = find(/united states|usa|u\.s\.|^us$/i);
 
@@ -2738,6 +2889,17 @@ async function fillForm(t, clientName, profile, log, opts) {
   for (const group of formData.radios) {
     const answer = decideAnswer(group.question, group.options, profile);
     let targetIdx = -1;
+
+    // The engine refused to guess (an age requirement it cannot establish).
+    // Leave it blank and record it: a wrong "No" here disqualifies the
+    // applicant, so a human finishing the draft is the better outcome.
+    if (answer === "__UNCERTAIN__") {
+      const qt = (group.question || group.name).replace(/\s+/g, " ").slice(0, 140);
+      log("  ! Cannot answer truthfully - leaving blank for manual completion: " + qt);
+      logValidationFailure(log, profile.company || '', 'Form fill', 'Age requirement could not be established from the profile or resume', qt);
+      if (!_uncertain.includes(qt)) _uncertain.push(qt);
+      continue;
+    }
 
     if (answer === "__AI__") {
       targetIdx = await aiPickOption(group.question, group.options);
@@ -3067,7 +3229,23 @@ async function fillForm(t, clientName, profile, log, opts) {
     let targetVal = null;
     const opts = dd.options.map(o => ({ v: o.value, t: (o.text || "").toString() }));
 
-    if (lt.includes("country")) {
+    // Country CODE first: it is a country list plus a dialling code, and the
+    // generic "first real option" fallback below turns it into Afghanistan
+    // (+93) - a wrong dialling code on the applicant's own phone number.
+    const countryCode = isCountryCodeLabel(lt);
+    // Selecting by VALUE is ambiguous here: the United States and Canada both
+    // carry +1, and several Caribbean countries do too - so selectOption("1")
+    // lands on whichever comes first alphabetically (Canada). Country codes are
+    // therefore addressed by option index.
+    let targetIdx = -1;
+    if (countryCode) {
+      targetIdx = pickCountryCodeIndex(opts.map(o => o.t), profile);
+      if (targetIdx >= 0) targetVal = opts[targetIdx].v;
+      else logValidationFailure(log, profile.company || '', 'Form fill',
+        'Country code list had no entry for the applicant\'s country - left unset rather than guessed', dd.label || ('select#' + dd.idx));
+    }
+
+    if (!countryCode && lt.includes("country")) {
       targetVal = opts.find(o => /united states|usa|u\.s\.|us\b/i.test(o.t))?.v;
     }
 
@@ -3093,7 +3271,10 @@ async function fillForm(t, clientName, profile, log, opts) {
       targetVal = opts.find(o => /immediate|immediately|2 weeks|one week|1 week|30 days|30 days|soon|two weeks/i.test(o.t))?.v;
     }
 
-    if (!targetVal) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    // Last resort so a required dropdown is not left empty - but never for a
+    // country code, where "the first option that isn't the placeholder" is a
+    // meaningless answer rather than a harmless one.
+    if (!targetVal && !countryCode) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
@@ -3106,16 +3287,35 @@ async function fillForm(t, clientName, profile, log, opts) {
       let ok = false;
       try {
         if ((await el.count()) > 0) {
-          await el.selectOption(targetVal).catch(() => {});
-          ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
-          if (!ok) {   // native setter + change event for custom-wrapped selects
-            await el.evaluate((s, val) => {
-              const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-              setter.call(s, val);
-              s.dispatchEvent(new Event("input", { bubbles: true }));
-              s.dispatchEvent(new Event("change", { bubbles: true }));
-            }, targetVal).catch(() => {});
+          // Address by INDEX when we chose by index (country codes), because
+          // several countries share one dialling code and selecting by value
+          // would land on whichever of them appears first.
+          const chosen = () => targetIdx >= 0
+            ? el.evaluate(s => s.selectedIndex)
+            : el.inputValue().catch(() => "");
+          if (targetIdx >= 0) {
+            await el.selectOption({ index: targetIdx }).catch(() => {});
+            ok = Number(await chosen().catch(() => -1)) === targetIdx;
+            if (!ok) {
+              await el.evaluate((s, i) => {
+                s.selectedIndex = i;
+                s.dispatchEvent(new Event("input", { bubbles: true }));
+                s.dispatchEvent(new Event("change", { bubbles: true }));
+              }, targetIdx).catch(() => {});
+              ok = Number(await chosen().catch(() => -1)) === targetIdx;
+            }
+          } else {
+            await el.selectOption(targetVal).catch(() => {});
             ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
+            if (!ok) {   // native setter + change event for custom-wrapped selects
+              await el.evaluate((s, val) => {
+                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+                setter.call(s, val);
+                s.dispatchEvent(new Event("input", { bubbles: true }));
+                s.dispatchEvent(new Event("change", { bubbles: true }));
+              }, targetVal).catch(() => {});
+              ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
+            }
           }
         }
       } catch (e) {
@@ -3123,7 +3323,7 @@ async function fillForm(t, clientName, profile, log, opts) {
       }
       if (ok) {
         log("  ? " + (dd.label || ('dropdown ' + dd.idx)).replace(/\s+/g, " ").slice(0, 70));
-        log("    = " + (opts.find(o => o.v === targetVal) || {}).t);
+        log("    = " + ((targetIdx >= 0 ? opts[targetIdx] : opts.find(o => o.v === targetVal)) || {}).t);
       } else {
         // Report it, but keep filling the rest of the page: one stubborn
         // dropdown must not abandon every field after it.
@@ -3476,6 +3676,17 @@ async function handleResumeDetailsPage(p, log) {
 
       // 4) Click the primary CTA (tagged in the DOM so the click targets exactly
       // the element the understanding step selected)
+      // The review page also has no fields and exactly one primary CTA, so the
+      // resume-details heuristic recognises it - and its primary CTA is
+      // "Submit your application". Submitting from here bypasses the engine's
+      // own submit path (and, in a dry run, submits an application that was
+      // never meant to be sent). Hand any submit-labelled CTA back to the main
+      // loop, which knows how to handle the submit screen.
+      if (/submit/i.test(page.primary.text || "")) {
+        log('  [Resume Details] Primary action is "' + page.primary.text + '" - this is the submit screen, not a resume step. Leaving it to the main flow.');
+        return false;
+      }
+
       const before = page.url;
       const tagged = await p.evaluate(i => {
         document.querySelectorAll("[data-auto-primary-cta]").forEach(e => e.removeAttribute("data-auto-primary-cta"));
@@ -3668,6 +3879,7 @@ export async function runAutomation(cl, cfg, onLog){
   _indeedSessionOk = false;
   _dryRun = !!cfg.dryRun;
   _diagnose = typeof cfg.diagnose === "function" ? cfg.diagnose : null;
+  _onStep = typeof cfg.onStep === "function" ? cfg.onStep : null;
   if (_dryRun) log("[Dry run] Applications will be filled and saved as drafts, never submitted.");
 
   const st = cl.searchQuery || cl.role;
@@ -3945,6 +4157,7 @@ async function apply(mp, job, cl, log){
     // Capture this posting once, for answer context only (no flow change).
     _jobCtx = buildJobContext(await captureJobDescription(mp), job.title, co);
     resetAiFailures();
+    _uncertain = [];
 
     if (isSH) {
       // SimplyHired: click the real Quick Apply button and land on
@@ -4028,8 +4241,12 @@ async function apply(mp, job, cl, log){
         log("    Reason: " + re.reason + " (" + hostOf(re.where) + ")");
         r.status = "left_application_flow";
         r.reason = re.reason;
+        if (_onStep) await _onStep({ job, result: r, step, url: re.where, surface: "none", left: true }).catch(() => {});
         break;
       }
+      // Verification-only: report which surface this step is being driven on.
+      if (_onStep) await _onStep({ job, result: r, step, url: urlOfSurface(wt),
+                                   surface: at ? "tab" : (wt === mp ? "main page" : "iframe") }).catch(() => {});
 
       const cur = at ? at.url() : (wt.url ? wt.url() : "");
       if (cur === lastUrl) {
@@ -4245,6 +4462,19 @@ async function apply(mp, job, cl, log){
       // save the application as a draft via the EXISTING Save & Close recovery,
       // mark it for manual completion, and move straight on to the next job.
       // The user finishes these few from Indeed's Saved Applications list.
+      // A question the engine refused to guess at cannot be resolved by
+      // retrying - save the draft so a human can finish it, exactly as the AI
+      // exhaustion path does, rather than pressing Continue with it blank.
+      if (_uncertain.length) {
+        log("  ! " + _uncertain.length + " question(s) could not be answered truthfully - saving for manual completion:");
+        for (const q of _uncertain) log("      - " + q);
+        logValidationFailure(log, r.company || job.company || '', 'Form fill', 'Saved for manual completion: unanswerable question(s)', _uncertain.join(" | "));
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'Uncertain');
+        if (r.status === 'validation_saved') r.status = 'saved_for_manual_completion';
+        r.reason = "UNCERTAIN_QUESTION";
+        break;
+      }
+
       if (aiExhausted()) {
         if (_diagnose) await _diagnose(wt, { job, result: r, where: "ai-exhausted" }).catch(() => {});
         log("  ! " + aiFailureReason() + " - stopping retries for this application.");

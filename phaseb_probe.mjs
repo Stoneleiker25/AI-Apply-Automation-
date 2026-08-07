@@ -1,11 +1,11 @@
 // Phase B regression suite - dynamic (conditional) forms.
 //
-// Runs the COMMITTED engine and the NEW engine against byte-identical pages,
-// so every before/after number below is measured, not asserted. Regenerate the
-// baseline first (it is deliberately not committed - it is a copy of whatever
-// automation.js was before the change under test):
+// Runs the PRE-PHASE-B engine and the current one against byte-identical pages,
+// so every before/after number below is measured, not asserted. The baseline is
+// the last commit before Phase B - not HEAD, which now contains Phase B and
+// would compare the feature against itself. It is deliberately not committed:
 //
-//   git show HEAD:automation.js > phaseb_baseline_engine.mjs
+//   git show 8849303:automation.js > phaseb_prephaseb_engine.mjs
 //
 // Fixtures reproduce the shapes seen on Indeed SmartApply screener pages:
 //   1 chained reveals   work auth -> visa, language -> fluency, veteran ->
@@ -20,7 +20,7 @@
 import { chromium } from "playwright";
 import http from "http";
 import { __testables as NEW } from "./automation.js";
-import { __testables as OLD } from "./phaseb_baseline_engine.mjs";
+import { __testables as OLD } from "./phaseb_prephaseb_engine.mjs";
 
 const log = (...a) => console.log(...a);
 let fails = 0;
