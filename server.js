@@ -2003,6 +2003,13 @@ app.get("/api/health", (req, res) => {
       node: process.version,
       playwright: PLAYWRIGHT_VERSION,
       uptimeSec: Math.floor((Date.now() - SERVER_STARTED) / 1000),
+      // Which commit is actually running. Render injects these at build time.
+      // Without them "does production match GitHub?" cannot be answered without
+      // reading deploy logs - package.json's version is the same string across
+      // every deploy, so it tells you nothing about what shipped.
+      commit: process.env.RENDER_GIT_COMMIT || null,
+      commitShort: (process.env.RENDER_GIT_COMMIT || "").slice(0, 7) || null,
+      branch: process.env.RENDER_GIT_BRANCH || null,
       metrics: sampleMetrics()
     },
     connectedAgents,
