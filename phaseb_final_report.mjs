@@ -144,7 +144,21 @@ P("");
 P("  Acceptable remaining blockers: Multi-select (" + (catCounts.MULTI_SELECT || 0) +
   "), Calendar (" + (catCounts.DATE_PICKER || 0) + ")");
 P("");
-P("VERDICT: Phase B " + (pass ? "MEETS" : "DOES NOT MEET") + " the stated success criteria");
+P("VERDICT: Phase B " + (pass ? "MEETS" : "DOES NOT MEET") + " the stated success criteria" +
+  " on a sample of " + counted.length + " application(s)");
+// The criteria are all "count of X == 0", so a small sample satisfies them
+// trivially. Say so rather than letting the verdict imply more than it covers.
+const TARGET_N = Number(process.env.PHASEB_TARGET || 30);
+if (counted.length < TARGET_N) {
+  P("");
+  P("  CAVEAT: the target was " + TARGET_N + " applications and this sample is " + counted.length + ".");
+  P("  Every success criterion is a zero-count, so a short sample passes them by");
+  P("  default. Treat this as partial evidence, not a completed verification.");
+  if (completed.length === 0)
+    P("  No application reached the submit screen in this sample, so the end-to-end");
+  if (completed.length === 0)
+    P("  path is NOT demonstrated by these numbers.");
+}
 P("");
 
 // ------------------------------------------------------- blocked detail ----
