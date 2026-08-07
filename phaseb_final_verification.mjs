@@ -191,6 +191,19 @@ const PHASE_FOR = {
   const logLines = [];
   const steps = [];          // one entry per form step: which surface was driven
 
+  // "counted" = an application the engine actually drove on an Indeed surface.
+  // Everything else is a skip and, per the brief, counts neither way.
+  // Declared BEFORE runAutomation because cfg.onResult folds each result as it
+  // completes, and a const declared later would be in the temporal dead zone.
+  const SKIP_STATUS = {
+    not_easy_apply: "COMPANY_SITE",
+    no_apply_button: "EXPIRED_OR_THROTTLED",
+    login_required: "LOGIN_REQUIRED",
+    duplicate: "DUPLICATE",
+    left_apply_flow: "COMPANY_SITE"
+  };
+  const seenResults = new Set();
+
   const cfg = {
     apiKey,
     maxJobs,
@@ -201,6 +214,9 @@ const PHASE_FOR = {
       steps.push({ job: (info.job && info.job.url) || "", step: info.step,
                    url: String(info.url || ""), surface: info.surface, left: !!info.left });
     },
+    // Persist each application the moment it finishes. A session killed
+    // mid-run previously lost every result it had produced.
+    onResult: async (r) => { try { foldResult(r); } catch (e) { log("  [fold] " + e.message); } },
     diagnose: async (wt, info) => {
       try {
         const d = await wt.evaluate(DIAGNOSE);
@@ -231,18 +247,14 @@ const PHASE_FOR = {
     log("runAutomation threw: " + (e && e.message));
   }
 
-  // ---- fold this session's results into the running totals -----------------
-  // "counted" = an application the engine actually drove on an Indeed surface.
-  // Everything else is a skip and, per the brief, counts neither way.
-  const SKIP_STATUS = {
-    not_easy_apply: "COMPANY_SITE",
-    no_apply_button: "EXPIRED_OR_THROTTLED",
-    login_required: "LOGIN_REQUIRED",
-    duplicate: "DUPLICATE",
-    left_apply_flow: "COMPANY_SITE"
-  };
-
-  for (const r of results || []) {
+  // ---- fold results into the running totals --------------------------------
+  // Runs the moment an application finishes (via cfg.onResult) and again over
+  // the whole set at the end, deduplicated - so an interrupted session keeps
+  // everything it already did.
+  function foldResult(r) {
+    const id = (r.url || "") + "|" + (r.timestamp || "");
+    if (seenResults.has(id)) return;
+    seenResults.add(id);
     const skipReason = SKIP_STATUS[r.status];
     const counted = !skipReason;
     const mySteps = steps.filter(x => x.job === r.url);
@@ -299,8 +311,11 @@ const PHASE_FOR = {
     }
     if (r.status === "submitted") state.submitted++;
     state.results.push(rec);
+    state.jobsSeen++;
+    saveState(state);            // durable after every single application
   }
-  state.jobsSeen += (results || []).length;
+
+  for (const r of results || []) foldResult(r);
   saveState(state);
 
   // Session-level evidence for the report's explicit questions. Taken from the

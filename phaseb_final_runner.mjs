@@ -36,8 +36,12 @@ function runSession(n) {
     });
     const out = fs.createWriteStream("screenshots/phaseb-final-session-" + String(n).padStart(2, "0") + ".log");
     p.stdout.pipe(out); p.stderr.pipe(out);
-    // A wedged session must not stall the whole run.
-    const kill = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 15 * 60 * 1000);
+    // A wedged session must not stall the whole run - but the cap has to clear
+    // a full session's real work. Applications take 60-180s each, so four of
+    // them plus discovery can legitimately run past fifteen minutes; that cap
+    // was killing healthy sessions. Results are also persisted per application
+    // now, so a kill here costs at most the application in flight.
+    const kill = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, 30 * 60 * 1000);
     p.on("exit", code => { clearTimeout(kill); out.end(); resolve(code); });
     p.on("error", () => { clearTimeout(kill); out.end(); resolve(-1); });
   });

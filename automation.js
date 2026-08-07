@@ -28,6 +28,9 @@ let _diagnose = null;
 // test run can prove which surface type was used and that no analytics frame
 // was ever attached. Never set in normal operation.
 let _onStep = null;
+// Verification only: awaited with each application result as it completes, so a
+// long run's progress survives an interrupted session.
+let _onResult = null;
 // Questions the engine refused to guess at (currently age requirements it cannot
 // establish). Reset per application; a non-empty list saves the application for
 // manual completion rather than sending a harmful answer.
@@ -4120,6 +4123,7 @@ export async function runAutomation(cl, cfg, onLog){
   _dryRun = !!cfg.dryRun;
   _diagnose = typeof cfg.diagnose === "function" ? cfg.diagnose : null;
   _onStep = typeof cfg.onStep === "function" ? cfg.onStep : null;
+  _onResult = typeof cfg.onResult === "function" ? cfg.onResult : null;
   if (_dryRun) log("[Dry run] Applications will be filled and saved as drafts, never submitted.");
 
   const st = cl.searchQuery || cl.role;
@@ -4263,6 +4267,9 @@ export async function runAutomation(cl, cfg, onLog){
         const _r = await apply(pg, jobs[i], cl, log);
         _r.durationMs = Date.now() - _t0;      // how long this application took
         res.push(_r);
+        // Verification only: hand each result over as it completes. A long run
+        // that is interrupted must not lose everything it already did.
+        if (_onResult) await _onResult(_r).catch(() => {});
         await cleanup(pg);
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (i < jobs.length - 1) {
