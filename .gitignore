@@ -14,3 +14,9 @@ results_*.json
 # Local editor/agent settings
 .claude/settings.local.json
 screenshots/
+
+# Phase B A/B baseline: regenerate with `git show HEAD:automation.js > phaseb_baseline_engine.mjs`
+phaseb_baseline_engine.mjs
+phaseb_prephaseb_engine.mjs
+phaseb_preaq_engine.mjs
+phaseb_preselfid_engine.mjs

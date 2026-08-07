@@ -16,6 +16,25 @@ let _resumeCtx = null, _jobCtx = null;
 // True once this run has a confirmed Indeed session. A SimplyHired-only run
 // starts false and establishes it lazily, the first time a Quick Apply needs it.
 let _indeedSessionOk = false;
+// Verification only: when cfg.dryRun is set the engine behaves identically
+// except that it never presses Submit - it saves the draft at the submit screen
+// and reports status "reached_submit_dryrun".
+let _dryRun = false;
+// Verification only: cfg.diagnose is awaited at the points where the engine
+// concludes it cannot advance, so a test run can record WHICH control blocked
+// it. Never set in normal operation and never changes what the engine does.
+let _diagnose = null;
+// Verification only: awaited once per step with the surface being driven, so a
+// test run can prove which surface type was used and that no analytics frame
+// was ever attached. Never set in normal operation.
+let _onStep = null;
+// Verification only: awaited with each application result as it completes, so a
+// long run's progress survives an interrupted session.
+let _onResult = null;
+// Questions the engine refused to guess at (currently age requirements it cannot
+// establish). Reset per application; a non-empty list saves the application for
+// manual completion rather than sending a harmful answer.
+let _uncertain = [];
 
 // Dashboard control hooks (pause/resume, mode + browser status reporting).
 // Defaults keep standalone test scripts working without a server.
@@ -333,6 +352,14 @@ async function clickSolePrimaryButton(t, note){
       return { count: 1, text: cands[0].text };
     }, { navSel: NAV_SEL, denySrc: BTN_DENY.source });
     if (!info || info.count !== 1) return null;
+    // Dry-run interlock. This fallback clicks whatever the page's single
+    // primary button is, WITHOUT matching a label - and on the review screen
+    // that button is "Submit your application". Refusing here means a dry run
+    // cannot send an application even if a caller reaches this path.
+    if (_dryRun && /submit/i.test(info.text || "")) {
+      note('  [Dry run] Refusing to press the primary action "' + info.text + '".');
+      return null;
+    }
     note('  [Button] Fallback: single primary action "' + info.text + '" - clicking...');
     const el = t.locator('[data-auto-univ-cta="1"]').first();
     if (await clickWithRecovery(t, el, info.text)) return info.text;
@@ -344,6 +371,17 @@ async function btn(t, texts, opts){
   opts = opts || {};
   const note = m => { console.log(m); if (opts.log) opts.log(m); };
   const done = x => { note('  [Button] Clicked "' + x + '"'); return x; };
+  // Dry-run interlock, applied to every caller: a verification run must not be
+  // able to send a real application through ANY path, including ones added
+  // later. The submit screen is handled by the dry-run branch in apply().
+  if (_dryRun) {
+    const wanted = texts.filter(x => /submit/i.test(x));
+    if (wanted.length) {
+      note('  [Dry run] Refusing to look for ' + wanted.join(" / ") + ".");
+      texts = texts.filter(x => !/submit/i.test(x));
+      if (!texts.length) return null;
+    }
+  }
   if (opts.log) note('  [Button] Searching: ' + texts.join(" / "));
 
   // --- existing layers, unchanged order: these already work ---
@@ -563,7 +601,19 @@ export const __testables = {
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  getSH, getIndeed, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  // Dynamic-form plumbing, so a probe can watch the reveal the engine watches.
+  installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
+  // Application-surface resolution (preload iframe / tab handoff / analytics frames).
+  isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
+  get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
+  // Test-only: lets the dry-run interlocks be exercised without a full run.
+  __setDryRun: v => { _dryRun = !!v; },
+  // High-stakes answer helpers, for the answer-quality audit.
+  pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
+  get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
+  requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
+  handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1967,6 +2017,160 @@ async function fillComboboxes(t, profile, log){
   return handled;
 }
 
+// --- Dynamic (conditional) forms --------------------------------------------
+// Answering one question routinely REVEALS others: work authorization -> visa
+// fields, "speak another language?" -> language + fluency, veteran / disability
+// / security clearance -> follow-up questions. fillForm() reads the DOM once,
+// so controls created by its OWN answers are invisible to that pass.
+//
+// The pieces below let the fill loop notice a reveal and then handle ONLY the
+// new controls, driven by real DOM mutations instead of a fixed sleep:
+//   AF_SEEN                stamped on every control a pass has already handled
+//   installControlWatcher  MutationObserver that timestamps control changes
+//   waitForQuiet           returns the moment those changes stop
+//   waitForControlChange   waits for a reveal that has not started yet
+//   countUnseenControls    how many visible controls the last pass never saw
+const AF_SEEN = "data-af-seen";
+const AF_REF = "data-af-ref";
+const MAX_DYNAMIC_PASSES = 5;
+// How long to keep watching for a reveal that has not started yet. Only spent
+// on a page that actually has a radio / checkbox / select to trigger one, and
+// only when the pass found nothing new - so a form with no conditional logic
+// pays it once, and a form with one pays nothing.
+const REVEAL_BUDGET_MS = 2000;
+
+// What counts as "a control appeared" for the watcher. Wider than the native
+// set the collector fills, because a React-Select / MUI popup rendering is also
+// a sign the form is still building itself and we should keep waiting.
+const AF_WATCH_SEL = 'input,select,textarea,[contenteditable="true"],[role="radio"],[role="combobox"],[role="listbox"]';
+
+// Only mutations that can add or reveal a control reset the clock. Spinners,
+// animations and text updates must not, or the settle wait would be held open
+// by unrelated page activity and we would be back to guessing at a duration.
+async function installControlWatcher(t){
+  try {
+    await t.evaluate((SEL) => {
+      try { if (window.__afWatch && window.__afWatch.obs) window.__afWatch.obs.disconnect(); } catch {}
+      const isCtl = n => !!(n && n.nodeType === 1 && ((n.matches && n.matches(SEL)) || (n.querySelector && n.querySelector(SEL))));
+      const st = { last: performance.now(), hits: 0, obs: null };
+      st.obs = new MutationObserver(list => {
+        for (const m of list) {
+          let relevant = false;
+          if (m.type === "childList") {
+            for (const n of m.addedNodes) if (isCtl(n)) { relevant = true; break; }
+            if (!relevant) for (const n of m.removedNodes) if (isCtl(n)) { relevant = true; break; }
+          } else if (isCtl(m.target)) relevant = true;
+          if (relevant) { st.last = performance.now(); st.hits++; return; }
+        }
+      });
+      st.obs.observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["style", "class", "hidden", "disabled", "aria-hidden", "aria-expanded"]
+      });
+      window.__afWatch = st;
+    }, AF_WATCH_SEL);
+  } catch {}
+}
+
+// How many control-affecting mutations the watcher has recorded so far.
+async function controlHits(t){
+  try { return await t.evaluate(() => (window.__afWatch ? window.__afWatch.hits : -1)); } catch { return -1; }
+}
+
+// Returns once control-affecting mutations have stopped for quietMs - i.e. a
+// reveal that is already under way has finished rendering. When nothing is
+// changing it returns on the first poll, so an idle page pays almost nothing.
+async function waitForQuiet(t, quietMs, maxWaitMs){
+  const quiet = quietMs || 250;
+  try {
+    await t.waitForFunction(q => {
+      const w = window.__afWatch;
+      if (!w) return true;
+      return performance.now() - w.last >= q;
+    }, quiet, { timeout: maxWaitMs || 3000, polling: 50 });
+  } catch {}
+}
+
+// Waits for the NEXT control-affecting mutation after `sinceHits`. This is the
+// late-reveal case: the answer has been given, the page has not reacted yet
+// (SmartApply fetches some follow-up questions), and the DOM is momentarily
+// quiet - so "quiet" alone would wrongly conclude nothing is coming. Resolves
+// true the instant the mutation lands, false if the budget expires.
+async function waitForControlChange(t, sinceHits, maxWaitMs){
+  try {
+    await t.waitForFunction(h => {
+      const w = window.__afWatch;
+      return !!w && w.hits > h;
+    }, sinceHits, { timeout: maxWaitMs || 2000, polling: 50 });
+    return true;
+  } catch { return false; }
+}
+
+// The identity a control keeps across a re-render. SmartApply re-mounts its
+// React nodes between passes, which throws away any attribute we stamped on
+// them - so a control we had already handled came back looking brand new and
+// the loop burned every pass on it. Tracking identity as well as the attribute
+// makes "already handled" survive the re-mount.
+// The identity of a control, as computed inside the page. Playwright cannot
+// pass a closure into evaluate(), and injecting it as source to eval() would
+// break on any page with a strict Content-Security-Policy - taking the whole
+// collector down with it. So this exact function is written out literally in
+// the two evaluates that need it (countUnseenControls and fillForm's
+// collector). KEEP THE TWO COPIES IDENTICAL.
+//
+//   const keyOf = el => {
+//     const nm = (el.getAttribute("name") || "").trim();
+//     const lab = ((el.getAttribute("aria-label") || "").trim()
+//       || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+//       || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+//     const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+//     const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+//     return (nm || lab) ? base : base + "|#" + (el.id || "");
+//   };
+//
+// It deliberately excludes id whenever anything stabler exists: SmartApply's
+// ids come from React's useId and are regenerated on every render, so an
+// id-based identity changed as often as the node did.
+
+// Visible native controls that no pass has handled == what a reveal added.
+// Restricted to the native set the collector actually stamps, so a control the
+// engine never claims to own cannot keep the loop running forever. Also reports
+// whether the page holds any control that COULD trigger a reveal, so a pure
+// text page never spends the late-reveal budget.
+async function countUnseenControls(t, seenKeys){
+  try {
+    return await t.evaluate(({ SEEN, keys }) => {
+      const keyOf = el => {                      // keep identical to fillForm's copy
+        const nm = (el.getAttribute("name") || "").trim();
+        const lab = ((el.getAttribute("aria-label") || "").trim()
+          || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+          || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+        const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+        const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+        return (nm || lab) ? base : base + "|#" + (el.id || "");
+      };
+      const seen = new Set(keys || []);
+      const hiddenBlock = el => {
+        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+          const s = getComputedStyle(n);
+          if (s.display === "none" || s.visibility === "hidden") return true;
+          if (n.hasAttribute("hidden")) return true;
+        }
+        return false;
+      };
+      let unseen = 0, triggers = 0;
+      for (const el of document.querySelectorAll("input,select,textarea")) {
+        if (el.type === "hidden" || el.disabled) continue;
+        if (hiddenBlock(el)) continue;
+        if (el.type === "radio" || el.type === "checkbox" || el.tagName === "SELECT") triggers++;
+        if (el.hasAttribute(SEEN) || seen.has(keyOf(el))) continue;
+        unseen++;
+      }
+      return { unseen, triggers };
+    }, { SEEN: AF_SEEN, keys: [...(seenKeys || [])] });
+  } catch { return { unseen: 0, triggers: 0 }; }
+}
+
 async function formFingerprint(t){
   return t.evaluate(() => {
     const vis = el => {
@@ -1984,18 +2188,58 @@ async function formFingerprint(t){
   }).catch(() => "?");
 }
 
+// fill visible controls -> answer radios -> wait for the DOM mutation ->
+// collect newly visible controls -> fill ONLY those -> repeat -> Continue.
+//
+// Pass 1 fills everything visible. Every later pass runs with onlyNew, so it
+// touches only controls the reveal added - identity fields are not cleared and
+// retyped over and over, and each control is handled exactly once. The loop
+// ends as soon as a pass reveals nothing, and can never run more than
+// MAX_DYNAMIC_PASSES times.
 async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
-  const cap = maxPasses || 4;
-  let ok = true, prev = null;
+  const cap = Math.max(1, Math.min(maxPasses || MAX_DYNAMIC_PASSES, MAX_DYNAMIC_PASSES));
+  const seenKeys = new Set();
+  let ok = true;
   for (let pass = 1; pass <= cap; pass++) {
-    ok = await fillForm(t, clientName, profile, log);
+    await installControlWatcher(t);
+    const handledBefore = seenKeys.size;
+
+    if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
-    try { await t.waitForTimeout(600); } catch { break; }   // let revealed fields render
-    const fp = await formFingerprint(t);
-    const unfilled = Number(fp.split(":")[1] || 0);
-    if (fp === prev || unfilled === 0 || pass === cap) break;
-    prev = fp;
-    log("  [Rescan] form changed while filling - checking for newly revealed fields (pass " + (pass + 1) + ")");
+    // A radio the safety net answers here can itself reveal fields, so it has
+    // to run INSIDE the loop - not only once after it, as it used to.
+    await ensureRadiosAnswered(t, profile, log).catch(() => true);
+
+    // Let whatever our answers started finish rendering, then look for fields
+    // we have not handled. If there are none, the reveal may still be in
+    // flight, so wait for the mutation itself - never for a fixed duration.
+    await waitForQuiet(t, 250, 3000);
+    let { unseen, triggers } = await countUnseenControls(t, seenKeys);
+    if (!unseen && triggers) {
+      if (await waitForControlChange(t, await controlHits(t), REVEAL_BUDGET_MS)) {
+        await waitForQuiet(t, 250, 3000);
+        ({ unseen } = await countUnseenControls(t, seenKeys));
+      }
+    }
+
+    if (!unseen) {
+      if (pass > 1) log("  [Dynamic] nothing further revealed - form complete after " + pass + " passes");
+      break;
+    }
+    // No-progress guard, measured as controls actually handled rather than as
+    // a count of what is left. A page that keeps revealing genuinely new fields
+    // keeps growing the seen-set and keeps going; a page whose controls we
+    // cannot handle (or that re-mounts them under a new identity) does not, and
+    // retrying it would just burn the remaining passes.
+    if (seenKeys.size <= handledBefore) {
+      log("  [Dynamic] " + unseen + " field(s) the engine cannot handle - not retrying them");
+      break;
+    }
+    if (pass === cap) {
+      log("  [Dynamic] pass limit (" + cap + ") reached with " + unseen + " newly revealed field(s) left");
+      break;
+    }
+    log("  [Dynamic] " + unseen + " field(s) revealed by pass " + pass + " - filling only those");
   }
   return ok;
 }
@@ -2039,8 +2283,36 @@ async function ensureRadiosAnswered(t, profile, log){
   for (const g of open) {
     let answer;
     try { answer = decideAnswer(g.question || g.name, g.options, profile || {}); } catch { answer = "Yes"; }
+    // The safety net must not override a deliberate refusal to guess: forcing
+    // an answer here is exactly what put a false "No" on an age question.
+    if (answer === "__UNCERTAIN__") {
+      const qt = (g.question || g.name).replace(/\s+/g, " ").slice(0, 140);
+      log("  ! Cannot answer truthfully - leaving blank for manual completion: " + qt);
+      if (!_uncertain.includes(qt)) _uncertain.push(qt);
+      continue;
+    }
+    if (answer === "__AFFIRM__") {
+      const ai2 = pickAffirmativeIndex(g.options);
+      answer = g.options[ai2 >= 0 ? ai2 : 0] || "Yes";
+    }
     if (answer === "__AI__") { try { answer = g.options[await aiPickOption(g.question, g.options)] || "Yes"; } catch { answer = "Yes"; } }
-    let idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
+
+    // Same rule as the fill pass: a voluntary self-identification question with
+    // no "prefer not to say" option is left blank, never guessed. Falling
+    // through to option 0 here would declare a protected characteristic.
+    let idx = -1;
+    if (answer === "decline") {
+      const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
+                        "not to disclose", "choose not", "rather not", "opt out", "not to answer",
+                        "not to self", "no answer", "unspecified"];
+      idx = g.options.findIndex(o => variants.some(v => o.toLowerCase().includes(v)));
+      if (idx < 0) {
+        log("  ! No 'prefer not to say' option - leaving this voluntary question blank: " +
+            (g.question || g.name).replace(/\s+/g, " ").slice(0, 90));
+        continue;
+      }
+    }
+    if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
     if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
     if (idx < 0) idx = 0;
     log("  ? " + (g.question || g.name).slice(0, 90));
@@ -2064,6 +2336,177 @@ function tri(v, dflt){
   return dflt;
 }
 
+// The minimum age a question is asking about, or null if it is not an age
+// question. Covers "at least 21", "21 years or older", "must be 18+",
+// "minimum age of 21", "over the age of 18".
+function requiredAgeFrom(q){
+  const s = String(q || "").toLowerCase();
+  if (!/\bage\b|\byears?\s+(or\s+)?(old|older)\b|\bolder\b|\b\d{2}\s*\+/.test(s) && !/at least \d{2}|minimum age/.test(s)) return null;
+  const pats = [
+    /at least (\d{2})/, /minimum age (?:of |requirement of |is )?(\d{2})/,
+    /(\d{2})\s*years? (?:of age )?(?:or )?older/, /(\d{2})\s*or older/,
+    /over (?:the age of )?(\d{2})/, /(\d{2})\s*\+\s*(?:years|yrs)?\s*(?:of age)?/,
+    /\bage of (\d{2})/, /\bbe (?:at least )?(\d{2})\b/, /\byou (\d{2})\b/
+  ];
+  for (const p of pats) {
+    const m = s.match(p);
+    if (m) { const n = parseInt(m[1], 10); if (n >= 14 && n <= 70) return n; }
+  }
+  return null;
+}
+
+// A LOWER BOUND on the applicant's age, or null when nothing establishes one.
+// A lower bound is all an age requirement needs, and it is the only thing that
+// can be claimed honestly from a profile or a resume.
+function applicantAgeLowerBound(pr, resumeText){
+  const now = new Date();
+  const num = v => { const n = parseInt(String(v == null ? "" : v).trim(), 10); return Number.isFinite(n) ? n : null; };
+
+  const direct = num(pr && (pr.age || pr.applicantAge));
+  if (direct != null && direct > 0 && direct < 120) return direct;
+
+  const dobRaw = pr && (pr.dateOfBirth || pr.dob || pr.birthDate || pr.birthdate);
+  if (dobRaw) {
+    const d = new Date(dobRaw);
+    if (!isNaN(d.getTime())) {
+      let a = now.getFullYear() - d.getFullYear();
+      const m = now.getMonth() - d.getMonth();
+      if (m < 0 || (m === 0 && now.getDate() < d.getDate())) a--;
+      if (a > 0 && a < 120) return a;
+    }
+  }
+
+  const by = num(pr && (pr.birthYear || pr.yearOfBirth));
+  if (by && by > 1900 && by <= now.getFullYear()) return now.getFullYear() - by;
+
+  // Nothing explicit. The resume still bounds it: someone whose work or study
+  // history starts in year Y was old enough to work or study then - take a
+  // deliberately cautious 16 - so they are at least (thisYear - Y) + 16 today.
+  const years = String(resumeText || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/g);
+  if (years && years.length) {
+    const earliest = Math.min(...years.map(Number).filter(y => y >= 1950 && y <= now.getFullYear()));
+    if (Number.isFinite(earliest)) {
+      const bound = (now.getFullYear() - earliest) + 16;
+      if (bound >= 16 && bound < 100) return bound;
+    }
+  }
+  return null;
+}
+
+// --- High-stakes question intent ---------------------------------------------
+// Everything below decides a question that can REJECT the applicant or put a
+// false statement on their application. Three rules apply throughout:
+//   * match on intent, not on one phrasing - every bug found on real forms so
+//     far was an exact substring that the employer happened to word differently
+//   * never confuse "will you consent to X" with "have you done X"
+//   * when the profile and resume do not establish an answer, refuse
+//     (__UNCERTAIN__) instead of guessing
+
+// Sponsorship is "will you REQUIRE sponsorship", which is the opposite of being
+// authorised. Deliberately does not claim every mention of a visa: "do you hold
+// a valid work visa" is an authorisation question, and "No" would disqualify.
+// "authorized to work WITHOUT sponsorship" is likewise an authorisation
+// question and is excluded here.
+const SPONSORSHIP_RE = /\bsponsor\w*/i;
+const H1B_RE = /\bh-?\s?1-?\s?b\b/i;
+const WITHOUT_SPONSOR_RE = /\b(without|not\s+require|no\s+need\s+for|do\s+not\s+need)\b[^.?]{0,30}\bsponsor/i;
+
+const WORK_AUTH_RE = new RegExp([
+  "\\b(citizen|citizenship)\\b",
+  "\\b(work|employment)\\s+authoris?z?\\w*",          // work/employment authorization
+  "authoris?z?\\w*\\s+to\\s+work\\b",                 // authorized / authorization to work
+  "\\blegal\\w*\\s+authoris?z?\\w*",                  // legal authorization
+  "\\b(eligible|eligibility|elligible)\\s+for\\s+employment\\b",
+  "\\blegally\\s+(eligible|able|entitled|permitted|allowed)\\b",
+  "\\b(eligible|eligibility|right|permitted|entitled|able|allowed|cleared)\\s+to\\s+work\\b",
+  "\\bwork\\s+permit\\b",
+  "\\blawfully\\s+(employed|authoriz)"
+].join("|"), "i");
+
+// Consenting to a check is safe. Having a record is a statement of fact.
+const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check|screen\w*|investigation|inquiry|verification)\b|\bconsent\w*\s+to\b[^.?]{0,40}\b(background|screen)/i;
+const CRIMINAL_HISTORY_RE = /\b(convict\w*|felon\w*|misdemean\w*|criminal\s+(history|record|conviction|offen[cs]e)|plead\w*\s+(guilty|no\s+contest)|been\s+arrested|incarcerat\w*)\b/i;
+
+// Agreeing to be tested is safe. Admitting use is a statement of fact.
+const DRUG_CONSENT_RE = /\bdrug\b[^.?]{0,40}\b(test|screen\w*|policy|free\s+workplace)\b|\b(willing|consent|agree|submit|able)\w*\b[^.?]{0,40}\bdrug\b|\bdrug[-\s]free\b/i;
+const DRUG_USE_RE = /\b(use|user|uses|using|used|take|taking|abuse|abuser)\b[^.?]{0,30}\b(illegal|illicit|controlled|narcotic|substance)\w*\b|\bdrug\s+(user|abuse|abuser)\b|\bcurrently\s+using\b[^.?]{0,20}\bdrug|\b(illegal|illicit|controlled)\s+substance/i;
+
+const EMPLOYMENT_STATUS_RE = /\b(currently|presently)\s+(employed|working)\b|\bare\s+you\s+(currently\s+)?employed\b|\bcurrent\s+employ(er|ment)\s*(status)?\b|\bemployment\s+status\b/i;
+
+const PRO_LICENSE_RE = /\b(professional|state|trade|business|contractor|nursing|medical|cdl|commercial)\s+(licen[sc]e|certificat\w*)\b|\bdo\s+you\s+(hold|have)\b[^.?]{0,30}\b(licen[sc]e|certificat\w*)\b|\bcertification\b/i;
+
+// Education levels, lowest to highest.
+const EDU_RANK = { none: 0, highschool: 1, associate: 2, bachelor: 3, master: 4, doctorate: 5 };
+function educationRankFromText(s){
+  const t = String(s || "").toLowerCase();
+  if (/\b(phd|ph\.d|doctorate|doctoral|d\.?sc|ed\.?d|m\.?d\b|j\.?d\b)\b/.test(t)) return EDU_RANK.doctorate;
+  if (/\b(master|m\.?s\b|m\.?a\b|mba|m\.?eng|graduate degree|post-?graduate|advanced degree)\b/.test(t)) return EDU_RANK.master;
+  if (/\b(bachelor|b\.?s\b|b\.?a\b|undergraduate degree|4[- ]year degree)\b/.test(t)) return EDU_RANK.bachelor;
+  if (/\b(associate|a\.?a\b|a\.?s\b|2[- ]year degree)\b/.test(t)) return EDU_RANK.associate;
+  if (/\b(high school|highschool|h\.?s\.? diploma|ged|secondary school)\b/.test(t)) return EDU_RANK.highschool;
+  return null;
+}
+// The level the QUESTION is asking about.
+function requiredEducationRank(q){
+  if (!/\b(diploma|degree|ged|education|graduat\w*|school)\b/.test(q)) return null;
+  return educationRankFromText(q);
+}
+// The level the APPLICANT has, from the profile first and the resume second.
+function applicantEducationRank(pr, resumeText){
+  const fromProfile = educationRankFromText(
+    [pr && pr.education, pr && pr.educationLevel, pr && pr.highestEducation, pr && pr.degree].filter(Boolean).join(" "));
+  if (fromProfile != null) return fromProfile;
+  const t = String(resumeText || "");
+  // Only look at the education part of the resume where one is marked out, so
+  // "Bachelor" appearing in a job description does not become a qualification.
+  const m = t.match(/education[\s\S]{0,400}/i);
+  const rank = educationRankFromText(m ? m[0] : t);
+  return rank;
+}
+
+// Agreements and acknowledgements rendered as RADIOS rather than checkboxes -
+// "I accept the agreement. *Accept/Decline", "I have read the agreement.
+// *Yes/No". The checkbox path already accepts these, but the radio path fell
+// through to the resume-evidence default and DECLINED them, which blocks the
+// application outright. Excludes the voluntary self-identification questions,
+// where declining to answer is a legitimate choice and is handled elsewhere.
+const AGREEMENT_Q_RE = /\b(i\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\w*|have\s+read|understand)\b[^.?]{0,60}\b(agreement|terms|conditions|policy|policies|disclosure|statement|release|waiver|notice|acknowledgement|above|foregoing|information)\b|\b(electronic\s+signature|e-?signature)\b|\bi\s+have\s+read\b/i;
+const SELF_ID_Q_RE = /\b(gender|sex|ethnicit|race|hispanic|latino|veteran|disabilit|self-?identif)/i;
+
+// Picks the affirmative side of an agreement control, never the negative.
+function pickAffirmativeIndex(texts){
+  const t = (texts || []).map(x => String(x || "").toLowerCase());
+  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|no\b|opt\s*out)/;
+  const POS = /\b(accept|agree|acknowledge|yes\b|confirm|certify|i have read|understood|understand|consent)/;
+  for (let i = 0; i < t.length; i++) if (POS.test(t[i]) && !NEG.test(t[i])) return i;
+  for (let i = 0; i < t.length; i++) if (!NEG.test(t[i]) && t[i].trim()) return i;
+  return -1;
+}
+
+// "How did you hear about this job?" - the answer must never claim a referral
+// the applicant did not have, because employers route referrals differently and
+// it misrepresents them.
+const JOB_SOURCE_Q_RE = /\bhow\s+did\s+you\s+(hear|learn|find)\b|\bwhere\s+did\s+you\s+(hear|learn|find)\b|\b(source|referral\s+source|how\s+were\s+you\s+referred|lead\s+source)\b|\bhow\s+do\s+you\s+know\s+about\b/i;
+// Never chosen automatically: each asserts a personal connection.
+const JOB_SOURCE_NEVER_RE = /\brefer\w*\b|\bfriend\b|\bfamily\b|\brelative\b|\bcurrent\s+employee\b|\bemployee\b|\brecruiter\b|\binternal\b|\bword\s+of\s+mouth\b|\bcolleague\b/i;
+// In priority order.
+const JOB_SOURCE_PREFS = [
+  /\bindeed\b/i, /\blinkedin\b/i,
+  /\bcompany\s+(web)?site\b/i, /\bcareers?\s+(web)?site\b|\bcareers?\s+page\b/i,
+  /\bjob\s+board\b/i, /\b(internet|online|web)\s+search\b|\bsearch\s+engine\b|\bgoogle\b/i,
+  /\bonline\b/i, /\bother\b/i
+];
+function pickJobSourceIndex(texts){
+  const t = (texts || []).map(x => String(x || ""));
+  const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+  for (const pref of JOB_SOURCE_PREFS)
+    for (let i = 0; i < t.length; i++)
+      if (real(i) && pref.test(t[i]) && !JOB_SOURCE_NEVER_RE.test(t[i])) return i;
+  // Nothing preferred: take any option that does not assert a referral.
+  for (let i = 0; i < t.length; i++) if (real(i) && !JOB_SOURCE_NEVER_RE.test(t[i])) return i;
+  return -1;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
@@ -2074,15 +2517,40 @@ function decideAnswer(qText, optTexts, pr) {
     optTexts.some(o => o.toLowerCase().startsWith("yes")) &&
     optTexts.some(o => o.toLowerCase().startsWith("no"));
 
-  // High-confidence hardcoded answers based on profile data
-  if (q.includes("sponsor") || q.includes("sponsorship") || q.includes("visa") || q.includes("immigration") || q.includes("h-1b") || q.includes("h1b") || q.includes("work permit"))
+  // Sponsorship, but NOT when the question is really about authorisation
+  // ("authorized to work without sponsorship" asks whether they are eligible).
+  // Note "work permit" is deliberately no longer here: holding a work permit is
+  // authorisation, and answering that "No" disqualifies the applicant.
+  if ((SPONSORSHIP_RE.test(q) || H1B_RE.test(q)) && !WITHOUT_SPONSOR_RE.test(q))
     return String(pr.sponsorship).toLowerCase() === "yes" ? "Yes" : "No";
 
-  if (q.includes("current team member") || q.includes("current employee") || q.includes("currently employed"))
-    return "No";
+  // Work authorisation. Kept strictly separate from sponsorship above.
+  if (WORK_AUTH_RE.test(q))
+    return String(pr.usCitizen).toLowerCase() === "no" ? "No" : "Yes";
 
-  if (q.includes("referred") || q.includes("were you referred") || q.includes("referral"))
-    return "No";
+  // Employment status. This used to be a hardcoded "No", which is simply a
+  // guess about the applicant - and a misleading one for anyone currently
+  // working. Answer from the profile, then from the resume, and refuse if
+  // neither says.
+  if (EMPLOYMENT_STATUS_RE.test(q)) {
+    const v = yesNoOrNull(pr.currentlyEmployed || pr.employed || pr.isEmployed);
+    if (v) return v;
+    if (pr.currentEmployer && String(pr.currentEmployer).trim()) return "Yes";
+    // A resume that shows a role running to the present establishes it.
+    if (/\b(present|current|now|to\s+date|ongoing)\b/i.test(String(_rt || "").slice(0, 4000))) return "Yes";
+    return "__UNCERTAIN__";
+  }
+
+  // Claims about a personal connection to the company - referred by, related
+  // to, friends with an employee. "No" unless the profile says otherwise:
+  // asserting a connection that does not exist misrepresents the applicant,
+  // and unlike an authorisation question it does not disqualify them.
+  // A referral SOURCE dropdown is a different question, handled by
+  // pickJobSourceIndex.
+  if ((/\brefer(red|ral)\b/.test(q) ||
+       /\b(related|relative|family member|friend|acquainted|know\s+anyone)\b[^.?]{0,40}\b(employee|employed|work(s|ing)?\s+(here|for|at))\b/.test(q))
+      && !JOB_SOURCE_Q_RE.test(q))
+    return yesNoOrNull(pr.referred) || "No";
 
   if (q.includes("non-compete") || q.includes("noncompete") || q.includes("prohibit you from"))
     return "No";
@@ -2090,23 +2558,87 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("opt out") || q.includes("optout") || q.includes("opt-out"))
     return "No";
 
-  if (q.includes("disability") || q.includes("disabled") || q.includes("disability status") || q.includes("disability questionnaire") || q.includes("disability form") || q.includes("voluntary disability") || q.includes("boxes below") || q.includes("check one of the boxes") || q.includes("check one of the following"))
-    return "Yes";
+  // Voluntary self-identification of disability. This returned a hardcoded
+  // "Yes" - so the engine DECLARED A DISABILITY on the applicant's behalf,
+  // regardless of what their profile said, on a form where the applicant had
+  // chosen "decline". That is a false statement about a protected
+  // characteristic. It is answered from the profile now, and the default is to
+  // decline to self-identify, which is what these voluntary questions exist to
+  // allow.
+  //
+  // The old rule also matched "boxes below" / "check one of the boxes" /
+  // "check one of the following", which are generic EEO form wording. That
+  // hijacked the RACE question: it returned "Yes", no option matched, and the
+  // picker fell to option 0 - declaring an ethnicity the applicant never gave.
+  if (q.includes("disability") || q.includes("disabled") || q.includes("voluntary disability"))
+    return tri(pr.disability, "decline");
 
   if (q.includes("do not currently employ") || q.includes("do not employ"))
     return "No";
 
-  if (q.includes("citizen") || q.includes("authorized") || q.includes("eligible to work") || q.includes("right to work") || q.includes("work authorization") || q.includes("employment authorization") || q.includes("legally authorized"))
-    return String(pr.usCitizen).toLowerCase() === "no" ? "No" : "Yes";
-
-  if (q.includes("background") || q.includes("background check") || q.includes("criminal"))
+  // Criminal history. Consenting to a background CHECK is safe and expected.
+  // Having a record is a statement of fact about the applicant - the old rule
+  // answered "Yes" to anything containing "criminal", so "Have you ever been
+  // convicted of a felony?" produced a false confession.
+  if (CRIMINAL_HISTORY_RE.test(q)) {
+    const v = yesNoOrNull(pr.criminalHistory || pr.convicted || pr.felony || pr.criminalRecord);
+    if (v) return v;
+    return "__UNCERTAIN__";
+  }
+  if (BACKGROUND_CONSENT_RE.test(q) || /\bbackground\b/.test(q))
     return "Yes";
 
-  if (q.includes("drug") || q.includes("drug test") || q.includes("drug screen") || q.includes("drug screening"))
+  // Drug screening. Same split: agreeing to be tested is safe, admitting use is
+  // a statement of fact.
+  if (DRUG_USE_RE.test(q)) {
+    const v = yesNoOrNull(pr.drugUse || pr.usesDrugs);
+    if (v) return v;
+    return "__UNCERTAIN__";
+  }
+  if (DRUG_CONSENT_RE.test(q) || /\bdrug\b/.test(q))
     return "Yes";
 
-  if (q.includes("18 years") || q.includes("at least 18") || q.includes("over 18") || q.includes("age of 18"))
-    return "Yes";
+  // Education. Answer only from the profile or the resume; claiming a degree
+  // the applicant does not hold misrepresents them.
+  {
+    const need = requiredEducationRank(q);
+    if (need != null && hasYesNo) {
+      const have = applicantEducationRank(pr, _rt);
+      if (have != null) return have >= need ? "Yes" : "No";
+      return "__UNCERTAIN__";
+    }
+  }
+
+  // Professional licences and certifications - from the profile only. The
+  // driver's licence question is handled separately below.
+  if (PRO_LICENSE_RE.test(q) && !/\bdriver/.test(q)) {
+    const v = yesNoOrNull(pr.professionalLicense || pr.licensed || pr.certified);
+    if (v) return v;
+    const list = String(pr.licenses || pr.certifications || "").trim();
+    if (list) {
+      // Name the certification the question asks about, if we hold it.
+      const words = (q.match(/[a-z][a-z+#.-]{2,}/g) || []).filter(w => w.length > 3);
+      if (words.some(w => list.toLowerCase().includes(w))) return "Yes";
+    }
+    return "__UNCERTAIN__";
+  }
+
+  // Age requirements. This used to match only the literal "18": anything else
+  // ("Are you 21 years or older?") fell through to the resume-evidence path,
+  // scored 0% confidence and got the conservative "No" - a false answer that
+  // disqualifies the applicant outright. Now the threshold is read from the
+  // question and checked against what we actually know about the applicant.
+  {
+    const need = requiredAgeFrom(q);
+    if (need != null) {
+      const known = applicantAgeLowerBound(pr, _rt);
+      if (known != null) return known >= need ? "Yes" : "No";
+      // Nothing in the profile or resume establishes it. Guessing "No" is the
+      // one answer guaranteed to be harmful, so refuse and let the caller
+      // report it instead.
+      return "__UNCERTAIN__";
+    }
+  }
 
   // --- Answered straight from the dashboard profile; no AI reasoning needed --
   // driversLicense / willingToRelocate / willingToTravel are tri-state in the
@@ -2136,6 +2668,15 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("weekend") || q.includes("evening") || q.includes("night shift") || q.includes("overtime") || q.includes("shift work"))
     return "Yes";
 
+  // Availability grids ask one Yes/No per day - "Monday: *Yes No". Seen live,
+  // where every day was answered "No", which makes the applicant unschedulable.
+  // Availability is the applicant's own choice, and they are applying, so Yes
+  // unless the profile says otherwise.
+  if (/^\s*(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q.trim()) ||
+      /\bavailable\s+(to\s+work\s+)?(on\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q) ||
+      /\bavailability\b/.test(q))
+    return tri(pr.availabilityAllDays, "Yes");
+
   if (q.includes("start immediately") || q.includes("immediate start") || q.includes("start right away") || q.includes("start asap"))
     return (pr.noticePeriod && !/none|immediate|asap|^0/i.test(String(pr.noticePeriod).trim())) ? "No" : "Yes";
 
@@ -2156,6 +2697,10 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("type") && (q.includes("mobile") || q.includes("home") || q.includes("work")))
     return "Mobile";
 
+  // Agreements rendered as radios. Must come before the resume-evidence
+  // fallback, which has no notion of consent and was declining them.
+  if (AGREEMENT_Q_RE.test(q) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
+
   // Use intelligent resume analysis for questions without hardcoded answers
   if (hasYesNo && _candidateProfile) {
     const evidence = analyzeResumeEvidence(qText, _candidateProfile);
@@ -2172,10 +2717,20 @@ function decideAnswer(qText, optTexts, pr) {
       return "__AI__";
     }
 
-    // Low confidence (<45%): prefer conservative answer (No)
+    // Low confidence (<45%): ASK, do not guess.
+    //
+    // This branch used to answer "No" whenever the resume offered no evidence,
+    // and that single default is what produced every answer-quality defect
+    // found during verification: "Are you 21 or older?" -> No, "Legal
+    // Authorization to Work" -> No, "I accept the agreement" -> Decline,
+    // "Wednesday:" -> No. The engine has no evidence either way here, and "No"
+    // is not the safe answer - on a screener question it is usually the
+    // disqualifying one. Defer to the AI, which has the resume and the posting;
+    // if it cannot answer, the caller's existing AI-exhaustion path saves the
+    // application for a human instead of sending a guess.
     if (evidence.confidence < 45) {
-      console.log(`[DecideAnswer] LOW confidence (${evidence.confidence}%): conservative No - ${evidence.reason}`);
-      return "No";
+      console.log(`[DecideAnswer] LOW confidence (${evidence.confidence}%): defer to AI - ${evidence.reason}`);
+      return "__AI__";
     }
   }
 
@@ -2206,12 +2761,65 @@ const US_STATES = {
   VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"
 };
 
+// Is this control asking for a telephone country/dialling code?
+function isCountryCodeLabel(label){
+  return /country\s*code|dial(?:ling)?\s*code|calling\s*code|phone\s*code|country\s*calling/i.test(String(label || ""));
+}
+
+// Which country the applicant's phone belongs to. Defaults to the United
+// States, which is what the profile's location implies for this product.
+// Dialling codes shared by more than one country. Matching on the code alone
+// is meaningless for these: +1 covers the United States, Canada and much of the
+// Caribbean, and the list is alphabetical, so Canada always wins.
+const SHARED_DIAL = new Set(["1", "7", "44", "61", "212", "262", "590", "596", "599"]);
+
+function preferredPhoneCountry(pr){
+  const US = { names: /\bunited states\b|\bu\.?s\.?a\.?\b|\bus\b|\bamerica\b/i, dial: "1" };
+  const raw = String((pr && (pr.phoneCountry || pr.country || pr.countryCode)) || "").trim();
+  if (!raw) return US;
+  if (/^(us|usa|u\.s\.?a?\.?|united states(?: of america)?|america|\+?1)$/i.test(raw)) return US;
+  return { names: new RegExp("\\b" + raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i"), dial: null, label: raw };
+}
+
+// Index of the right country-code option, or -1. Never falls back to "the first
+// real option" - on a country-code list that is Afghanistan (+93) - and never
+// falls back to a shared dialling code, which is how "+1" became Canada.
+function pickCountryCodeIndex(texts, pr){
+  const want = preferredPhoneCountry(pr);
+  const t = (texts || []).map(x => String(x || ""));
+  const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
+
+  // The country NAME is the only unambiguous signal.
+  for (let i = 0; i < t.length; i++) if (real(i) && want.names.test(t[i])) return i;
+
+  // A dialling code is only decisive when exactly one country uses it.
+  if (want.dial && !SHARED_DIAL.has(want.dial)) {
+    const dial = new RegExp("(^|[^\\d])\\+?" + want.dial + "(?![\\d])");
+    for (let i = 0; i < t.length; i++) if (real(i) && dial.test(t[i])) return i;
+  }
+  return -1;
+}
+
 function pickOptionIndex(label, texts, profile){
   const lt = String(label || "").toLowerCase();
   const t = texts.map(x => String(x || ""));
   const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
   const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
   let i = -1;
+
+  // Country CODE lists are country lists with a dialling code attached, so they
+  // must be matched before the plain country rule and must never fall through
+  // to "first real option".
+  if (isCountryCodeLabel(lt)) {
+    i = pickCountryCodeIndex(t, profile || {});
+    if (i < 0) return -1;
+    return i;
+  }
+
+  // "How did you hear about this job?" - must never land on a referral option,
+  // which would claim a personal connection the applicant does not have. The
+  // generic "first real option" fallback below could pick exactly that.
+  if (JOB_SOURCE_Q_RE.test(lt)) return pickJobSourceIndex(t);
 
   if (lt.includes("country")) i = find(/united states|usa|u\.s\.|^us$/i);
 
@@ -2246,7 +2854,10 @@ function pickOptionIndex(label, texts, profile){
   return i;
 }
 
-async function fillForm(t, clientName, profile, log) {
+// opts.onlyNew: skip every control a previous pass already stamped, so a rescan
+// pass fills the fields a reveal just added and nothing else.
+async function fillForm(t, clientName, profile, log, opts) {
+  const onlyNew = !!(opts && opts.onlyNew);
   const pName = properName(clientName);
 
   await scrollAll(t); await t.waitForTimeout(500); await scrollAll(t);
@@ -2281,12 +2892,53 @@ async function fillForm(t, clientName, profile, log) {
     if (isResumePage) return true;
   }
 
-  const formData = await t.evaluate(() => {
-    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [] };
+  const formData = await t.evaluate(({ onlyNew, SEEN, REF, seenKeys }) => {
+    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [], handledKeys: [] };
+    const keyOf = el => {                        // keep identical to countUnseenControls' copy
+      const nm = (el.getAttribute("name") || "").trim();
+      const lab = ((el.getAttribute("aria-label") || "").trim()
+        || (el.labels && el.labels[0] ? el.labels[0].textContent : "").trim()
+        || (el.getAttribute("placeholder") || "").trim()).replace(/\s+/g, " ");
+      const opt = (el.type === "radio" || el.type === "checkbox") ? (el.value || "") : "";
+      const base = [el.tagName, el.type || "", nm, lab, opt].join("|").slice(0, 200);
+      return (nm || lab) ? base : base + "|#" + (el.id || "");
+    };
+    const seenSet = new Set(seenKeys || []);
+
+    // A control inside a display:none / visibility:hidden / [hidden] container
+    // is a conditional block the page has NOT revealed yet. Collecting one used
+    // to abort the entire fill: a hidden radio can never be clicked, so the
+    // radio loop hit its "option not found" branch and returned, abandoning
+    // every field after it.
+    //
+    // This deliberately ignores opacity:0 and off-screen positioning. Indeed
+    // SmartApply (and most ATS forms) render the real <input> exactly that way
+    // behind a styled label, and those are genuine, fillable controls.
+    const hiddenBlock = el => {
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.display === "none" || s.visibility === "hidden") return true;
+        if (n.hasAttribute("hidden")) return true;
+      }
+      return false;
+    };
+    // "Already handled" is the attribute OR the identity, so a control that was
+    // re-mounted between passes (losing the attribute) is still recognised.
+    const skip = el => hiddenBlock(el) || (onlyNew && (el.hasAttribute(SEEN) || seenSet.has(keyOf(el))));
+
+    // A stable handle for controls with no id. Document-order indexes shift the
+    // moment a reveal inserts a field above them, which on a dynamic form means
+    // a later fill writes into the wrong box.
+    const refOf = (el, prefix, idx) => {
+      let r = el.getAttribute(REF);
+      if (!r) { r = prefix + idx + "-" + Math.random().toString(36).slice(2, 7); el.setAttribute(REF, r); }
+      return r;
+    };
 
     const groups = {};
     document.querySelectorAll('input[type="radio"]').forEach(r => {
       const n = r.getAttribute("name"); if (!n) return;
+      if (skip(r)) return;
       if (!groups[n]) groups[n] = [];
       const lbl = r.closest("label") || document.querySelector('label[for="' + r.id + '"]');
       groups[n].push({ id: r.id, text: lbl ? lbl.textContent.trim() : "", checked: r.checked });
@@ -2392,6 +3044,7 @@ async function fillForm(t, clientName, profile, log) {
 
     const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     document.querySelectorAll(TEXT_SEL).forEach((inp, idx) => {
+      if (skip(inp)) return;
       const lt = labelFor(inp).trim();
       const ph = inp.getAttribute("placeholder") || "";
       const nm = inp.getAttribute("name") || "";
@@ -2405,10 +3058,11 @@ async function fillForm(t, clientName, profile, log) {
 
       if (!isIdentity) { if (hasValue) return; if (!req && !isKnown) return; }
 
-      result.texts.push({ idx, id: inp.id, type: inp.type, label: lt, placeholder: ph, name: nm, autocomplete: ac, overwrite: isIdentity, required: req, current: inp.value || "" });
+      result.texts.push({ idx, ref: refOf(inp, "t", idx), id: inp.id, type: inp.type, label: lt, placeholder: ph, name: nm, autocomplete: ac, overwrite: isIdentity, required: req, current: inp.value || "" });
     });
 
-    document.querySelectorAll("textarea").forEach(ta => {
+    document.querySelectorAll("textarea").forEach((ta, tIdx) => {
+      if (skip(ta)) return;
       if (ta.value && ta.value.trim()) return;
       const req = ta.getAttribute("required") !== null || ta.getAttribute("aria-required") === "true";
       let ctx = ""; let p = ta.parentElement;
@@ -2416,7 +3070,9 @@ async function fillForm(t, clientName, profile, log) {
         if (p.textContent.length > 20 && p.textContent.length < 500) { ctx = p.textContent.trim(); break; }
         p = p.parentElement;
       }
-      if (req || ctx.toLowerCase().includes("n/a") || ctx.toLowerCase().includes("required")) result.textareas.push({ id: ta.id, context: ctx.substring(0, 200) });
+      // ref, not just id: a revealed essay box ("If yes, please describe...")
+      // usually has no id, and the id-only fill path silently did nothing.
+      if (req || ctx.toLowerCase().includes("n/a") || ctx.toLowerCase().includes("required")) result.textareas.push({ id: ta.id, ref: refOf(ta, "a", tIdx), context: ctx.substring(0, 200) });
     });
 
     try {
@@ -2424,6 +3080,7 @@ async function fillForm(t, clientName, profile, log) {
       const nodes = document.querySelectorAll(rteSelectors.join(','));
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
+        if (hiddenBlock(el)) continue;
         const txt = (el.textContent || el.innerText || '').trim();
         if (txt) continue;
         let autoId = el.getAttribute('data-auto-rte');
@@ -2437,6 +3094,7 @@ async function fillForm(t, clientName, profile, log) {
     } catch(e) {}
 
     document.querySelectorAll('input[type="checkbox"]:not(:checked)').forEach(cb => {
+      if (skip(cb)) return;
       if ((cb.id || "").includes("recaptcha")) return;
       const lbl = cb.closest("label") || document.querySelector('label[for="' + cb.id + '"]');
       const aria = cb.getAttribute("aria-label") || "";
@@ -2445,6 +3103,7 @@ async function fillForm(t, clientName, profile, log) {
     });
 
     document.querySelectorAll("select").forEach((sel, sIdx) => {
+      if (skip(sel)) return;
       if (sel.value && sel.selectedIndex > 0) return;
       // Reuse the same label resolver the text inputs use: a wrapping <label>
       // is only one of several ways a form labels a control, and government /
@@ -2454,27 +3113,68 @@ async function fillForm(t, clientName, profile, log) {
       const lt = (labelFor(sel) || (sel.closest("label") ? sel.closest("label").textContent : "") || "").trim();
       const opts = [...sel.querySelectorAll("option")].map(o => ({ value: o.value, text: o.textContent.trim() }));
       // idx lets us address a <select> that has no id at all.
-      result.dropdowns.push({ id: sel.id || null, idx: sIdx, label: lt,
+      result.dropdowns.push({ id: sel.id || null, idx: sIdx, ref: refOf(sel, "s", sIdx), label: lt,
         required: sel.hasAttribute("required") || sel.getAttribute("aria-required") === "true",
         options: opts });
     });
 
+    // Everything visible this collector looked at is now handled - including
+    // the controls it deliberately declined (already answered, optional and
+    // unrecognised). Stamping happens in the SAME synchronous task as the
+    // collection above, so a field revealed a moment later cannot be marked
+    // without ever having been considered: it stays unstamped and the next
+    // pass picks it up as newly revealed.
+    for (const el of document.querySelectorAll("input,select,textarea")) {
+      if (el.type === "hidden" || hiddenBlock(el)) continue;
+      el.setAttribute(SEEN, "1");
+      result.handledKeys.push(keyOf(el));
+    }
+
     return result;
-  });
+  }, { onlyNew, SEEN: AF_SEEN, REF: AF_REF, seenKeys: [...(opts && opts.seenKeys || [])] });
+
+  // Hand the identities back so the caller's seen-set outlives a re-render.
+  if (opts && opts.seenKeys) for (const k of formData.handledKeys || []) opts.seenKeys.add(k);
 
   for (const group of formData.radios) {
     const answer = decideAnswer(group.question, group.options, profile);
     let targetIdx = -1;
 
-    if (answer === "__AI__") {
+    // The engine refused to guess (an age requirement it cannot establish).
+    // Leave it blank and record it: a wrong "No" here disqualifies the
+    // applicant, so a human finishing the draft is the better outcome.
+    if (answer === "__UNCERTAIN__") {
+      const qt = (group.question || group.name).replace(/\s+/g, " ").slice(0, 140);
+      log("  ! Cannot answer truthfully - leaving blank for manual completion: " + qt);
+      logValidationFailure(log, profile.company || '', 'Form fill', 'Age requirement could not be established from the profile or resume', qt);
+      if (!_uncertain.includes(qt)) _uncertain.push(qt);
+      continue;
+    }
+
+    if (answer === "__AFFIRM__") {
+      targetIdx = pickAffirmativeIndex(group.options);
+      if (targetIdx < 0) targetIdx = 0;
+    } else if (answer === "__AI__") {
       targetIdx = await aiPickOption(group.question, group.options);
     } else if (answer === "decline") {
-      const variants = ["do not wish", "don't wish", "prefer not", "decline", "not to disclose", "do not want", "choose not", "rather not", "opt out", "i do not want to answer", "no, i do not have a disability"];
+      const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
+                        "not to disclose", "choose not", "rather not", "opt out", "not to answer",
+                        "not to self", "no answer", "unspecified", "i do not wish to self-identify"];
       for (let i = 0; i < group.options.length && targetIdx === -1; i++) {
         const o = group.options[i].toLowerCase();
         if (variants.some(v => o.includes(v))) targetIdx = i;
       }
-      if (targetIdx === -1) targetIdx = 0;
+      if (targetIdx === -1) {
+        // No "prefer not to say" option. Falling back to option 0 here used to
+        // declare a race, a gender or a disability the applicant never stated -
+        // these are voluntary questions about protected characteristics, and
+        // guessing one is a misrepresentation. Leave it blank instead.
+        const qt = (group.question || group.name).replace(/\s+/g, " ").slice(0, 140);
+        log("  ! No 'prefer not to say' option - leaving this voluntary question blank: " + qt.slice(0, 90));
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Voluntary self-identification with no decline option - left blank rather than guessing', qt);
+        continue;
+      }
     } else {
       for (let i = 0; i < group.options.length; i++) {
         if (group.options[i].toLowerCase().startsWith(answer.toLowerCase()) || group.options[i] === answer) { targetIdx = i; break; }
@@ -2619,9 +3319,15 @@ async function fillForm(t, clientName, profile, log) {
 
     const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     let ok = false;
+    // Prefer id, then the ref stamped at collection time. Document-order nth()
+    // is the last resort: on a dynamic form a reveal can insert a field above
+    // this one between the collect and the fill, which shifts every index.
+    const textEl = () => inp.id ? t.locator('#' + esc(inp.id))
+      : inp.ref ? t.locator('[' + AF_REF + '="' + inp.ref + '"]')
+      : t.locator(TEXT_SEL).nth(inp.idx);
 
     try {
-      const el = inp.id ? t.locator('#' + esc(inp.id)) : t.locator(TEXT_SEL).nth(inp.idx);
+      const el = textEl();
       if ((await el.count()) > 0) {
         await el.scrollIntoViewIfNeeded().catch(() => {});
         await el.click({ force: true }).catch(() => {});
@@ -2634,7 +3340,7 @@ async function fillForm(t, clientName, profile, log) {
 
     if (!ok) {
       try {
-        const el = inp.id ? t.locator('#' + esc(inp.id)) : t.locator(TEXT_SEL).nth(inp.idx);
+        const el = textEl();
         if ((await el.count()) > 0) {
           await el.click({ force: true }).catch(() => {});
           await el.press("Control+a").catch(() => {});
@@ -2648,8 +3354,10 @@ async function fillForm(t, clientName, profile, log) {
 
     if (!ok) {
       try {
-        await t.evaluate(({ sel, idx, id, val }) => {
-          const el = id ? document.getElementById(id) : document.querySelectorAll(sel)[idx];
+        await t.evaluate(({ sel, idx, id, ref, refAttr, val }) => {
+          const el = id ? document.getElementById(id)
+            : ref ? document.querySelector('[' + refAttr + '="' + ref + '"]')
+            : document.querySelectorAll(sel)[idx];
           if (!el) return;
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
           setter.call(el, "");
@@ -2658,7 +3366,7 @@ async function fillForm(t, clientName, profile, log) {
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
           el.dispatchEvent(new Event("blur", { bubbles: true }));
-        }, { sel: TEXT_SEL, idx: inp.idx, id: inp.id || null, val });
+        }, { sel: TEXT_SEL, idx: inp.idx, id: inp.id || null, ref: inp.ref || null, refAttr: AF_REF, val });
       } catch {}
     }
 
@@ -2696,15 +3404,15 @@ async function fillForm(t, clientName, profile, log) {
 
       // Plain textareas previously always received the literal "N/A".
       const text = answer || "N/A";
-      if (ta.id) {
-        const el = t.locator('#' + esc(ta.id));
-        if ((await el.count()) > 0) { await el.fill(text); continue; }
-      }
-      await t.evaluate(({ id, text }) => {
-        const el = document.getElementById(id); if (!el) return;
+      const taEl = ta.id ? t.locator('#' + esc(ta.id))
+        : ta.ref ? t.locator('[' + AF_REF + '="' + ta.ref + '"]') : null;
+      if (taEl && (await taEl.count()) > 0) { await taEl.fill(text); continue; }
+      await t.evaluate(({ id, ref, refAttr, text }) => {
+        const el = id ? document.getElementById(id) : (ref ? document.querySelector('[' + refAttr + '="' + ref + '"]') : null);
+        if (!el) return;
         const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
         nativeSet.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-      }, { id: ta.id, text });
+      }, { id: ta.id || null, ref: ta.ref || null, refAttr: AF_REF, text });
     } catch {}
   }
 
@@ -2786,8 +3494,42 @@ async function fillForm(t, clientName, profile, log) {
     let targetVal = null;
     const opts = dd.options.map(o => ({ v: o.value, t: (o.text || "").toString() }));
 
-    if (lt.includes("country")) {
+    // Country CODE first: it is a country list plus a dialling code, and the
+    // generic "first real option" fallback below turns it into Afghanistan
+    // (+93) - a wrong dialling code on the applicant's own phone number.
+    const countryCode = isCountryCodeLabel(lt);
+    // Selecting by VALUE is ambiguous here: the United States and Canada both
+    // carry +1, and several Caribbean countries do too - so selectOption("1")
+    // lands on whichever comes first alphabetically (Canada). Country codes are
+    // therefore addressed by option index.
+    let targetIdx = -1;
+    if (countryCode) {
+      targetIdx = pickCountryCodeIndex(opts.map(o => o.t), profile);
+      if (targetIdx >= 0) targetVal = opts[targetIdx].v;
+      else {
+        // Include a sample of what the list actually offered, so a list that
+        // labels its entries in an unexpected way is diagnosable rather than
+        // just "unmatched".
+        const sample = opts.slice(0, 6).map(o => o.t).join(" / ");
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Country code list had no entry for the applicant\'s country - left unset rather than guessed. Options began: ' + sample,
+          dd.label || ('select#' + dd.idx));
+      }
+    }
+
+    if (!countryCode && lt.includes("country")) {
       targetVal = opts.find(o => /united states|usa|u\.s\.|us\b/i.test(o.t))?.v;
+    }
+
+    // Job source: prefer Indeed, then LinkedIn, then a neutral web/board
+    // option - and never an option that claims a referral.
+    const jobSource = !countryCode && JOB_SOURCE_Q_RE.test(lt);
+    if (jobSource) {
+      const ji = pickJobSourceIndex(opts.map(o => o.t));
+      if (ji >= 0) { targetIdx = ji; targetVal = opts[ji].v; }
+      else logValidationFailure(log, profile.company || '', 'Form fill',
+        'Job-source list offered only referral options - left unset rather than claiming a referral',
+        dd.label || ('select#' + dd.idx));
     }
 
     if (!targetVal && lt.includes("state")) {
@@ -2812,27 +3554,51 @@ async function fillForm(t, clientName, profile, log) {
       targetVal = opts.find(o => /immediate|immediately|2 weeks|one week|1 week|30 days|30 days|soon|two weeks/i.test(o.t))?.v;
     }
 
-    if (!targetVal) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    // Last resort so a required dropdown is not left empty - but never for a
+    // country code, where "the first option that isn't the placeholder" is a
+    // meaningless answer rather than a harmless one.
+    if (!targetVal && !countryCode && !jobSource) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
       // that silently selected nothing, reported "Dropdown validation failed"
       // and RETURNED - abandoning every remaining dropdown on the page. Address
       // by id when there is one, otherwise by document order.
-      const el = dd.id ? t.locator('#' + esc(dd.id)) : t.locator("select").nth(dd.idx);
+      const el = dd.id ? t.locator('#' + esc(dd.id))
+        : dd.ref ? t.locator('[' + AF_REF + '="' + dd.ref + '"]')
+        : t.locator("select").nth(dd.idx);
       let ok = false;
       try {
         if ((await el.count()) > 0) {
-          await el.selectOption(targetVal).catch(() => {});
-          ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
-          if (!ok) {   // native setter + change event for custom-wrapped selects
-            await el.evaluate((s, val) => {
-              const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-              setter.call(s, val);
-              s.dispatchEvent(new Event("input", { bubbles: true }));
-              s.dispatchEvent(new Event("change", { bubbles: true }));
-            }, targetVal).catch(() => {});
+          // Address by INDEX when we chose by index (country codes), because
+          // several countries share one dialling code and selecting by value
+          // would land on whichever of them appears first.
+          const chosen = () => targetIdx >= 0
+            ? el.evaluate(s => s.selectedIndex)
+            : el.inputValue().catch(() => "");
+          if (targetIdx >= 0) {
+            await el.selectOption({ index: targetIdx }).catch(() => {});
+            ok = Number(await chosen().catch(() => -1)) === targetIdx;
+            if (!ok) {
+              await el.evaluate((s, i) => {
+                s.selectedIndex = i;
+                s.dispatchEvent(new Event("input", { bubbles: true }));
+                s.dispatchEvent(new Event("change", { bubbles: true }));
+              }, targetIdx).catch(() => {});
+              ok = Number(await chosen().catch(() => -1)) === targetIdx;
+            }
+          } else {
+            await el.selectOption(targetVal).catch(() => {});
             ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
+            if (!ok) {   // native setter + change event for custom-wrapped selects
+              await el.evaluate((s, val) => {
+                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+                setter.call(s, val);
+                s.dispatchEvent(new Event("input", { bubbles: true }));
+                s.dispatchEvent(new Event("change", { bubbles: true }));
+              }, targetVal).catch(() => {});
+              ok = String(await el.inputValue().catch(() => '')) === String(targetVal);
+            }
           }
         }
       } catch (e) {
@@ -2840,7 +3606,7 @@ async function fillForm(t, clientName, profile, log) {
       }
       if (ok) {
         log("  ? " + (dd.label || ('dropdown ' + dd.idx)).replace(/\s+/g, " ").slice(0, 70));
-        log("    = " + (opts.find(o => o.v === targetVal) || {}).t);
+        log("    = " + ((targetIdx >= 0 ? opts[targetIdx] : opts.find(o => o.v === targetVal)) || {}).t);
       } else {
         // Report it, but keep filling the rest of the page: one stubborn
         // dropdown must not abandon every field after it.
@@ -3193,6 +3959,17 @@ async function handleResumeDetailsPage(p, log) {
 
       // 4) Click the primary CTA (tagged in the DOM so the click targets exactly
       // the element the understanding step selected)
+      // The review page also has no fields and exactly one primary CTA, so the
+      // resume-details heuristic recognises it - and its primary CTA is
+      // "Submit your application". Submitting from here bypasses the engine's
+      // own submit path (and, in a dry run, submits an application that was
+      // never meant to be sent). Hand any submit-labelled CTA back to the main
+      // loop, which knows how to handle the submit screen.
+      if (/submit/i.test(page.primary.text || "")) {
+        log('  [Resume Details] Primary action is "' + page.primary.text + '" - this is the submit screen, not a resume step. Leaving it to the main flow.');
+        return false;
+      }
+
       const before = page.url;
       const tagged = await p.evaluate(i => {
         document.querySelectorAll("[data-auto-primary-cta]").forEach(e => e.removeAttribute("data-auto-primary-cta"));
@@ -3229,6 +4006,147 @@ async function handleResumeDetailsPage(p, log) {
   }
 }
 
+// --- Application surface resolution -----------------------------------------
+// One Easy Apply application can live in several places over its lifetime: an
+// iframe on the job page, a preload interstitial, a new browser tab, and back
+// into an iframe after a reload or a React remount. Binding the surface once
+// and keeping that handle is what killed 25 of 30 verification applications -
+// the engine held a dead preload iframe while the real form ran in a new tab.
+// So the surface is re-resolved on every step, and validated three ways:
+// hostname, pathname, and the presence of actual application controls.
+
+// Frames belonging to tag managers, analytics, error reporters, ad networks and
+// service workers. These must NEVER be driven: several of them are served from
+// an indeed.com subdomain and carry the apply URL in their query string, so a
+// substring test over the whole URL happily selects them.
+const NON_APP_HOST = /(^|\.)(sgtm|gtm|googletagmanager|google-analytics|googlesyndication|doubleclick|adservice|adsystem|analytics|segment|sentry|datadoghq|optimizely|hotjar|fullstory|mixpanel|amplitude|criteo|scorecardresearch|quantserve)\./i;
+const NON_APP_PATH = /service_worker|sw_iframe|\/gtm\b|\/analytics\b|\/pixel\b|\/beacon\b|\/ads?\/|adframe|\/tracking\b|recaptcha|gstatic/i;
+
+// Indeed's loading interstitials: real apply URLs, but nothing to drive yet.
+const PRELOAD_PATH = /preloadresumeapply|\/indeedapply\/a$/i;
+
+// The job boards' own browsing surfaces. Landing here means the application
+// flow has ended - never fill these, and never press their primary button
+// (which is "Search Jobs").
+const BROWSING_PATH = /^\/(jobs|search|salaries|career|careers|companies|cmp|browsejobs|jobs-in|q-)\b/i;
+
+function urlOfSurface(o){ try { return (o && o.url) ? (o.url() || "") : ""; } catch { return ""; } }
+
+// Structural test, applied to the URL alone. Passing this only makes a surface
+// a CANDIDATE; isApplicationSurface() then confirms it actually renders an
+// application.
+function isApplyUrl(u){
+  let host, pathname;
+  try { ({ host, pathname } = new URL(String(u || ""))); } catch { return false; }
+  if (NON_APP_HOST.test(host)) return false;
+  if (NON_APP_PATH.test(pathname)) return false;
+  if (!/(^|\.)indeed\.com$/i.test(host)) return false;
+  if (PRELOAD_PATH.test(pathname)) return false;
+  return host.toLowerCase() === "smartapply.indeed.com" || /\/indeedapply\//i.test(pathname);
+}
+
+// Is the URL one of the job boards' browsing pages rather than an application?
+function isBrowsingUrl(u){
+  let host, pathname;
+  try { ({ host, pathname } = new URL(String(u || ""))); } catch { return false; }
+  if (!/(^|\.)(indeed|simplyhired)\.com$/i.test(host)) return false;
+  return pathname === "/" || BROWSING_PATH.test(pathname);
+}
+
+// Does this surface actually render an application step? A utility or ad frame
+// that slips past the URL test renders no fields and no flow buttons, so this
+// is what keeps the engine off them even if a new tracking host appears.
+async function hasApplicationControls(obj){
+  try {
+    return await obj.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      for (const el of document.querySelectorAll('input,select,textarea,[contenteditable="true"]')) {
+        if (el.type !== "hidden" && vis(el)) return true;
+      }
+      for (const b of document.querySelectorAll('button,[role="button"],input[type="submit"]')) {
+        if (!vis(b)) continue;
+        if (/continue|next|submit|review|save|apply|back/i.test(b.innerText || b.value || "")) return true;
+      }
+      return false;
+    });
+  } catch { return false; }
+}
+
+async function isApplicationSurface(obj){
+  return isApplyUrl(urlOfSurface(obj)) && await hasApplicationControls(obj);
+}
+
+// Finds where the application lives RIGHT NOW.
+//   { ok:true, changed:false }                     - current surface still good
+//   { ok:true, changed:true, at, wt, kind }        - it moved; follow it
+//   { ok:false, reason, where }                    - no application surface at
+//                                                    all; the caller must stop
+// A real apply tab wins over an iframe; a preload interstitial never wins.
+async function resolveApplySurface(mp, curAt, curWt, waitMs){
+  if (await isApplicationSurface(curWt)) return { changed: false, ok: true };
+
+  const deadline = Date.now() + (waitMs == null ? 8000 : waitMs);
+  for (;;) {
+    // Prefer a dedicated tab - that is where Indeed hands the flow off to.
+    try {
+      for (const p of mp.context().pages()) {
+        if (p === mp || p.isClosed()) continue;
+        if (!isApplyUrl(p.url())) continue;
+        await p.waitForLoadState("domcontentloaded").catch(() => {});
+        if (!(await hasApplicationControls(p))) continue;
+        if (p === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: p, wt: p, kind: "apply tab" };
+      }
+    } catch {}
+
+    // Otherwise an iframe on the job page.
+    try {
+      for (const f of mp.frames()) {
+        if (f === mp.mainFrame() || !isApplyUrl(f.url())) continue;
+        if (!(await hasApplicationControls(f))) continue;
+        if (f === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: curAt && !curAt.isClosed() ? curAt : null, wt: f, kind: "apply iframe" };
+      }
+    } catch {}
+
+    // The main page itself can be the application (the SimplyHired handoff
+    // navigates it straight to smartapply).
+    try {
+      if (isApplyUrl(mp.url()) && await hasApplicationControls(mp)) {
+        if (mp === curWt) return { changed: false, ok: true };
+        return { changed: true, ok: true, at: null, wt: mp, kind: "main page" };
+      }
+    } catch {}
+
+    if (Date.now() >= deadline) break;
+    try { await mp.waitForTimeout(500); } catch { break; }
+  }
+
+  // Whatever we are looking at, it is not an application. Report the more
+  // specific reason when the surface is recognisably a job board's own
+  // browsing page (search results, listings, company pages, the homepage).
+  const where = urlOfSurface(curWt) || urlOfSurface(mp);
+  const landed = urlOfSurface(mp);
+  const browsing = isBrowsingUrl(landed) || isBrowsingUrl(where) ||
+                   /\/(job|viewjob)\b/i.test((() => { try { return new URL(where || landed).pathname; } catch { return ""; } })());
+  return { ok: false, changed: false, where,
+           reason: browsing ? "NOT_APPLICATION_PAGE" : "NO_APPLICATION_SURFACE" };
+}
+
+// True when the page is offering to send the application. Deliberately matches
+// ANY visible submit-labelled control rather than one exact string: the dry-run
+// guard that uses this must never be fooled by a label variant into letting a
+// real application go out.
+async function submitScreenPresent(wt){
+  try {
+    return await wt.evaluate(() =>
+      [...document.querySelectorAll('button,[role="button"],input[type="submit"]')]
+        .filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 || r.height > 0; })
+        .some(b => /submit/i.test(b.innerText || b.value || ""))
+    );
+  } catch { return false; }
+}
+
 async function cleanup(mp){ try { for (const p of mp.context().pages()) if (p !== mp) await p.close().catch(() => {}); } catch {} }
 
 export async function runAutomation(cl, cfg, onLog){
@@ -3242,6 +4160,11 @@ export async function runAutomation(cl, cfg, onLog){
   _resumeCtx = buildResumeContext(_rt); // parsed once per run, reused for every question
   _jobCtx = null;
   _indeedSessionOk = false;
+  _dryRun = !!cfg.dryRun;
+  _diagnose = typeof cfg.diagnose === "function" ? cfg.diagnose : null;
+  _onStep = typeof cfg.onStep === "function" ? cfg.onStep : null;
+  _onResult = typeof cfg.onResult === "function" ? cfg.onResult : null;
+  if (_dryRun) log("[Dry run] Applications will be filled and saved as drafts, never submitted.");
 
   const st = cl.searchQuery || cl.role;
   if (!cl.name || !st || !_rp) {
@@ -3380,7 +4303,13 @@ export async function runAutomation(cl, cfg, onLog){
           catch (e) { log("x Browser relaunch failed: " + e.message + " - ending run."); break; }
         }
         log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
-        res.push(await apply(pg, jobs[i], cl, log));
+        const _t0 = Date.now();
+        const _r = await apply(pg, jobs[i], cl, log);
+        _r.durationMs = Date.now() - _t0;      // how long this application took
+        res.push(_r);
+        // Verification only: hand each result over as it completes. A long run
+        // that is interrupted must not lose everything it already did.
+        if (_onResult) await _onResult(_r).catch(() => {});
         await cleanup(pg);
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (i < jobs.length - 1) {
@@ -3518,6 +4447,7 @@ async function apply(mp, job, cl, log){
     // Capture this posting once, for answer context only (no flow change).
     _jobCtx = buildJobContext(await captureJobDescription(mp), job.title, co);
     resetAiFailures();
+    _uncertain = [];
 
     if (isSH) {
       // SimplyHired: click the real Quick Apply button and land on
@@ -3580,10 +4510,53 @@ async function apply(mp, job, cl, log){
       if (at) { await at.waitForTimeout(_speed.step); await at.waitForLoadState("domcontentloaded").catch(() => {}); }
       else await mp.waitForTimeout(_speed.step);
 
+      // Indeed often opens the apply flow in an IFRAME first
+      // (.../indeedapply/preloadresumeapply) and only hands off to a real tab a
+      // second or two later. The surface was resolved once, 3s after the Apply
+      // click, so whenever that tab was slow the engine latched onto the
+      // preload iframe - a page with no buttons and no fields - and never
+      // looked again. Every later step then saw nothing to click and the
+      // application died at step 1 with "Stuck". Re-resolve each step.
+      // The first step is generous: the application is still opening, and
+      // Indeed can render the Apply control as a "loading" stub that accepts a
+      // click before the flow exists. Later steps only need to cover a normal
+      // page transition.
+      const re = await resolveApplySurface(mp, at, wt, step === 0 ? 25000 : 8000);
+      if (re.changed) {
+        at = re.at; wt = re.wt;
+        log("  [Surface] application moved to the " + re.kind + " - following it");
+        await handleResumeDetailsPage(wt, log);
+      } else if (!re.ok) {
+        // The flow has ended or bounced out. Continuing here means driving
+        // whatever page we landed on - which is how the engine ended up filling
+        // SimplyHired's own job-search box and pressing "Search Jobs" through
+        // the Continue fallback.
+        log("  x LEFT_APPLICATION_FLOW");
+        log("    Reason: " + re.reason + " (" + hostOf(re.where) + ")");
+        r.status = "left_application_flow";
+        r.reason = re.reason;
+        if (_onStep) await _onStep({ job, result: r, step, url: re.where, surface: "none", left: true }).catch(() => {});
+        break;
+      }
+      // Verification-only: report which surface this step is being driven on.
+      if (_onStep) await _onStep({ job, result: r, step, url: urlOfSurface(wt),
+                                   surface: at ? "tab" : (wt === mp ? "main page" : "iframe") }).catch(() => {});
+
       const cur = at ? at.url() : (wt.url ? wt.url() : "");
       if (cur === lastUrl) {
         same++;
         if (same >= 3) {
+          // The page can navigate away AFTER the surface check at the top of
+          // this iteration, so confirm we are still on the application before
+          // running recovery - otherwise the recovery clicks land on a job
+          // board's search page.
+          if (!(await isApplicationSurface(wt))) {
+            log("  x LEFT_APPLICATION_FLOW");
+            log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
+            r.status = "left_application_flow";
+            r.reason = "NOT_APPLICATION_PAGE";
+            break;
+          }
           log("  ! Loop -- URL has not advanced. Attempting save/close recovery...");
           await wt.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
           const loopRecoveryButtons = ["Save Draft", "Save & Close", "Save and Close", "Save", "Close", "Exit"];
@@ -3608,6 +4581,7 @@ async function apply(mp, job, cl, log){
           logValidationFailure(log, r.company || job.company || '', 'Validation Loop',
             !loopRecovered ? 'No recovery button found'
               : (draftConfirmed ? 'Application saved for manual completion' : 'Save clicked but draft save not confirmed'), cur);
+          if (_diagnose) await _diagnose(wt, { job, result: r, where: "validation-loop" }).catch(() => {});
           r.status = "stuck_in_form";
           break;
         }
@@ -3629,6 +4603,18 @@ async function apply(mp, job, cl, log){
       await handleResumeDetailsPage(wt, log);
 
       await scrollAll(wt);
+
+      // Dry run (verification only): drive the whole application exactly as
+      // normal, but stop at the submit screen and save the draft instead of
+      // sending it. Placed BEFORE every submit path - including the Review /
+      // Continue clicks below, which use fallbackPrimary and would otherwise
+      // press the review page's primary button, which is Submit.
+      if (_dryRun && await submitScreenPresent(wt)) {
+        log("  [Dry run] Reached the submit screen - saving the draft instead of submitting.");
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'DryRun');
+        r.status = "reached_submit_dryrun";
+        break;
+      }
 
       let sub = await btn(wt, ["Submit your application", "Submit application", "Submit"]);
       if (sub) {
@@ -3770,7 +4756,21 @@ async function apply(mp, job, cl, log){
       // save the application as a draft via the EXISTING Save & Close recovery,
       // mark it for manual completion, and move straight on to the next job.
       // The user finishes these few from Indeed's Saved Applications list.
+      // A question the engine refused to guess at cannot be resolved by
+      // retrying - save the draft so a human can finish it, exactly as the AI
+      // exhaustion path does, rather than pressing Continue with it blank.
+      if (_uncertain.length) {
+        log("  ! " + _uncertain.length + " question(s) could not be answered truthfully - saving for manual completion:");
+        for (const q of _uncertain) log("      - " + q);
+        logValidationFailure(log, r.company || job.company || '', 'Form fill', 'Saved for manual completion: unanswerable question(s)', _uncertain.join(" | "));
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'Uncertain');
+        if (r.status === 'validation_saved') r.status = 'saved_for_manual_completion';
+        r.reason = "UNCERTAIN_QUESTION";
+        break;
+      }
+
       if (aiExhausted()) {
+        if (_diagnose) await _diagnose(wt, { job, result: r, where: "ai-exhausted" }).catch(() => {});
         log("  ! " + aiFailureReason() + " - stopping retries for this application.");
         logValidationFailure(log, r.company || job.company || '', 'AI', aiFailureReason(), cur);
         await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'AI');
@@ -3796,11 +4796,33 @@ async function apply(mp, job, cl, log){
 
       await scrollAll(wt);
 
+      // Second dry-run guard. Filling this page can turn it into the submit
+      // screen, so the check at the top of the iteration is not sufficient on
+      // its own - and letting a real application go out is not a mistake worth
+      // risking for one line.
+      if (_dryRun && await submitScreenPresent(wt)) {
+        log("  [Dry run] Submit screen appeared after filling - saving the draft instead of submitting.");
+        await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'DryRun');
+        r.status = "reached_submit_dryrun";
+        break;
+      }
+
       sub = await btn(wt, ["Submit your application", "Submit application", "Submit"]);
       if (sub) {
         log("  +++ SUBMITTED +++"); r.status = "submitted";
         await wt.waitForTimeout(3000); await btn(wt, ["Return to job search", "Return", "Done", "Close"]).catch(() => {});
         if (at) { await at.waitForTimeout(500); await at.close().catch(() => {}); }
+        break;
+      }
+
+      // Last line of defence before the two clicks that use fallbackPrimary.
+      // On a job board's search page the primary button is "Search Jobs", so
+      // pressing it here is how the engine wandered off into browsing.
+      if (!(await isApplicationSurface(wt))) {
+        log("  x LEFT_APPLICATION_FLOW");
+        log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
+        r.status = "left_application_flow";
+        r.reason = "NOT_APPLICATION_PAGE";
         break;
       }
 
@@ -3855,6 +4877,7 @@ async function apply(mp, job, cl, log){
         }
       }
 
+      if (_diagnose) await _diagnose(wt, { job, result: r, where: "step-limit" }).catch(() => {});
       log("  ! Stuck " + (step+1)); r.status = "stuck_in_form"; break;
     }
 
