@@ -1924,6 +1924,19 @@ const COMBO_SEL = [
 // a graduation date, a licence expiry and an availability date all became the
 // day the application ran.
 
+// Concepts the engine DERIVES from another Dashboard field, and which are
+// therefore deliberately not separate inputs. Two boxes for the same fact
+// invite contradictory data - a date of birth and an age that disagree - and
+// the derived value is always computed from the authoritative one.
+// The synchronization audit reads this, so the exclusion is declared in code
+// rather than argued in a comment.
+const PROFILE_DERIVED = {
+  age: "dateOfBirth",
+  applicantAge: "dateOfBirth",
+  birthYear: "dateOfBirth",
+  yearOfBirth: "dateOfBirth"
+};
+
 // Accepts what a person actually types into a Dashboard box - 2026-09-01,
 // 09/01/2026, Sep 1 2026, "immediately" - and returns a Date, or null.
 function parseProfileDate(v){
@@ -3078,8 +3091,12 @@ function requiredEducationRank(q){
 }
 // The level the APPLICANT has, from the profile first and the resume second.
 function applicantEducationRank(pr, resumeText){
+  // Named chain, the same shape the date resolver uses: the accepted spellings
+  // are data rather than an expression, so both a reader and the
+  // synchronization audit can see that setting any one of them is enough.
+  const EDU_FIELDS = ["education", "educationLevel", "highestEducation", "degree"];
   const fromProfile = educationRankFromText(
-    [pr && pr.education, pr && pr.educationLevel, pr && pr.highestEducation, pr && pr.degree].filter(Boolean).join(" "));
+    EDU_FIELDS.map(f => pr && pr[f]).filter(Boolean).join(" "));
   if (fromProfile != null) return fromProfile;
   const t = String(resumeText || "");
   // Only look at the education part of the resume where one is marked out, so

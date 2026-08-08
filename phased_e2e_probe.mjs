@@ -32,6 +32,28 @@ const TYPED = {
   certificationExpiration: "2027-01-31"
 };
 
+// The fields added to close the synchronization gaps. Each one changes an
+// answer the engine would otherwise refuse or default, so the test is that
+// setting them changes what Playwright does - not merely that they arrive.
+const TYPED_TEXT = {
+  education: "Bachelor's degree",
+  currentTitle: "Warehouse Associate",
+  desiredTitle: "Shift Lead",
+  state: "TX",
+  country: "United States",
+  licenses: "Forklift, OSHA 10"
+};
+const TYPED_SELECT = {
+  currentlyEmployed: "yes",
+  professionalLicense: "yes",
+  criminalHistory: "no",
+  drugUse: "no",
+  disability: "yes",
+  referred: "no",
+  canLift: "yes",
+  availabilityAllDays: "yes"
+};
+
 function waitForServer(ms) {
   const deadline = Date.now() + ms;
   return new Promise(resolve => {
@@ -90,6 +112,12 @@ function waitForServer(ms) {
     await pg.fill("#role", "Warehouse Associate").catch(() => {});
     await pg.fill("#location", "Austin, TX").catch(() => {});
     for (const [id, v] of Object.entries(TYPED)) await pg.fill("#" + id, v).catch(() => {});
+    for (const [id, v] of Object.entries(TYPED_TEXT)) {
+      const isSelect = await pg.evaluate(i => (document.getElementById(i) || {}).tagName === "SELECT", id).catch(() => false);
+      if (isSelect) await pg.selectOption("#" + id, v).catch(() => {});
+      else await pg.fill("#" + id, v).catch(() => {});
+    }
+    for (const [id, v] of Object.entries(TYPED_SELECT)) await pg.selectOption("#" + id, v).catch(() => {});
     const typedBack = await pg.evaluate(ids => {
       const o = {}; for (const id of ids) o[id] = (document.getElementById(id) || {}).value; return o;
     }, Object.keys(TYPED));
@@ -106,6 +134,8 @@ function waitForServer(ms) {
     log("  profile dates in the payload: " +
         JSON.stringify(Object.fromEntries(Object.keys(TYPED).map(k => [k, posted[k]]))));
     for (const [k, v] of Object.entries(TYPED))
+      check("posted " + k, posted[k] === v, String(posted[k]));
+    for (const [k, v] of Object.entries({ ...TYPED_TEXT, ...TYPED_SELECT }))
       check("posted " + k, posted[k] === v, String(posted[k]));
 
     // ---- 4. server.js hands the profile to the engine unchanged ----
@@ -136,6 +166,49 @@ function waitForServer(ms) {
     check("date of birth", filled.dob === "03/11/1990", filled.dob);
     check("license expiration", filled.lic === "07/04/2028", filled.lic);
     check("certification expiration", filled.cert === "01/31/2027", filled.cert);
+
+    // ---- 5b. the new fields change ANSWERS, not just arrive ----
+    // Each of these questions is one the engine refuses or defaults when the
+    // profile is silent. Setting the field must change the answer.
+    log("\n=== 5b. The new fields change what the engine answers ===");
+    const bare = { name: "T", location: "Austin, TX", usCitizen: "yes", sponsorship: "no" };
+    const ANSWER_CASES = [
+      ["Do you have a bachelor's degree?", "education", "Yes"],
+      ["Have you ever been convicted of a felony?", "criminalHistory", "No"],
+      ["Do you currently use illegal drugs?", "drugUse", "No"],
+      ["Do you hold a professional license?", "professionalLicense", "Yes"],
+      ["Are you currently employed?", "currentlyEmployed", "Yes"],
+    ];
+    // These two already have a safe default, so setting them to the same value
+    // changes nothing. The proof that the field is consulted is that the
+    // OPPOSITE value flips the answer.
+    const FLIP_CASES = [
+      ["Were you referred by a current employee?", "referred", "yes", "Yes", "No"],
+      ["Can you lift 50 lbs?", "canLift", "no", "No", "Yes"]
+    ];
+    for (const [q, field, want] of ANSWER_CASES) {
+      E.__setAnswerCtx({ resumeText: "no dates here", profile: bare });
+      const before = E.decideAnswer(q, ["Yes", "No"], bare);
+      E.__setAnswerCtx({ resumeText: "no dates here", profile: clientProfile });
+      const after = E.decideAnswer(q, ["Yes", "No"], clientProfile);
+      const lbl = a => a === "__UNCERTAIN__" ? "REFUSE" : (a === "__AI__" ? "ask-AI" : String(a));
+      log("  " + lbl(before).padEnd(9) + " -> " + lbl(after).padEnd(7) + q);
+      check("   profile." + field + " decides it", after === want, lbl(after));
+      check("   and it differed without the field", before !== after, lbl(before) + " -> " + lbl(after));
+    }
+    for (const [q, field, setTo, want, dflt] of FLIP_CASES) {
+      const flipped = { ...clientProfile, [field]: setTo };
+      E.__setAnswerCtx({ resumeText: "no dates here", profile: flipped });
+      const after = E.decideAnswer(q, ["Yes", "No"], flipped);
+      log("  default " + dflt.padEnd(4) + " -> " + String(after).padEnd(5) + " when profile." + field + "=" + setTo + "   " + q);
+      check("   profile." + field + " overrides the default", after === want, String(after));
+      check("   and the default differs", dflt !== want);
+    }
+
+    // Disability is answered from the profile, and the applicant states yes.
+    E.__setAnswerCtx({ resumeText: "x", profile: clientProfile });
+    check("profile.disability is used",
+          E.decideAnswer("Voluntary Self-Identification of Disability", ["Yes", "No"], clientProfile) === "Yes");
 
     // ---- 6. edit the Dashboard, and the fill changes ----
     log("\n=== 6. Edit the Dashboard -> Playwright types something different ===");

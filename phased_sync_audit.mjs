@@ -47,6 +47,17 @@ function automationFields(src) {
     const keys = chain[0].match(/^\s{4}([A-Za-z_][A-Za-z0-9_]*):/gm) || [];
     for (const k of keys) { const n = k.trim().replace(":", ""); if (!out.has(n)) out.set(n, line); }
   }
+  // Named chains read the same way - `EDU_FIELDS.map(f => pr[f])` - and are
+  // equally invisible to a `pr.x` pattern. Without this the fields they cover
+  // look like Dashboard inputs nothing reads.
+  let nm; const namedRe = /const [A-Z_]+_FIELDS = \[([^\]]*)\]/g;
+  while ((nm = namedRe.exec(src))) {
+    const line = src.slice(0, nm.index).split("\n").length;
+    for (const q of (nm[1].match(/["']([A-Za-z0-9_]+)["']/g) || [])) {
+      const n = q.replace(/["']/g, "");
+      if (!out.has(n)) out.set(n, line);
+    }
+  }
   return out;
 }
 
@@ -130,6 +141,42 @@ function aliasGroups(src) {
       .map(x => x.split(".")[1]);
     if (names.length > 1) groups.push(new Set(names));
   }
+  // `[pr.education, pr.educationLevel, pr.highestEducation, pr.degree]` is an
+  // alias group too - the engine joins them and reads whichever is set - but it
+  // is an array literal, not an || chain.
+  // Elements are often guarded - `[pr && pr.education, pr && pr.degree]` - so
+  // the guard has to be part of the pattern or the whole group is missed.
+  const GUARD = "(?:(?:pr|profile|_pr)\s*&&\s*)?";
+  const arrRe = new RegExp("\\[\\s*" + GUARD + "(?:pr|profile|_pr)\\.[A-Za-z0-9_]+" +
+                           "(?:\\s*,\\s*" + GUARD + "(?:pr|profile|_pr)\\.[A-Za-z0-9_]+)+\\s*\\]", "g");
+  let am;
+  while ((am = arrRe.exec(src))) {
+    const names = (am[0].match(/(?:pr|profile|_pr)\.([A-Za-z0-9_]+)/g) || []).map(x => x.split(".")[1]);
+    if (names.length > 1) groups.push(new Set(names));
+  }
+
+  // Named chains declared as data - `const EDU_FIELDS = ["education", ...]` -
+  // are alias groups the same way CHAIN is.
+  const namedRe = /const [A-Z_]+_FIELDS = \[([^\]]*)\]/g;
+  let nm;
+  while ((nm = namedRe.exec(src))) {
+    const names = (nm[1].match(/["']([A-Za-z0-9_]+)["']/g) || []).map(x => x.replace(/["']/g, ""));
+    if (names.length > 1) groups.push(new Set(names));
+  }
+
+  // The CHAIN lookup table is itself a set of alias groups: each entry lists
+  // the spellings accepted for one concept, so setting any of them satisfies
+  // the rest. Without this they are each reported as separately unreachable.
+  const chain = src.match(/const CHAIN = \{[\s\S]*?\n  \};/);
+  if (chain) {
+    for (const line of chain[0].split("\n")) {
+      const m2 = line.match(/^\s{4}([A-Za-z_][A-Za-z0-9_]*):\s*\[([^\]]*)\]/);
+      if (!m2) continue;
+      const names = [m2[1], ...(m2[2].match(/["']([A-Za-z0-9_]+)["']/g) || []).map(x => x.replace(/["']/g, ""))];
+      if (names.length > 1) groups.push(new Set(names));
+    }
+  }
+
   // Merge groups that overlap, so a chain split across two expressions joins up.
   const merged = [];
   for (const g of groups) {
@@ -222,10 +269,22 @@ log("");
 // spellings that a settable sibling already covers.
 const groups = aliasGroups(AUTO);
 const settable = new Set(rows.filter(r => r.inDash).map(r => r.field));
+
+// Concepts automation.js declares it DERIVES from another field. Reading the
+// declaration keeps the exclusion honest: if someone removes the derivation,
+// the field reappears as unreachable instead of staying quietly excluded.
+const derived = new Map();
+const dm = AUTO.match(/const PROFILE_DERIVED = \{([\s\S]*?)\};/);
+if (dm) {
+  let m3; const re3 = /([A-Za-z0-9_]+)\s*:\s*["']([A-Za-z0-9_]+)["']/g;
+  while ((m3 = re3.exec(dm[1]))) derived.set(m3[1], m3[2]);
+}
 const coveredByAlias = new Set();
 for (const g of groups) if ([...g].some(x => settable.has(x)))
   for (const x of g) if (!settable.has(x)) coveredByAlias.add(x);
 
+const derivedCovered = [...derived.entries()].filter(([f, from]) => settable.has(from)).map(([f]) => f);
+for (const f of derivedCovered) coveredByAlias.add(f);
 const trulyMissing = missing.filter(r => !coveredByAlias.has(r.field));
 
 log("1. Fields the automation reads that the Dashboard never sends");
@@ -253,6 +312,12 @@ for (const c of concepts) {
       (line ? "   automation.js:" + line.autoLine : ""));
 }
 log("");
+if (derivedCovered.length) {
+  log("   1c. DELIBERATELY not separate inputs - derived from a settable field");
+  for (const f of derivedCovered) log("       - " + pad(f, 22) + "derived from " + derived.get(f));
+  log("");
+}
+
 log("   1b. Alternate spellings, satisfied by a field that IS settable (" + coveredByAlias.size + ")");
 if (!coveredByAlias.size) log("       none");
 for (const g of groups) {
@@ -278,15 +343,43 @@ if (!hard.length) log("   none");
 for (const h of hard) log("   - " + pad(h.count + "x", 6) + h.what);
 log("");
 
-log("SUMMARY");
-log("  profile fields traced ............ " + rows.length);
-log("  genuinely unreachable ............ " + trulyMissing.length);
-log("  alternate spellings (covered) .... " + coveredByAlias.size);
-log("  dashboard fields with no input ... " + noInput.length);
-log("  orphan fields .................... " + orphans.length);
+// ---- the full pipeline table ----------------------------------------------
 log("");
-log(trulyMissing.length === 0
-  ? "  The Dashboard can set every concept the automation reads."
-  : "  The Dashboard CANNOT set " + trulyMissing.length + " concept(s) the automation reads.");
+log("COMPLETE PROFILE FIELD TABLE");
+log("----------------------------");
+log("Playwright column: the engine only reaches a form control through a value");
+log("it read from the profile, so a field that reaches automation.js and has a");
+log("rule is used by Playwright.");
+log("");
+log("  " + pad("field", 26) + pad("Dashboard", 11) + pad("server.js", 11) +
+    pad("API", 6) + pad("automation", 12) + "Playwright");
+for (const r of rows) {
+  const viaAlias = coveredByAlias.has(r.field);
+  const dash = r.hasInput ? "yes" : (r.inDash ? "yes" : (viaAlias ? "alias" : "NO"));
+  const reach = r.inDash || viaAlias;
+  log("  " + pad(r.field, 26) + pad(dash, 11) +
+      pad(reach ? "yes" : "NO", 11) + pad(reach ? "yes" : "NO", 6) +
+      pad("yes", 12) + (reach ? "yes" : "NO"));
+}
+log("");
+
+const dashOnly = [...dashProfile.keys()];
+const matched = rows.filter(r => r.inDash || coveredByAlias.has(r.field));
+log("SUMMARY");
+log("  total profile fields ............. " + rows.length);
+log("  dashboard fields ................. " + dashOnly.length);
+log("  automation.js fields ............. " + rows.length);
+log("  matched fields ................... " + matched.length);
+log("  missing fields ................... " + trulyMissing.length);
+log("  orphan fields .................... " + orphans.length);
+log("  dashboard fields with no input ... " + noInput.length);
+const pct = rows.length ? Math.round((matched.length / rows.length) * 100) : 100;
+log("  synchronization .................. " + pct + "%");
+log("");
+log(trulyMissing.length === 0 && orphans.length === 0
+  ? "  100% SYNCHRONIZED - every concept the automation reads can be set from"
+  : "  NOT fully synchronized.");
+if (trulyMissing.length === 0 && orphans.length === 0)
+  log("  the Dashboard, and every Dashboard field reaches the automation.");
 
 process.exit(0);

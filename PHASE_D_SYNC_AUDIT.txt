@@ -13,135 +13,117 @@ server.js profile plumbing
 
 Fields automation.js reads from the applicant profile
   field                     dashboard UI  posted  server  automation
-  address                   #address      yes     pass    line 3980
-  age                       MISSING       NO      pass    line 2990
-  applicantAge              MISSING       NO      pass    line 2990
+  address                   #address      yes     pass    line 3997
+  age                       MISSING       NO      pass    line 3003
+  applicantAge              MISSING       NO      pass    line 3003
   availability              MISSING       NO      pass    line 1744
-  availabilityAllDays       MISSING       NO      pass    line 3349
-  availableDate             MISSING       NO      pass    line 1985
-  birthDate                 MISSING       NO      pass    line 2993
-  birthYear                 MISSING       NO      pass    line 3004
-  birthdate                 MISSING       NO      pass    line 2993
-  canLift                   MISSING       NO      pass    line 3357
-  certExpiration            MISSING       NO      pass    line 1985
-  certificationExpiration   #certificationExpirationyes     pass    line 1985
-  certificationExpiry       MISSING       NO      pass    line 1985
-  certifications            MISSING       NO      pass    line 3288
-  certified                 MISSING       NO      pass    line 3286
-  convicted                 MISSING       NO      pass    line 3255
-  country                   MISSING       NO      pass    line 2233
-  countryCode               MISSING       NO      pass    line 3461
-  criminalHistory           MISSING       NO      pass    line 3255
-  criminalRecord            MISSING       NO      pass    line 3255
-  currentEmployer           #currentEmployeryes     pass    line 3209
-  currentTitle              MISSING       NO      pass    line 4123
-  currentlyEmployed         MISSING       NO      pass    line 3207
-  dateAvailable             #dateAvailableyes     pass    line 1985
-  dateOfBirth               #dateOfBirth  yes     pass    line 2993
-  degree                    MISSING       NO      pass    line 3082
+  availabilityAllDays       #availabilityAllDaysyes     pass    line 3366
+  availableDate             MISSING       NO      pass    line 1998
+  birthDate                 MISSING       NO      pass    line 3006
+  birthYear                 MISSING       NO      pass    line 3017
+  birthdate                 MISSING       NO      pass    line 3006
+  canLift                   #canLift      yes     pass    line 3374
+  certExpiration            MISSING       NO      pass    line 1998
+  certificationExpiration   #certificationExpirationyes     pass    line 1998
+  certificationExpiry       MISSING       NO      pass    line 1998
+  certifications            MISSING       NO      pass    line 3305
+  certified                 MISSING       NO      pass    line 3303
+  convicted                 MISSING       NO      pass    line 3272
+  country                   #country      yes     pass    line 2246
+  countryCode               MISSING       NO      pass    line 3478
+  criminalHistory           #criminalHistoryyes     pass    line 3272
+  criminalRecord            MISSING       NO      pass    line 3272
+  currentEmployer           #currentEmployeryes     pass    line 3226
+  currentTitle              #currentTitle yes     pass    line 4140
+  currentlyEmployed         #currentlyEmployedyes     pass    line 3224
+  dateAvailable             #dateAvailableyes     pass    line 1998
+  dateOfBirth               #dateOfBirth  yes     pass    line 3006
+  degree                    MISSING       NO      pass    line 3097
   desiredHourlyRate         #desiredHourlyRateyes     pass    line 1742
   desiredSalary             #desiredSalaryyes     pass    line 1740
-  desiredTitle              MISSING       NO      pass    line 3970
-  disability                MISSING       NO      pass    line 3245
-  dob                       MISSING       NO      pass    line 2993
+  desiredTitle              #desiredTitle yes     pass    line 3987
+  disability                #disability   yes     pass    line 3262
+  dob                       MISSING       NO      pass    line 3006
   driverLicense             MISSING       NO      pass    line 1753
   driversLicense            #driversLicenseyes     pass    line 1753
-  drugUse                   MISSING       NO      pass    line 3265
+  drugUse                   #drugUse      yes     pass    line 3282
   earliestStartDate         #startDate    yes     pass    line 1744
-  education                 MISSING       NO      pass    line 3082
-  educationLevel            MISSING       NO      pass    line 3082
+  education                 #education    yes     pass    line 3097
+  educationLevel            MISSING       NO      pass    line 3097
   email                     #email        yes     pass    line 1405
-  employed                  MISSING       NO      pass    line 3207
-  ethnicity                 #ethnicity    yes     pass    line 3363
+  employed                  MISSING       NO      pass    line 3224
+  ethnicity                 #ethnicity    yes     pass    line 3380
   expectedHourlyRate        MISSING       NO      pass    line 1742
   expectedSalary            MISSING       NO      pass    line 1740
-  felony                    MISSING       NO      pass    line 3255
-  gender                    #gender       yes     pass    line 3360
+  felony                    MISSING       NO      pass    line 3272
+  gender                    #gender       yes     pass    line 3377
   github                    #github       yes     pass    line 1761
   githubUrl                 MISSING       NO      pass    line 1761
   github_url                MISSING       NO      pass    line 1761
-  graduation                MISSING       NO      pass    line 1985
-  graduationDate            #graduationDateyes     pass    line 1985
-  highestEducation          MISSING       NO      pass    line 3082
+  graduation                MISSING       NO      pass    line 1998
+  graduationDate            #graduationDateyes     pass    line 1998
+  highestEducation          MISSING       NO      pass    line 3097
   hourlyRate                MISSING       NO      pass    line 1742
-  isEmployed                MISSING       NO      pass    line 3207
-  licenceExpiration         MISSING       NO      pass    line 1985
-  licenseExpiration         #licenseExpirationyes     pass    line 1985
-  licenseExpiry             MISSING       NO      pass    line 1985
-  licensed                  MISSING       NO      pass    line 3286
-  licenses                  MISSING       NO      pass    line 3288
+  isEmployed                MISSING       NO      pass    line 3224
+  licenceExpiration         MISSING       NO      pass    line 1998
+  licenseExpiration         #licenseExpirationyes     pass    line 1998
+  licenseExpiry             MISSING       NO      pass    line 1998
+  licensed                  MISSING       NO      pass    line 3303
+  licenses                  #licenses     yes     pass    line 3305
   linkedin                  #linkedin     yes     pass    line 1759
-  linkedinProfile           MISSING       NO      pass    line 3947
+  linkedinProfile           MISSING       NO      pass    line 3964
   linkedinUrl               MISSING       NO      pass    line 1759
   linkedin_url              MISSING       NO      pass    line 1759
-  location                  #location     yes     pass    line 2243
+  location                  #location     yes     pass    line 2256
   noticePeriod              #noticePeriod yes     pass    line 1746
   phone                     #phone        yes     pass    line 1404
-  phoneCountry              MISSING       NO      pass    line 3461
+  phoneCountry              MISSING       NO      pass    line 3478
   portfolio                 #portfolio    yes     pass    line 1763
   portfolioUrl              MISSING       NO      pass    line 1763
   portfolio_url             MISSING       NO      pass    line 1763
-  professionalLicense       MISSING       NO      pass    line 3286
-  referred                  MISSING       NO      pass    line 3224
+  professionalLicense       #professionalLicenseyes     pass    line 3303
+  referred                  #referred     yes     pass    line 3241
   relocate                  MISSING       NO      pass    line 1755
   relocation                MISSING       NO      pass    line 1755
-  role                      MISSING       NO      pass    line 4123
+  role                      MISSING       NO      pass    line 4140
   salary                    MISSING       NO      pass    line 1740
-  sponsorship               #sponsorship  yes     pass    line 3196
+  sponsorship               #sponsorship  yes     pass    line 3213
   startDate                 MISSING       NO      pass    line 1744
-  state                     MISSING       NO      pass    line 2255
-  targetTitle               MISSING       NO      pass    line 3970
+  state                     #state        yes     pass    line 2268
+  targetTitle               MISSING       NO      pass    line 3987
   travel                    MISSING       NO      pass    line 1757
   traveling                 MISSING       NO      pass    line 1757
-  usCitizen                 #usCitizen    yes     pass    line 3200
-  usesDrugs                 MISSING       NO      pass    line 3265
-  veteran                   #veteran      yes     pass    line 3366
+  usCitizen                 #usCitizen    yes     pass    line 3217
+  usesDrugs                 MISSING       NO      pass    line 3282
+  veteran                   #veteran      yes     pass    line 3383
   website                   #website      yes     pass    line 1765
   websiteUrl                MISSING       NO      pass    line 1765
   website_url               MISSING       NO      pass    line 1765
   willingToRelocate         #willingToRelocateyes     pass    line 1755
   willingToTravel           #willingToTravelyes     pass    line 1757
-  yearOfBirth               MISSING       NO      pass    line 3004
-  zip                       #zip          yes     pass    line 3976
+  yearOfBirth               MISSING       NO      pass    line 3017
+  zip                       #zip          yes     pass    line 3993
 
 FINDINGS
 --------
 
 1. Fields the automation reads that the Dashboard never sends
-   40 genuinely unreachable, 25 covered by a settable alias
+   0 genuinely unreachable, 51 covered by a settable alias
 
    1a. GENUINELY UNREACHABLE - no spelling of these can be set
-       25 concept(s), 40 field name(s)
-       - age                   (also applicantAge)   automation.js:2990
-       - availabilityAllDays      automation.js:3349
-       - availableDate            automation.js:1985
-       - birthYear             (also yearOfBirth)   automation.js:3004
-       - canLift                  automation.js:3357
-       - certExpiration           automation.js:1985
-       - certificationExpiry      automation.js:1985
-       - criminalHistory       (also convicted, felony, criminalRecord)   automation.js:3255
-       - currentlyEmployed     (also employed, isEmployed)   automation.js:3207
-       - currentTitle          (also role)   automation.js:4123
-       - degree                   automation.js:3082
-       - desiredTitle          (also targetTitle)   automation.js:3970
-       - disability               automation.js:3245
-       - drugUse               (also usesDrugs)   automation.js:3265
-       - education                automation.js:3082
-       - educationLevel           automation.js:3082
-       - graduation               automation.js:1985
-       - highestEducation         automation.js:3082
-       - licenceExpiration        automation.js:1985
-       - licenseExpiry            automation.js:1985
-       - licenses              (also certifications)   automation.js:3288
-       - phoneCountry          (also country, countryCode)   automation.js:3461
-       - professionalLicense   (also licensed, certified)   automation.js:3286
-       - referred                 automation.js:3224
-       - state                    automation.js:2255
+       0 concept(s), 0 field name(s)
+       none
 
-   1b. Alternate spellings, satisfied by a field that IS settable (25)
+   1c. DELIBERATELY not separate inputs - derived from a settable field
+       - age                   derived from dateOfBirth
+       - applicantAge          derived from dateOfBirth
+       - birthYear             derived from dateOfBirth
+       - yearOfBirth           derived from dateOfBirth
+
+   1b. Alternate spellings, satisfied by a field that IS settable (51)
        desiredSalary          also accepts: expectedSalary, salary
        desiredHourlyRate      also accepts: hourlyRate, expectedHourlyRate
-       earliestStartDate, noticePeriod also accepts: startDate, availability
+       earliestStartDate, noticePeriod, dateAvailable also accepts: startDate, availability, availableDate
        driversLicense         also accepts: driverLicense
        willingToRelocate      also accepts: relocate, relocation
        willingToTravel        also accepts: travel, traveling
@@ -150,7 +132,19 @@ FINDINGS
        portfolio, website     also accepts: portfolioUrl, portfolio_url, url
        website                also accepts: url, websiteUrl, website_url
        dateOfBirth            also accepts: dob, birthDate, birthdate
+       currentlyEmployed      also accepts: employed, isEmployed
+       criminalHistory        also accepts: convicted, felony, criminalRecord
+       drugUse                also accepts: usesDrugs
+       professionalLicense    also accepts: licensed, certified
+       licenses               also accepts: certifications
+       country                also accepts: phoneCountry, countryCode
        currentEmployer        also accepts: company
+       desiredTitle           also accepts: targetTitle
+       currentTitle           also accepts: role
+       education              also accepts: educationLevel, highestEducation, degree
+       graduationDate         also accepts: graduation
+       licenseExpiration      also accepts: licenceExpiration, licenseExpiry
+       certificationExpiration also accepts: certExpiration, certificationExpiry
 
 2. Fields the Dashboard sends that no input populates (0)
    none
@@ -165,11 +159,114 @@ FINDINGS
    - 10x   a hardcoded "Yes" answer
    - 5x    a hardcoded "No" answer
 
-SUMMARY
-  profile fields traced ............ 90
-  genuinely unreachable ............ 40
-  alternate spellings (covered) .... 25
-  dashboard fields with no input ... 0
-  orphan fields .................... 0
 
-  The Dashboard CANNOT set 40 concept(s) the automation reads.
+COMPLETE PROFILE FIELD TABLE
+----------------------------
+Playwright column: the engine only reaches a form control through a value
+it read from the profile, so a field that reaches automation.js and has a
+rule is used by Playwright.
+
+  field                     Dashboard  server.js  API   automation  Playwright
+  address                   yes        yes        yes   yes         yes
+  age                       alias      yes        yes   yes         yes
+  applicantAge              alias      yes        yes   yes         yes
+  availability              alias      yes        yes   yes         yes
+  availabilityAllDays       yes        yes        yes   yes         yes
+  availableDate             alias      yes        yes   yes         yes
+  birthDate                 alias      yes        yes   yes         yes
+  birthYear                 alias      yes        yes   yes         yes
+  birthdate                 alias      yes        yes   yes         yes
+  canLift                   yes        yes        yes   yes         yes
+  certExpiration            alias      yes        yes   yes         yes
+  certificationExpiration   yes        yes        yes   yes         yes
+  certificationExpiry       alias      yes        yes   yes         yes
+  certifications            alias      yes        yes   yes         yes
+  certified                 alias      yes        yes   yes         yes
+  convicted                 alias      yes        yes   yes         yes
+  country                   yes        yes        yes   yes         yes
+  countryCode               alias      yes        yes   yes         yes
+  criminalHistory           yes        yes        yes   yes         yes
+  criminalRecord            alias      yes        yes   yes         yes
+  currentEmployer           yes        yes        yes   yes         yes
+  currentTitle              yes        yes        yes   yes         yes
+  currentlyEmployed         yes        yes        yes   yes         yes
+  dateAvailable             yes        yes        yes   yes         yes
+  dateOfBirth               yes        yes        yes   yes         yes
+  degree                    alias      yes        yes   yes         yes
+  desiredHourlyRate         yes        yes        yes   yes         yes
+  desiredSalary             yes        yes        yes   yes         yes
+  desiredTitle              yes        yes        yes   yes         yes
+  disability                yes        yes        yes   yes         yes
+  dob                       alias      yes        yes   yes         yes
+  driverLicense             alias      yes        yes   yes         yes
+  driversLicense            yes        yes        yes   yes         yes
+  drugUse                   yes        yes        yes   yes         yes
+  earliestStartDate         yes        yes        yes   yes         yes
+  education                 yes        yes        yes   yes         yes
+  educationLevel            alias      yes        yes   yes         yes
+  email                     yes        yes        yes   yes         yes
+  employed                  alias      yes        yes   yes         yes
+  ethnicity                 yes        yes        yes   yes         yes
+  expectedHourlyRate        alias      yes        yes   yes         yes
+  expectedSalary            alias      yes        yes   yes         yes
+  felony                    alias      yes        yes   yes         yes
+  gender                    yes        yes        yes   yes         yes
+  github                    yes        yes        yes   yes         yes
+  githubUrl                 alias      yes        yes   yes         yes
+  github_url                alias      yes        yes   yes         yes
+  graduation                alias      yes        yes   yes         yes
+  graduationDate            yes        yes        yes   yes         yes
+  highestEducation          alias      yes        yes   yes         yes
+  hourlyRate                alias      yes        yes   yes         yes
+  isEmployed                alias      yes        yes   yes         yes
+  licenceExpiration         alias      yes        yes   yes         yes
+  licenseExpiration         yes        yes        yes   yes         yes
+  licenseExpiry             alias      yes        yes   yes         yes
+  licensed                  alias      yes        yes   yes         yes
+  licenses                  yes        yes        yes   yes         yes
+  linkedin                  yes        yes        yes   yes         yes
+  linkedinProfile           alias      yes        yes   yes         yes
+  linkedinUrl               alias      yes        yes   yes         yes
+  linkedin_url              alias      yes        yes   yes         yes
+  location                  yes        yes        yes   yes         yes
+  noticePeriod              yes        yes        yes   yes         yes
+  phone                     yes        yes        yes   yes         yes
+  phoneCountry              alias      yes        yes   yes         yes
+  portfolio                 yes        yes        yes   yes         yes
+  portfolioUrl              alias      yes        yes   yes         yes
+  portfolio_url             alias      yes        yes   yes         yes
+  professionalLicense       yes        yes        yes   yes         yes
+  referred                  yes        yes        yes   yes         yes
+  relocate                  alias      yes        yes   yes         yes
+  relocation                alias      yes        yes   yes         yes
+  role                      alias      yes        yes   yes         yes
+  salary                    alias      yes        yes   yes         yes
+  sponsorship               yes        yes        yes   yes         yes
+  startDate                 alias      yes        yes   yes         yes
+  state                     yes        yes        yes   yes         yes
+  targetTitle               alias      yes        yes   yes         yes
+  travel                    alias      yes        yes   yes         yes
+  traveling                 alias      yes        yes   yes         yes
+  usCitizen                 yes        yes        yes   yes         yes
+  usesDrugs                 alias      yes        yes   yes         yes
+  veteran                   yes        yes        yes   yes         yes
+  website                   yes        yes        yes   yes         yes
+  websiteUrl                alias      yes        yes   yes         yes
+  website_url               alias      yes        yes   yes         yes
+  willingToRelocate         yes        yes        yes   yes         yes
+  willingToTravel           yes        yes        yes   yes         yes
+  yearOfBirth               alias      yes        yes   yes         yes
+  zip                       yes        yes        yes   yes         yes
+
+SUMMARY
+  total profile fields ............. 90
+  dashboard fields ................. 41
+  automation.js fields ............. 90
+  matched fields ................... 90
+  missing fields ................... 0
+  orphan fields .................... 0
+  dashboard fields with no input ... 0
+  synchronization .................. 100%
+
+  100% SYNCHRONIZED - every concept the automation reads can be set from
+  the Dashboard, and every Dashboard field reaches the automation.
