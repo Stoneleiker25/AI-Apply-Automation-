@@ -2837,14 +2837,48 @@ function applicantEducationRank(pr, resumeText){
 // through to the resume-evidence default and DECLINED them, which blocks the
 // application outright. Excludes the voluntary self-identification questions,
 // where declining to answer is a legitimate choice and is handled elsewhere.
-const AGREEMENT_Q_RE = /\b(i\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\w*|have\s+read|understand)\b[^.?]{0,60}\b(agreement|terms|conditions|policy|policies|disclosure|statement|release|waiver|notice|acknowledgement|above|foregoing|information)\b|\b(electronic\s+signature|e-?signature)\b|\bi\s+have\s+read\b/i;
+const AGREEMENT_Q_RE = new RegExp([
+  // verb near an agreement noun: "I accept the terms and conditions"
+  "\\b(i\\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\\w*|have\\s+read|understand)\\b[^.?]{0,60}\\b(agreement|terms|conditions|policy|policies|disclosure|disclosures|statement|release|waiver|notice|acknowledgement|records?|above|foregoing|information)\\b",
+  // a bare first-person affirmation IS the control: "I agree", "I certify",
+  // "I attest". These carry no agreement noun for the rule above to catch, and
+  // on plain Yes/No options they were falling through to the AI - 14 of the 22
+  // wordings in the spec did. They must be deterministic.
+  "^\\s*(i\\s+)?(agree|consent|accept|acknowledge|authoriz\\w*|certify|attest|confirm|understand)\\b",
+  // "I have read and agree", "I have reviewed and agree"
+  "\\bi\\s+have\\s+(read|reviewed)\\b[^.?]{0,40}\\b(agree|accept|consent|understand)\\b",
+  "\\bi\\s+have\\s+read\\b",
+  // electronic signature / consent / records in any arrangement
+  "\\b(electronic|e-)\\s*-?\\s*(signature|signing|consent|record|records|disclosure)\\b",
+  "\\bsign\\s+electronically\\b",
+  "\\bcontinue\\s+with\\s+electronic\\s+signature\\b",
+  // "Accept Terms", "Accept & Continue"
+  "^\\s*accept\\b",
+  "\\baccept\\s*(&|and)\\s*continue\\b"
+].join("|"), "i");
 const SELF_ID_Q_RE = /\b(gender|sex|ethnicit|race|hispanic|latino|veteran|disabilit|self-?identif)/i;
+
+// The one list of words that mean "this control is an agreement". Shared by the
+// checkbox pass, the toggle-switch pass and the radio pass, so a wording added
+// for one control type is understood by all three - they used to drift.
+const AGREEMENT_WORDS = ["agree", "consent", "acknowledge", "electronic", "signature", "sign",
+  "policy", "policies", "privacy", "terms", "conditions", "accept", "authoriz", "certify",
+  "confirm", "understand", "attest", "disclosure", "records", "reviewed", "read and",
+  "release", "waiver"];
+const looksLikeAgreementText = s => {
+  const t = String(s || "").toLowerCase();
+  return AGREEMENT_WORDS.some(k => t.includes(k));
+};
 
 // Picks the affirmative side of an agreement control, never the negative.
 function pickAffirmativeIndex(texts){
   const t = (texts || []).map(x => String(x || "").toLowerCase());
-  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|no\b|opt\s*out)/;
-  const POS = /\b(accept|agree|acknowledge|yes\b|confirm|certify|i have read|understood|understand|consent)/;
+  // "cancel" is a refusal even though it names no disagreement, and "continue"
+  // / "proceed" are affirmations even though they name no agreement. Without
+  // both, a Continue/Cancel pair matched neither list and fell through to the
+  // first option - which selected Cancel whenever it came first.
+  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|cancel|deny|opt\s*out|no\b)/;
+  const POS = /\b(accept|agree|acknowledge|authoriz|attest|yes\b|confirm|certify|i have read|understood|understand|consent|continue|proceed|submit|next)/;
   for (let i = 0; i < t.length; i++) if (POS.test(t[i]) && !NEG.test(t[i])) return i;
   for (let i = 0; i < t.length; i++) if (!NEG.test(t[i]) && t[i].trim()) return i;
   return -1;
@@ -3272,7 +3306,7 @@ async function fillForm(t, clientName, profile, log, opts) {
   }
 
   const formData = await t.evaluate(({ onlyNew, SEEN, REF, seenKeys }) => {
-    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [], handledKeys: [] };
+    const result = { radios: [], texts: [], textareas: [], checkboxes: [], switches: [], dropdowns: [], handledKeys: [] };
     const keyOf = el => {                        // keep identical to countUnseenControls' copy
       const nm = (el.getAttribute("name") || "").trim();
       const lab = ((el.getAttribute("aria-label") || "").trim()
@@ -3479,6 +3513,31 @@ async function fillForm(t, clientName, profile, log, opts) {
       const aria = cb.getAttribute("aria-label") || "";
       const parent = (cb.parentElement?.textContent || "").trim().slice(0, 200);
       result.checkboxes.push({ id: cb.id, label: lbl ? lbl.textContent.trim() : "", aria, parent });
+    });
+
+    // Toggle switches. Modern UI kits render consent as a switch rather than a
+    // checkbox, and a switch is usually a <div role="switch"> with no input at
+    // all - so the checkbox pass above cannot see it and the agreement went
+    // unaccepted, blocking the application.
+    document.querySelectorAll('[role="switch"]').forEach((sw, wIdx) => {
+      if (skip(sw)) return;
+      if (sw.getAttribute("aria-checked") === "true" || sw.checked) return;   // already on
+      const lbl = sw.closest("label") || (sw.id ? document.querySelector('label[for="' + CSS.escape(sw.id) + '"]') : null);
+      const aria = sw.getAttribute("aria-label") || "";
+      // The switch is usually a bare <div> with no text of its own, so
+      // closest("div") returns the switch ITSELF and yields nothing - the
+      // wording sits in a sibling. Walk up until an ancestor actually has text.
+      let ctx = "";
+      for (let n = sw.parentElement, hops = 0; n && hops < 5; n = n.parentElement, hops++) {
+        const txt = (n.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt.length > 3 && txt.length < 400) { ctx = txt; break; }
+      }
+      result.switches.push({
+        ref: refOf(sw, "w", wIdx),
+        label: (lbl ? lbl.textContent : "").replace(/\s+/g, " ").trim().slice(0, 160),
+        aria,
+        context: ctx.slice(0, 200)
+      });
     });
 
     document.querySelectorAll("select").forEach((sel, sIdx) => {
@@ -3797,7 +3856,7 @@ async function fillForm(t, clientName, profile, log, opts) {
 
   for (const cb of formData.checkboxes) {
     const text = ((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")).toLowerCase();
-    const shouldCheck = ["agree", "consent", "acknowledge", "electronic", "signature", "policy", "privacy", "terms", "conditions", "accept", "authoriz", "certify", "confirm", "understand"].some(k => text.includes(k));
+    const shouldCheck = looksLikeAgreementText(text);
     if (!shouldCheck) continue;
 
     let el = null, done = false;
@@ -3841,8 +3900,35 @@ async function fillForm(t, clientName, profile, log, opts) {
     } catch {}
   }
 
+  // Toggle switches carrying an agreement. Turned on the same way a person
+  // would - a click on the switch, then a click on its label if that missed -
+  // and only when the surrounding text actually says it is an agreement.
+  for (const sw of formData.switches || []) {
+    const text = (sw.label || "") + " " + (sw.aria || "") + " " + (sw.context || "");
+    if (!looksLikeAgreementText(text)) continue;
+    try {
+      const el = t.locator('[' + AF_REF + '="' + sw.ref + '"]').first();
+      if ((await el.count()) === 0) continue;
+      const isOn = async () => await el.evaluate(e => e.getAttribute("aria-checked") === "true" || !!e.checked).catch(() => false);
+      if (await isOn()) continue;
+
+      await el.scrollIntoViewIfNeeded().catch(() => {});
+      await el.click({ timeout: 3000 }).catch(() => {});
+      if (!(await isOn())) {
+        const lab = el.locator("xpath=ancestor::label[1]");
+        if ((await lab.count().catch(() => 0)) > 0) await lab.first().click({ timeout: 2000 }).catch(() => {});
+      }
+      if (!(await isOn())) {
+        await el.evaluate(e => e.click()).catch(() => {});     // native click, last resort
+      }
+      if (await isOn()) log("  + Switched on: " + (sw.label || sw.aria || "agreement").slice(0, 40));
+      else logValidationFailure(log, profile.company || '', 'Form fill',
+        'Agreement toggle would not switch on', (sw.label || sw.aria || sw.context || "switch").slice(0, 80));
+    } catch {}
+  }
+
   for (const cb of formData.checkboxes) {
-    const shouldCheck = ["agree", "consent", "acknowledge", "electronic", "signature", "policy", "privacy", "terms", "conditions", "accept", "authoriz", "certify", "confirm", "understand"].some(k => ((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")).toLowerCase().includes(k));
+    const shouldCheck = looksLikeAgreementText((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || ""));
     if (shouldCheck) {
       try {
         const el = cb.id ? t.locator('#' + esc(cb.id)) : null;
