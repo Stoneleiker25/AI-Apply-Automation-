@@ -81,6 +81,24 @@ const SNAP = `(() => {
           /stone/i.test(s.signature) && /leiker/i.test(s.signature), JSON.stringify(s.signature));
     check("date field filled", !!s.date && s.date.trim().length > 0, JSON.stringify(s.date));
     check("an optional marketing opt-in is NOT ticked", s.spam === false, String(s.spam));
+
+    // Found on a live SimplyHired -> SmartApply form: "I consent / I do not
+    // consent" was answered "I do not consent". The question carried no
+    // agreement noun for the wording rule to catch - the consent verb was in
+    // the OPTIONS. Order is varied so a position-based pick cannot pass.
+    log("\n=== Consent carried by the options, not the question ===");
+    const pr = { name: "Stone Leiker", location: "Austin, TX", usCitizen: "yes", sponsorship: "no" };
+    NEW.__setAnswerCtx({ resumeText: "2011 - Present Warehouse Associate", profile: pr });
+    for (const opts of [["I consent", "I do not consent"], ["I do not consent", "I consent"],
+                        ["Accept", "Decline"], ["Decline", "Accept"],
+                        ["I agree", "I disagree"], ["I disagree", "I agree"]]) {
+      const a = NEW.decideAnswer("Text message consent", opts, pr);
+      const picked = a === "__AFFIRM__" ? opts[NEW.pickAffirmativeIndex(opts)] : a;
+      check("consents: " + JSON.stringify(opts), /consent|accept|agree/i.test(String(picked)) &&
+            !/do not|dis|decline/i.test(String(picked)), String(picked));
+    }
+    check("self-identification is NOT hijacked by consent-shaped options",
+          NEW.decideAnswer("Race/Ethnicity", ["I consent", "I do not consent"], pr) === "decline");
   } catch (e) {
     log("FATAL: " + e.message + "\n" + e.stack); fails++;
   } finally {

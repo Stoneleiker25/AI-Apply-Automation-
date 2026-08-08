@@ -1090,6 +1090,74 @@ app.get("/", (req, res) => {
       </div>
       <div class="form-row">
         <div class="form-group"><label>Notice Period</label><input type="text" id="noticePeriod" placeholder="e.g. 2 weeks" /></div>
+        <div class="form-group"><label>Date Available</label><input type="date" id="dateAvailable" /></div>
+      </div>
+      <!-- Dates the automation may be asked for. Left blank, the engine leaves
+           the matching form field blank and reports it, rather than filling in
+           today's date - which is what it used to do for every date field. -->
+      <div class="form-row">
+        <div class="form-group"><label>Graduation Date</label><input type="date" id="graduationDate" /></div>
+        <div class="form-group"><label>Date of Birth</label><input type="date" id="dateOfBirth" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>License Expiration</label><input type="date" id="licenseExpiration" /></div>
+        <div class="form-group"><label>Certification Expiration</label><input type="date" id="certificationExpiration" /></div>
+      </div>
+
+      <!-- Everything below is read by automation.js. Left unset, the engine
+           either refuses the question and saves the application for manual
+           completion, or falls back to a safe default - so setting these
+           directly raises how many applications finish unattended. -->
+      <div class="form-row">
+        <div class="form-group"><label>Highest Education</label><select id="education">
+          <option value="" selected>Not specified</option>
+          <option value="High school diploma">High school diploma / GED</option>
+          <option value="Associate degree">Associate degree</option>
+          <option value="Bachelor's degree">Bachelor's degree</option>
+          <option value="Master's degree">Master's degree</option>
+          <option value="Doctorate">Doctorate / PhD</option>
+        </select></div>
+        <div class="form-group"><label>Current Job Title</label><input type="text" id="currentTitle" placeholder="e.g. Warehouse Associate" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Desired Job Title</label><input type="text" id="desiredTitle" placeholder="e.g. Shift Lead" /></div>
+        <div class="form-group"><label>Currently Employed</label><select id="currentlyEmployed">
+          <option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
+        </select></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>State / Province</label><input type="text" id="state" placeholder="e.g. TX" /></div>
+        <div class="form-group"><label>Country</label><input type="text" id="country" placeholder="e.g. United States" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Professional License</label><select id="professionalLicense">
+          <option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
+        </select></div>
+        <div class="form-group"><label>Licenses / Certifications</label><input type="text" id="licenses" placeholder="e.g. Forklift, OSHA 10" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Criminal History</label><select id="criminalHistory">
+          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
+        </select></div>
+        <div class="form-group"><label>Illegal Drug Use</label><select id="drugUse">
+          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
+        </select></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Disability Status</label><select id="disability">
+          <option value="decline" selected>Prefer not to answer</option><option value="yes">Yes, I have a disability</option><option value="no">No</option>
+        </select></div>
+        <div class="form-group"><label>Referred by an Employee</label><select id="referred">
+          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
+        </select></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Can Lift 50 lbs</label><select id="canLift">
+          <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
+        </select></div>
+        <div class="form-group"><label>Available All Days / Shifts</label><select id="availabilityAllDays">
+          <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
+        </select></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label>Driver's License</label><select id="driversLicense"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
@@ -1255,6 +1323,11 @@ app.get("/", (req, res) => {
       const name = f('clientName'), role = f('role'), sq = f('searchQuery'), loc = f('location');
       const mj = f('maxJobs'), spd = f('speed'), g = f('gender'), uc = f('usCitizen'), sp = f('sponsorship'), eth = f('ethnicity'), vet = f('veteran'), ph = f('phone'), em = f('email'), addr = f('address'), zp = f('zip');
       const li = f('linkedin'), gh = f('github'), pf = f('portfolio'), ws = f('website'), curr = f('currentEmployer'), sal = f('desiredSalary'), hr = f('desiredHourlyRate'), sd = f('startDate'), notice = f('noticePeriod'), dl = f('driversLicense'), relocate = f('willingToRelocate'), travel = f('willingToTravel');
+      const dAvail = f('dateAvailable'), dGrad = f('graduationDate'), dBirth = f('dateOfBirth'), dLic = f('licenseExpiration'), dCert = f('certificationExpiration');
+      const edu = f('education'), curTitle = f('currentTitle'), desTitle = f('desiredTitle'), curEmp = f('currentlyEmployed');
+      const st = f('state'), ctry = f('country'), proLic = f('professionalLicense'), lics = f('licenses');
+      const crim = f('criminalHistory'), drug = f('drugUse'), disab = f('disability'), refd = f('referred');
+      const lift = f('canLift'), allDays = f('availabilityAllDays');
       const src = [];
       if (document.getElementById('cbIndeed').checked) src.push('indeed');
       if (document.getElementById('cbSimplyHired').checked) src.push('simplyhired');
@@ -1296,7 +1369,31 @@ app.get("/", (req, res) => {
               noticePeriod: notice,
               driversLicense: dl,
               willingToRelocate: relocate,
-              willingToTravel: travel
+              willingToTravel: travel,
+              // Dates the engine may be asked for. Blank means "not stated" -
+              // the engine then leaves the form field blank and reports it.
+              dateAvailable: dAvail,
+              graduationDate: dGrad,
+              dateOfBirth: dBirth,
+              licenseExpiration: dLic,
+              certificationExpiration: dCert,
+              // Read by automation.js. Blank means "not stated": the engine
+              // then refuses the question and saves the application for a
+              // human, rather than guessing an answer for the applicant.
+              education: edu,
+              currentTitle: curTitle,
+              desiredTitle: desTitle,
+              currentlyEmployed: curEmp,
+              state: st,
+              country: ctry,
+              professionalLicense: proLic,
+              licenses: lics,
+              criminalHistory: crim,
+              drugUse: drug,
+              disability: disab,
+              referred: refd,
+              canLift: lift,
+              availabilityAllDays: allDays
             }
           }) });
         if (!r.ok) { uiMsg(r.error); resetUI(); return; }

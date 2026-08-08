@@ -611,6 +611,11 @@ export const __testables = {
   __setDryRun: v => { _dryRun = !!v; },
   // High-stakes answer helpers, for the answer-quality audit.
   pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
+  // Phase C: searchable dropdowns.
+  desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText, pickAffirmativeIndex,
+  // Phase D: dates and calendars.
+  parseProfileDate, formatDate, dateIntentFor, resolveDateForField, fillDatePickers,
+  readDropdownOptions, waitForOptionsSettle, scrollDropdownFor, clickDropdownOption, readDropdownValue,
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
@@ -1909,6 +1914,589 @@ const COMBO_SEL = [
   '.MuiAutocomplete-root', '.ant-select', '.select2-container'
 ].join(",");
 
+// --- Dates and calendars ----------------------------------------------------
+// Every date the engine enters comes from the applicant's Dashboard profile.
+// The one exception is a SIGNATURE date - "date signed", "today's date" - which
+// is a property of the act of applying, not of the applicant, and is the only
+// date legitimately generated here.
+//
+// Before this, any field whose label mentioned a date was filled with TODAY:
+// a graduation date, a licence expiry and an availability date all became the
+// day the application ran.
+
+// Concepts the engine DERIVES from another Dashboard field, and which are
+// therefore deliberately not separate inputs. Two boxes for the same fact
+// invite contradictory data - a date of birth and an age that disagree - and
+// the derived value is always computed from the authoritative one.
+// The synchronization audit reads this, so the exclusion is declared in code
+// rather than argued in a comment.
+const PROFILE_DERIVED = {
+  age: "dateOfBirth",
+  applicantAge: "dateOfBirth",
+  birthYear: "dateOfBirth",
+  yearOfBirth: "dateOfBirth"
+};
+
+// Accepts what a person actually types into a Dashboard box - 2026-09-01,
+// 09/01/2026, Sep 1 2026, "immediately" - and returns a Date, or null.
+function parseProfileDate(v){
+  const s = String(v == null ? "" : v).trim();
+  if (!s) return null;
+  if (/^(asap|immediate|immediately|now|anytime|any time|flexible)$/i.test(s)) return new Date();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);            // ISO
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);      // US
+  if (m) return new Date(+m[3], +m[1] - 1, +m[2]);
+  m = s.match(/^(\d{1,2})[\/\-](\d{4})$/);                     // MM/YYYY
+  if (m) return new Date(+m[2], +m[1] - 1, 1);
+  m = s.match(/^(\d{4})$/);                                    // YYYY
+  if (m) return new Date(+m[1], 0, 1);
+  const d = new Date(s);                                       // "Sep 1 2026"
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function formatDate(d, style){
+  if (!d || isNaN(d.getTime())) return "";
+  const y = d.getFullYear(), mo = String(d.getMonth() + 1).padStart(2, "0"), da = String(d.getDate()).padStart(2, "0");
+  switch (style) {
+    case "iso":   return y + "-" + mo + "-" + da;
+    case "us":    return mo + "/" + da + "/" + y;
+    case "dmy":   return da + "/" + mo + "/" + y;
+    case "long":  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    case "month": return mo + "/" + y;
+    case "year":  return String(y);
+    default:      return mo + "/" + da + "/" + y;
+  }
+}
+
+// Which profile field a date control is asking for. Order matters: the more
+// specific intents are tested first, because "graduation date" also contains
+// "date" and "expiration date" also contains "date".
+function dateIntentFor(label){
+  const q = String(label || "").toLowerCase();
+  if (/\b(date of birth|birth\s*date|birthday|dob)\b/.test(q)) return "dateOfBirth";
+  if (/\bgraduat/.test(q)) return "graduationDate";
+  if (/\b(licen[sc]e)\b[^.?]{0,24}\b(expir|renew)/.test(q) || /\bexpir\w*[^.?]{0,20}\blicen[sc]e\b/.test(q)) return "licenseExpiration";
+  if (/\bcertificat\w*\b[^.?]{0,24}\b(expir|renew)/.test(q) || /\bexpir\w*[^.?]{0,20}\bcertificat/.test(q)) return "certificationExpiration";
+  if (/\b(available|availability)\b/.test(q)) return "dateAvailable";
+  if (/\b(start|begin|commence)\b/.test(q)) return "earliestStartDate";
+  // A signature/today date is about the application, not the applicant.
+  if (/\b(today|current date|date signed|signature date|date of (application|signature)|sign(ed)? on)\b/.test(q)) return "__TODAY__";
+  if (/\bdate\b|\bmm\s*\/\s*dd\b/.test(q)) return "__GENERIC__";
+  return null;
+}
+
+// The date this control should carry, or null when the profile does not say.
+// Never invents an applicant date: an unknown graduation date stays empty and
+// is reported, rather than being filled with today.
+function resolveDateForField(label, profile){
+  const intent = dateIntentFor(label);
+  if (!intent) return null;
+  const pr = profile || {};
+  if (intent === "__TODAY__") return { date: new Date(), source: "today (signature date)" };
+
+  const CHAIN = {
+    dateOfBirth: ["dateOfBirth", "dob", "birthDate", "birthdate"],
+    graduationDate: ["graduationDate", "graduation"],
+    licenseExpiration: ["licenseExpiration", "licenceExpiration", "licenseExpiry"],
+    certificationExpiration: ["certificationExpiration", "certExpiration", "certificationExpiry"],
+    dateAvailable: ["dateAvailable", "availableDate", "earliestStartDate", "startDate", "availability"],
+    earliestStartDate: ["earliestStartDate", "startDate", "dateAvailable", "availableDate", "availability"]
+  };
+
+  if (intent === "__GENERIC__") {
+    // An unlabelled date box: the start date is the only sensible applicant
+    // date to offer, and only if the profile actually carries one.
+    for (const f of CHAIN.earliestStartDate) {
+      const d = parseProfileDate(pr[f]);
+      if (d) return { date: d, source: f };
+    }
+    // A box labelled only "Date" - the one beside a signature line - is the
+    // date of the application, not a fact about the applicant. Leaving it
+    // blank blocks the form. This applies ONLY to a bare label: a graduation
+    // date or an expiry with nothing in the profile still stays empty.
+    const bare = /^\s*(date|date\s*\*|todays?\s*date|dated)\s*[:*]?\s*$/i.test(String(label || "").trim());
+    if (bare) return { date: new Date(), source: "today (signature date)" };
+    return null;
+  }
+
+  for (const f of (CHAIN[intent] || [intent])) {
+    const d = parseProfileDate(pr[f]);
+    if (d) return { date: d, source: f };
+  }
+  return { date: null, source: null, intent };     // asked for, but not in the profile
+}
+
+// Date pickers that are not a plain input: React DatePicker, MUI, Ant Design,
+// Flatpickr and hand-rolled calendar popups. All of them accept keyboard entry
+// into their text input, so that is tried first - it is what a person does and
+// it avoids navigating a calendar month by month. Clicking a day cell is the
+// fallback for pickers that are readonly or ignore typing.
+const DP_ROOT_SEL = [
+  '.react-datepicker__input-container', '.react-datepicker-wrapper',
+  '.MuiFormControl-root:has(.MuiInputAdornment-root)', '[class*="MuiDatePicker"]', '[class*="MuiDateField"]',
+  '.ant-picker', '.flatpickr-wrapper',
+  'input.flatpickr-input', 'input[data-toggle="datepicker"]', 'input[class*="datepicker" i]'
+].join(",");
+
+const DP_CAL_SEL = [
+  '.react-datepicker', '.MuiPickersPopper-root', '.MuiCalendarPicker-root', '.MuiDateCalendar-root',
+  '.ant-picker-dropdown', '.flatpickr-calendar', '[role="dialog"][class*="picker" i]',
+  '[class*="calendar" i][class*="open" i]'
+].join(",");
+
+const DP_DAY_SEL = [
+  '.react-datepicker__day:not(.react-datepicker__day--outside-month)',
+  '.MuiPickersDay-root', '.ant-picker-cell-inner',
+  '.flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)',
+  '[role="gridcell"]:not([aria-disabled="true"])', 'td[data-day]'
+].join(",");
+
+async function fillDatePickers(t, profile, log){
+  let handled = 0;
+  let boxes = [];
+  try {
+    boxes = await t.evaluate(({ ROOT, SEEN }) => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      // A format mask is not a label. "MM/DD/YYYY" and "Select date" say
+      // nothing about WHICH date is being asked for, and preferring the
+      // placeholder over the real label made a licence expiry, a certification
+      // expiry and a date of birth all resolve to the generic start date.
+      const isMask = s => !s || /^\s*(mm|dd|yyyy|yy)[\s\/.-]*(mm|dd|yyyy|yy)?[\s\/.-]*(mm|dd|yyyy|yy)?\s*$/i.test(s) ||
+                           /^\s*(select|choose|pick)\b/i.test(s) || /^\s*date\s*$/i.test(s);
+      const labelOf = el => {
+        const al = el.getAttribute("aria-label"); if (al && !isMask(al)) return al;
+        const lab = el.closest("label"); if (lab && !isMask(lab.textContent.trim())) return lab.textContent.trim();
+        if (el.id) { const f = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (f && !isMask(f.textContent.trim())) return f.textContent.trim(); }
+        const innerAria = el.querySelector("input[aria-label]");
+        if (innerAria && !isMask(innerAria.getAttribute("aria-label"))) return innerAria.getAttribute("aria-label");
+        let n = el, hops = 0;
+        while (n && hops++ < 5) {
+          let prev = n.previousElementSibling;
+          while (prev) {
+            const txt = (prev.textContent || "").trim();
+            if (txt && txt.length < 80 && !prev.querySelector("input,select,textarea")) return txt;
+            prev = prev.previousElementSibling;
+          }
+          n = n.parentElement;
+        }
+        // Last resort only: a placeholder that actually names something.
+        const inner = el.querySelector("input[placeholder]");
+        const ph = inner ? inner.getAttribute("placeholder") : "";
+        return isMask(ph) ? "" : (ph || "");
+      };
+      const out = [];
+      document.querySelectorAll(ROOT).forEach((el, i) => {
+        if (!vis(el)) return;
+        const inp = el.tagName === "INPUT" ? el : el.querySelector("input");
+        if (inp && inp.value && inp.value.trim()) return;       // already answered
+        el.setAttribute("data-auto-dp", String(i));
+        out.push({ key: String(i), label: (labelOf(el) || (inp && inp.getAttribute("placeholder")) || "").slice(0, 140) });
+      });
+      return out;
+    }, { ROOT: DP_ROOT_SEL, SEEN: AF_SEEN });
+  } catch { return 0; }
+  if (!boxes.length) return 0;
+
+  for (const box of boxes) {
+    const name = (box.label || "date").slice(0, 70);
+    try {
+      const got = resolveDateForField(box.label, profile);
+      if (!got) continue;                       // not a date we know how to source
+      if (!got.date) {
+        log("  ! " + (got.intent || "date") + " is not set in the profile - leaving this picker blank: " + name);
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Date picker has no value in the applicant profile (' + (got.intent || "date") + ')', name);
+        continue;
+      }
+
+      const root = t.locator('[data-auto-dp="' + box.key + '"]').first();
+      const input = (await root.evaluate(e => e.tagName === "INPUT").catch(() => false))
+        ? root : root.locator("input").first();
+      if ((await input.count().catch(() => 0)) === 0) continue;
+
+      const ph = (await input.getAttribute("placeholder").catch(() => "")) || "";
+      const type = (await input.getAttribute("type").catch(() => "")) || "";
+      const style = type === "date" ? "iso"
+        : /dd\s*[\/.-]\s*mm/i.test(ph) ? "dmy"
+        : /yyyy\s*-\s*mm/i.test(ph) ? "iso"
+        : /^mm\s*\/\s*yyyy$/i.test(ph.trim()) ? "month"
+        : "us";
+      const want = formatDate(got.date, style);
+
+      // 1. Keyboard entry - what a person does, and every one of these
+      //    libraries accepts it.
+      await input.scrollIntoViewIfNeeded().catch(() => {});
+      await input.click({ timeout: 3000 }).catch(() => {});
+      await input.fill("").catch(() => {});
+      await input.type(want, { delay: 25 }).catch(() => {});
+      await t.keyboard.press("Enter").catch(() => {});
+      await t.waitForTimeout(250);
+      let have = (await input.inputValue().catch(() => "")) || "";
+
+      // 2. Calendar fallback: open it and click the day cell.
+      if (!have.trim()) {
+        await input.click({ timeout: 2000 }).catch(() => {});
+        await t.waitForTimeout(350);
+        const clicked = await t.evaluate(({ CAL, DAY, y, m, d }) => {
+          const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const cal = [...document.querySelectorAll(CAL)].filter(vis).pop();
+          if (!cal) return false;
+          const want = String(d);
+          const cells = [...cal.querySelectorAll(DAY)].filter(vis);
+          // Prefer a cell that states its full date, then a plain day number.
+          const byLabel = cells.find(c => {
+            const a = (c.getAttribute("aria-label") || "") + " " + (c.getAttribute("title") || "");
+            return a && new RegExp("\\b" + d + "\\b").test(a) && new RegExp("\\b" + y + "\\b").test(a);
+          });
+          const byText = cells.find(c => (c.innerText || c.textContent || "").trim() === want);
+          const target = byLabel || byText;
+          if (!target) return false;
+          target.scrollIntoView({ block: "center" });
+          for (const ev of ["mouseover", "mousedown", "mouseup", "click"])
+            target.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
+          return true;
+        }, { CAL: DP_CAL_SEL, DAY: DP_DAY_SEL,
+             y: got.date.getFullYear(), m: got.date.getMonth() + 1, d: got.date.getDate() }).catch(() => false);
+        if (clicked) { await t.waitForTimeout(300); have = (await input.inputValue().catch(() => "")) || ""; }
+      }
+
+      await t.keyboard.press("Escape").catch(() => {});
+
+      // 3. Verify: the control must actually hold the date we meant.
+      const okDay = have && String(got.date.getDate()) && new RegExp("\\b" + got.date.getFullYear() + "\\b").test(have);
+      if (have.trim() && (have.trim() === want || okDay)) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + have.trim() + (got.source ? "   (from profile." + got.source + ")" : ""));
+      } else {
+        log("  ! date picker would not accept a value: " + name + (have ? " (shows " + JSON.stringify(have) + ")" : ""));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Date picker did not take the profile date', name);
+      }
+    } catch (e) {
+      log("  ! date picker error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return handled;
+}
+
+// --- Searchable dropdowns ---------------------------------------------------
+// React Select, MUI Autocomplete, Ant Design, Select2 and plain ARIA comboboxes
+// all render an input plus a popup listbox instead of a <select>. Three things
+// make them harder than they look:
+//   * the popup is often PORTALLED to <body>, so it is not inside the control
+//   * the list is often VIRTUALIZED, so the option you want is not in the DOM
+//     until you scroll or type
+//   * the list is often ASYNC, so it arrives after a request you cannot time
+// The engine therefore types, waits for the list to settle, scrolls when the
+// option is absent, and verifies the control afterwards. It never selects by
+// list position: an unmatched list is left alone rather than answered wrongly.
+
+const DD_OPTION_SEL = [
+  '[role="option"]', '.react-select__option', '[class*="react-select__option"]',
+  '.ant-select-item-option', '.MuiAutocomplete-option', '.select2-results__option',
+  'li[role="option"]', '[data-option-index]'
+].join(",");
+
+const DD_LISTBOX_SEL = [
+  '[role="listbox"]', '.react-select__menu-list', '[class*="react-select__menu-list"]',
+  '.ant-select-dropdown .rc-virtual-list-holder', '.ant-select-dropdown',
+  '.MuiAutocomplete-listbox', '.select2-results__options', '.MuiAutocomplete-popper'
+].join(",");
+
+// Country and state synonyms, so "United States" is found on a list that calls
+// it "USA", "U.S.A." or "United States of America", and Texas on one that only
+// carries "TX". Matching is by MEANING, never by position in the list.
+// "us" belongs to the ISO tier, not here - keeping it as a synonym made a bare
+// ISO code score the same as a spelled-out synonym and flattened the priority
+// order the brief specifies.
+const COUNTRY_SYNONYMS = {
+  "united states": ["united states", "united states of america", "usa", "u.s.a.", "u.s.", "america"]
+};
+
+function normalizeOptionText(s){
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .replace(/[‘’]/g, "'")
+    .trim().toLowerCase();
+}
+
+// What the applicant's profile says this dropdown should contain, expressed as
+// a search query plus ranked matchers. Returns null when the engine has no
+// business answering the control.
+function desiredDropdownValue(label, profile){
+  const lt = String(label || "").toLowerCase();
+  const pr = profile || {};
+  const mk = (query, exact, syn, iso) => ({ query, exact: exact || [], syn: syn || [], iso: iso || [] });
+
+  // Phone country code: name only, never a shared dialling code.
+  if (isCountryCodeLabel(lt)) {
+    const want = preferredPhoneCountry(pr);
+    if (want.dial === "1") return mk("United States", ["united states"], COUNTRY_SYNONYMS["united states"], ["us"]);
+    return mk(want.label || "", [normalizeOptionText(want.label)], [], []);
+  }
+
+  // "How did you hear about this job?" - handled by its own ranked list, and
+  // never a referral.
+  if (JOB_SOURCE_Q_RE.test(lt)) return mk("Indeed", ["indeed"], ["indeed.com"], []);
+
+  if (/\bcountry\b/.test(lt)) {
+    const raw = String(pr.country || "").trim();
+    if (raw && !/^(us|usa|united states)$/i.test(raw)) return mk(raw, [normalizeOptionText(raw)], [], []);
+    return mk("United States", ["united states"], COUNTRY_SYNONYMS["united states"], ["us"]);
+  }
+
+  // A combined location box ("City, state", "Location", "City and state") is
+  // asking WHERE the applicant is, not which state. Seen live: the label
+  // matched the state rule, the engine searched "Texas", and picked
+  // "Texas City, TX" - a different city in the right state.
+  if (/\bcity\b|\blocation\b|\bcity,?\s*(and\s*)?state\b/.test(lt)) {
+    const loc = String(pr.location || "").trim();
+    if (!loc) return null;
+    const city = loc.split(",")[0].trim();
+    const abbr = (loc.split(",")[1] || "").trim().toUpperCase();
+    const full = US_STATES[abbr] || "";
+    const exact = [normalizeOptionText(loc)];
+    if (city && abbr) exact.push(normalizeOptionText(city + ", " + abbr));
+    if (city && full) exact.push(normalizeOptionText(city + ", " + full));
+    return { query: loc, exact, syn: city ? [normalizeOptionText(city)] : [], iso: [] };
+  }
+
+  if (/\b(state|province|region)\b/.test(lt)) {
+    const abbr = ((pr.location || "").split(",")[1] || pr.state || "").trim().toUpperCase();
+    const full = US_STATES[abbr] || "";
+    if (full) return mk(full, [normalizeOptionText(full)], [], [abbr.toLowerCase()]);
+    if (abbr) return mk(abbr, [abbr.toLowerCase()], [], []);
+    return null;
+  }
+
+  if (/\beducation\b|\bdegree\b|\bhighest\b/.test(lt)) {
+    const rank = applicantEducationRank(pr, _rt);
+    const byRank = { 0: "High school", 1: "High school", 2: "Associate", 3: "Bachelor", 4: "Master", 5: "Doctorate" };
+    const wantTxt = byRank[rank == null ? 1 : rank];
+    return mk(wantTxt, [normalizeOptionText(wantTxt)], [], []);
+  }
+
+  if (/\b(experience|years)\b/.test(lt)) return mk("year", [], [], []);
+  if (/\bnotice\b/.test(lt)) return mk("2 weeks", ["2 weeks", "two weeks"], ["immediately"], []);
+  return null;
+}
+
+// How well one option text answers the desired value. Higher is better; -1
+// means it does not answer it at all. The order IS the priority the brief
+// requires: exact, then synonym, then ISO code, then a safe prefix match.
+function scoreDropdownOption(text, want){
+  const t = normalizeOptionText(text);
+  if (!t) return -1;
+  if (/^(select|choose|please select|-{2,}|none|n\/a)$/i.test(t)) return -1;
+
+  for (const e of want.exact) if (t === e) return 100;                    // exact
+  for (const e of want.exact) if (t.replace(/\s*\(.*\)\s*$/, "") === e) return 95;  // "United States (+1)"
+  for (const s of want.syn)   if (t === s) return 80;                     // synonym
+  for (const s of want.syn)   if (t.replace(/\s*\(.*\)\s*$/, "") === s) return 78;
+  for (const i of want.iso)   if (t === i) return 60;                     // ISO code
+  for (const i of want.iso)   if (new RegExp("^" + i + "\\b").test(t)) return 55;
+  for (const e of want.exact) if (e && t.startsWith(e)) return 40;        // safe prefix
+  for (const s of want.syn)   if (s && t.startsWith(s)) return 30;
+  const q = normalizeOptionText(want.query);
+  if (q && t.startsWith(q)) return 20;
+  if (q && q.length > 3 && t.includes(q)) return 10;
+  return -1;
+}
+
+// Best option from a list of texts, or -1. Deliberately has no "otherwise take
+// the first one" branch.
+function pickDropdownOption(texts, want){
+  let best = -1, bestScore = 0;
+  (texts || []).forEach((txt, i) => {
+    const s = scoreDropdownOption(txt, want);
+    if (s > bestScore) { bestScore = s; best = i; }
+  });
+  return best;
+}
+
+// Reads every currently rendered option, wherever the popup lives. Prefers the
+// listbox this control owns (aria-controls / aria-owns) so a page with two open
+// popups cannot cross-contaminate.
+async function readDropdownOptions(t, key){
+  try {
+    return await t.evaluate(({ k, OPT, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const root = document.querySelector('[data-auto-combo="' + k + '"]');
+      let scope = null;
+      if (root) {
+        const owns = root.getAttribute("aria-controls") || root.getAttribute("aria-owns") ||
+                     (root.querySelector("[aria-controls]") || {}).getAttribute?.("aria-controls");
+        if (owns) scope = document.getElementById(owns);
+        if (!scope) scope = root.querySelector(LIST);
+      }
+      // Portalled popups are not inside the control, so fall back to the
+      // visible listbox anywhere in the document.
+      if (!scope) scope = [...document.querySelectorAll(LIST)].filter(vis).pop() || document;
+      // Remember which popup this control is using. Verification needs to ask
+      // whether THIS control's popup closed; a document-wide check is answered
+      // by any other widget that happens to be open.
+      if (scope && scope.setAttribute) {
+        document.querySelectorAll('[data-auto-combo-pop="' + k + '"]').forEach(e => e.removeAttribute("data-auto-combo-pop"));
+        scope.setAttribute("data-auto-combo-pop", k);
+      }
+      const seen = new Set(), out = [];
+      for (const o of scope.querySelectorAll(OPT)) {
+        if (!vis(o)) continue;
+        if (o.getAttribute("aria-disabled") === "true" || o.classList.contains("select2-results__option--disabled")) continue;
+        const txt = (o.innerText || o.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || seen.has(txt)) continue;
+        seen.add(txt); out.push(txt);
+      }
+      return out;
+    }, { k: key, OPT: DD_OPTION_SEL, LIST: DD_LISTBOX_SEL });
+  } catch { return []; }
+}
+
+// Waits for the option list to stop changing. Covers async dropdowns, whose
+// results arrive after a request we cannot time, without a fixed sleep: it
+// returns as soon as two consecutive reads agree and at least one option is
+// present, and gives up at maxMs so a list that never loads cannot stall.
+async function waitForOptionsSettle(t, key, maxMs){
+  const deadline = Date.now() + (maxMs || 4000);
+  let prev = null, stable = 0;
+  for (;;) {
+    const now = await readDropdownOptions(t, key);
+    const sig = now.length + "|" + now.slice(0, 8).join("~");
+    if (sig === prev && now.length) { if (++stable >= 2) return now; }
+    else stable = 0;
+    prev = sig;
+    if (Date.now() >= deadline) return now;
+    try { await t.waitForTimeout(120); } catch { return now; }
+  }
+}
+
+// Virtualized lists only render what is on screen, so an option can be absent
+// from the DOM entirely. Scrolls the popup in steps, reading as it goes, and
+// stops as soon as the wanted option appears or the list stops moving.
+async function scrollDropdownFor(t, key, want, maxSteps){
+  // A country list is ~200 rows and a virtualized viewport shows ~12, so the
+  // budget has to cover the whole list: twelve steps reached row 88 of 200 and
+  // stopped short of the United States. Exits as soon as the option appears, or
+  // after three steps that reveal nothing new, so a short list stays cheap.
+  const steps = maxSteps || 60;
+  let all = await readDropdownOptions(t, key);
+  if (pickDropdownOption(all, want) >= 0) return all;
+  let barren = 0;
+
+  for (let i = 0; i < steps; i++) {
+    const moved = await t.evaluate(({ k, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const root = document.querySelector('[data-auto-combo="' + k + '"]');
+      let box = null;
+      const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+      if (owns) box = document.getElementById(owns);
+      if (!box) box = [...document.querySelectorAll(LIST)].filter(vis).pop();
+      if (!box) return false;
+      // The scroller may be the listbox or an inner viewport (rc-virtual-list).
+      let sc = box;
+      if (sc.scrollHeight <= sc.clientHeight) {
+        sc = [...box.querySelectorAll("*")].find(e => e.scrollHeight > e.clientHeight + 4) || box;
+      }
+      const before = sc.scrollTop;
+      sc.scrollTop = before + Math.max(120, sc.clientHeight);
+      return sc.scrollTop !== before;
+    }, { k: key, LIST: DD_LISTBOX_SEL }).catch(() => false);
+
+    try { await t.waitForTimeout(120); } catch {}
+    const now = await readDropdownOptions(t, key);
+    let fresh = 0;
+    for (const x of now) if (!all.includes(x)) { all.push(x); fresh++; }
+    if (pickDropdownOption(now, want) >= 0) return now;
+    if (!moved) break;
+    barren = fresh ? 0 : barren + 1;
+    if (barren >= 3) break;          // bottom reached, or nothing more to load
+  }
+  return all;
+}
+
+// Clicks the option by TEXT, in the popup this control owns. Mouse first,
+// because keyboard-only selection silently picks the highlighted row on several
+// of these libraries.
+async function clickDropdownOption(t, key, text){
+  return await t.evaluate(({ k, OPT, LIST, want }) => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const root = document.querySelector('[data-auto-combo="' + k + '"]');
+    let scope = null;
+    const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+    if (owns) scope = document.getElementById(owns);
+    if (!scope && root) scope = root.querySelector(LIST);
+    if (!scope) scope = [...document.querySelectorAll(LIST)].filter(vis).pop() || document;
+    const norm = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const list = [...scope.querySelectorAll(OPT)].filter(vis);
+    const target = list.find(o => norm(o.innerText || o.textContent) === norm(want));
+    if (!target) return false;
+    target.scrollIntoView({ block: "center" });
+    // Some libraries commit on mousedown rather than click.
+    for (const type of ["mouseover", "mousedown", "mouseup", "click"]) {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    }
+    return true;
+  }, { k: key, OPT: DD_OPTION_SEL, LIST: DD_LISTBOX_SEL, want: text }).catch(() => false);
+}
+
+// What the control now displays. Used to verify, so "it looked like it worked"
+// is never good enough.
+// What the control has actually COMMITTED.
+//
+// The search input cannot be trusted for this: we typed the wanted value into
+// it ourselves, so reading it back reports success for a click that never
+// landed - a widget that shows options and silently refuses to commit looked
+// like a win. A committed selection either fills a dedicated display element or
+// closes the popup, so an input's value only counts once the popup is gone.
+async function readDropdownValue(t, key){
+  try {
+    return await t.evaluate(({ k, LIST }) => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const el = document.querySelector('[data-auto-combo="' + k + '"]');
+      if (!el) return "";
+
+      // A dedicated display element is unambiguous - it only ever holds a
+      // committed selection.
+      const single = el.querySelector(".ant-select-selection-item, .react-select__single-value, [class*='singleValue'], .select2-selection__rendered");
+      const sTxt = single ? (single.innerText || single.textContent || "").replace(/\s+/g, " ").trim() : "";
+      if (sTxt) return sTxt;
+      const dv = (el.getAttribute("data-value") || "").trim();
+      if (dv) return dv;
+
+      // Otherwise the value lives in an input - which is also where we typed.
+      // Only believe it once this control's popup has closed.
+      // Whether the popup is RENDERED is fact; aria-expanded is advisory and
+      // plenty of widgets forget to reset it, which would make every correct
+      // selection read as a failure. So when this control's popup can be
+      // identified, its visibility alone decides.
+      // The widget's own statement that a value is committed.
+      const chosen = el.querySelector('[aria-selected="true"], .react-select__option--is-selected, .ant-select-item-option-selected');
+      if (chosen) {
+        const c = (chosen.innerText || chosen.textContent || "").replace(/\s+/g, " ").trim();
+        if (c) return c;
+      }
+
+      // Otherwise: has THIS control's popup closed? aria-expanded is not used
+      // for this - widgets routinely set it on open and never reset it, which
+      // makes every correct selection read as a failure. Only the popup we
+      // actually read options from counts, and when none can be identified the
+      // input's value is the best evidence available.
+      const owns = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+      const pop = document.querySelector('[data-auto-combo-pop="' + k + '"]') ||
+                  (owns ? document.getElementById(owns) : null);
+      if (pop && vis(pop)) return "";
+
+      if (el.tagName === "INPUT") return (el.value || "").trim();
+      const inp = el.querySelector("input:not([type=hidden])");
+      if (inp && inp.value && inp.value.trim()) return inp.value.trim();
+      return (el.innerText || "").replace(/\s+/g, " ").trim();
+    }, { k: key, LIST: DD_LISTBOX_SEL });
+  } catch { return ""; }
+}
+
 async function fillComboboxes(t, profile, log){
   let handled = 0;
   let boxes = [];
@@ -1962,56 +2550,105 @@ async function fillComboboxes(t, profile, log){
 
   for (const box of boxes) {
     const root = t.locator('[data-auto-combo="' + box.key + '"]').first();
+    const name = (box.label || box.key).slice(0, 70);
     try {
+      // 1. What should this control contain? Profile first; if the engine has
+      //    no view, leave the control alone rather than picking something.
+      const want = desiredDropdownValue(box.label, profile || {});
+      if (!want) continue;
+
+      // 2. Open it.
       await root.scrollIntoViewIfNeeded().catch(() => {});
       await root.click({ timeout: 4000 }).catch(() => {});
-      await t.waitForTimeout(450);                        // let the popup render
+      await waitForOptionsSettle(t, box.key, 2500);
 
-      // Options can be portalled to <body>, so read them document-wide.
-      const opts = await t.evaluate(() => {
+      // 3. Find the search input. It is often NOT inside the control - Ant
+      //    Design and several others put it in the portalled popup.
+      const typer = await t.evaluate(({ k, LIST }) => {
         const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
-        return [...document.querySelectorAll(sel)].filter(vis).map(o => (o.innerText || o.textContent || "").trim()).filter(Boolean).slice(0, 200);
-      }).catch(() => []);
-      if (!opts.length) { await t.keyboard.press("Escape").catch(() => {}); continue; }
+        const root = document.querySelector('[data-auto-combo="' + k + '"]');
+        const cand = [];
+        if (root) cand.push(...root.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+        const owns = root && (root.getAttribute("aria-controls") || root.getAttribute("aria-owns"));
+        const pop = owns ? document.getElementById(owns) : [...document.querySelectorAll(LIST)].filter(vis).pop();
+        if (pop) cand.push(...pop.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+        // Any combobox input the page just focused counts too.
+        if (document.activeElement && document.activeElement.tagName === "INPUT") cand.push(document.activeElement);
+        const el = cand.find(e => vis(e) || e === document.activeElement);
+        if (!el) return null;
+        // Tag with THIS control's key. A shared marker left behind by an
+        // earlier control makes every later one type into the first input on
+        // the page - which is how the State box ended up holding a country.
+        document.querySelectorAll('[data-auto-combo-input]').forEach(e => e.removeAttribute('data-auto-combo-input'));
+        el.setAttribute("data-auto-combo-input", k);
+        return true;
+      }, { k: box.key, LIST: DD_LISTBOX_SEL }).catch(() => null);
 
-      const idx = pickOptionIndex(box.label, opts, profile || {});
-      if (idx < 0) { await t.keyboard.press("Escape").catch(() => {}); continue; }
-      const want = opts[idx];
-
-      // Searchable ones filter as you type; typing also narrows long lists.
-      const typer = root.locator("input").first();
-      if ((await typer.count().catch(() => 0)) > 0) {
-        await typer.type(want.slice(0, 24), { delay: 20 }).catch(() => {});
-        await t.waitForTimeout(400);
+      // 4. Type the value we want, so async lists fetch it and long lists filter.
+      let opts = [];
+      if (typer) {
+        const input = t.locator('[data-auto-combo-input="' + box.key + '"]').first();
+        await input.fill("").catch(() => {});
+        await input.type(String(want.query).slice(0, 30), { delay: 25 }).catch(() => {});
+        // 5. Wait for the filtered/async results rather than sleeping.
+        opts = await waitForOptionsSettle(t, box.key, 4500);
+      } else {
+        opts = await readDropdownOptions(t, box.key);
       }
 
-      const clicked = await t.evaluate((w) => {
-        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const sel = '[role="option"], .react-select__option, .ant-select-item-option, .MuiAutocomplete-option, .select2-results__option';
-        const list = [...document.querySelectorAll(sel)].filter(vis);
-        const exact = list.find(o => (o.innerText || "").trim() === w);
-        const loose = list.find(o => (o.innerText || "").trim().toLowerCase().startsWith(String(w).toLowerCase().slice(0, 12)));
-        const target = exact || loose || list[0];
-        if (!target) return false;
-        target.scrollIntoView({ block: "center" });
-        target.click();
-        return true;
-      }, want).catch(() => false);
+      // 6. Still not there? Scroll - a virtualized list only renders what is
+      //    on screen.
+      // No step cap here: scrollDropdownFor's own default has to cover a full
+      // country list, and it exits early once the option appears or the list
+      // stops yielding anything new.
+      if (pickDropdownOption(opts, want) < 0) opts = await scrollDropdownFor(t, box.key, want);
 
-      if (!clicked) { await t.keyboard.press("Enter").catch(() => {}); }
-      await t.waitForTimeout(400);
+      if (!opts.length) {
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! searchable dropdown showed no options: " + name);
+        continue;
+      }
 
-      const ok = await root.evaluate(el => {
-        const txt = (el.innerText || "").trim();
-        const inp = el.querySelector("input");
-        return (!!txt && !/^\s*(select|choose|please select)/i.test(txt)) || !!(inp && inp.value && inp.value.trim());
-      }).catch(() => false);
+      // 7. Select - exact, then synonym, then ISO, then a safe prefix. Never by
+      //    position: an unmatched list is left alone.
+      const idx = pickDropdownOption(opts, want);
+      if (idx < 0) {
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! no option matched " + JSON.stringify(want.query) + " in " + name +
+            " (" + opts.length + " option(s), e.g. " + opts.slice(0, 3).join(" / ").slice(0, 70) + ")");
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Searchable dropdown had no option matching the profile value - left unset rather than guessed', name);
+        continue;
+      }
+      const chosen = opts[idx];
 
-      if (ok) { handled++; log("  ? " + (box.label || "dropdown").slice(0, 70)); log("    = " + want.slice(0, 60)); }
-      else log("  ! searchable dropdown would not accept a value: " + (box.label || box.key).slice(0, 60));
+      let ok = false;
+      if (await clickDropdownOption(t, box.key, chosen)) {
+        await waitForOptionsSettle(t, box.key, 800);
+        ok = scoreDropdownOption(await readDropdownValue(t, box.key), want) >= 0;
+      }
+      // Keyboard is the fallback, not the primary route.
+      if (!ok) {
+        await t.keyboard.press("Enter").catch(() => {});
+        try { await t.waitForTimeout(300); } catch {}
+        ok = scoreDropdownOption(await readDropdownValue(t, box.key), want) >= 0;
+      }
+
+      // 8. Verify before moving on.
+      if (ok) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + chosen.slice(0, 60));
+      } else {
+        const shown = await readDropdownValue(t, box.key);
+        await t.keyboard.press("Escape").catch(() => {});
+        log("  ! searchable dropdown would not accept a value: " + name +
+            (shown ? " (shows " + JSON.stringify(shown.slice(0, 40)) + ")" : ""));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Searchable dropdown did not take the selected value', name);
+      }
     } catch (e) {
-      log("  ! searchable dropdown error (" + (box.label || box.key).slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+      log("  ! searchable dropdown error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
     }
   }
   return handled;
@@ -2206,6 +2843,7 @@ async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
 
     if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
+    await fillDatePickers(t, profile, log).catch(() => 0);  // React DatePicker / MUI / Ant / Flatpickr / popups
     // A radio the safety net answers here can itself reveal fields, so it has
     // to run INSIDE the loop - not only once after it, as it used to.
     await ensureRadiosAnswered(t, profile, log).catch(() => true);
@@ -2453,8 +3091,12 @@ function requiredEducationRank(q){
 }
 // The level the APPLICANT has, from the profile first and the resume second.
 function applicantEducationRank(pr, resumeText){
+  // Named chain, the same shape the date resolver uses: the accepted spellings
+  // are data rather than an expression, so both a reader and the
+  // synchronization audit can see that setting any one of them is enough.
+  const EDU_FIELDS = ["education", "educationLevel", "highestEducation", "degree"];
   const fromProfile = educationRankFromText(
-    [pr && pr.education, pr && pr.educationLevel, pr && pr.highestEducation, pr && pr.degree].filter(Boolean).join(" "));
+    EDU_FIELDS.map(f => pr && pr[f]).filter(Boolean).join(" "));
   if (fromProfile != null) return fromProfile;
   const t = String(resumeText || "");
   // Only look at the education part of the resume where one is marked out, so
@@ -2470,14 +3112,60 @@ function applicantEducationRank(pr, resumeText){
 // through to the resume-evidence default and DECLINED them, which blocks the
 // application outright. Excludes the voluntary self-identification questions,
 // where declining to answer is a legitimate choice and is handled elsewhere.
-const AGREEMENT_Q_RE = /\b(i\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\w*|have\s+read|understand)\b[^.?]{0,60}\b(agreement|terms|conditions|policy|policies|disclosure|statement|release|waiver|notice|acknowledgement|above|foregoing|information)\b|\b(electronic\s+signature|e-?signature)\b|\bi\s+have\s+read\b/i;
+const AGREEMENT_Q_RE = new RegExp([
+  // verb near an agreement noun: "I accept the terms and conditions"
+  "\\b(i\\s+)?(accept|agree|acknowledge|acknowledgement|consent|certify|attest|authoriz\\w*|have\\s+read|understand)\\b[^.?]{0,60}\\b(agreement|terms|conditions|policy|policies|disclosure|disclosures|statement|release|waiver|notice|acknowledgement|records?|above|foregoing|information)\\b",
+  // a bare first-person affirmation IS the control: "I agree", "I certify",
+  // "I attest". These carry no agreement noun for the rule above to catch, and
+  // on plain Yes/No options they were falling through to the AI - 14 of the 22
+  // wordings in the spec did. They must be deterministic.
+  "^\\s*(i\\s+)?(agree|consent|accept|acknowledge|authoriz\\w*|certify|attest|confirm|understand)\\b",
+  // "I have read and agree", "I have reviewed and agree"
+  "\\bi\\s+have\\s+(read|reviewed)\\b[^.?]{0,40}\\b(agree|accept|consent|understand)\\b",
+  "\\bi\\s+have\\s+read\\b",
+  // Electronic signature / signing / consent / disclosure name a consent
+  // control wherever they appear. "electronic records" deliberately does NOT
+  // appear here: it is a system as often as it is an agreement, and a free
+  // mention turned "how many years have you worked under an electronic records
+  // system?" into a consent control. It is still covered as a bare document
+  // name below, and by the verb+noun rule in "I agree to the electronic
+  // records policy".
+  "\\b(electronic|e-)\\s*-?\\s*(signature|signing|consent|disclosure)\\b",
+  "\\bsign\\s+electronically\\b",
+  "\\bcontinue\\s+with\\s+electronic\\s+signature\\b",
+  // "Accept Terms", "Accept & Continue"
+  "^\\s*accept\\b",
+  "\\baccept\\s*(&|and)\\s*continue\\b",
+  // The question is JUST the document's name - "Privacy Policy", "Terms and
+  // Conditions", "Disclosures". There is no verb for the rules above to catch,
+  // and these were falling through to the AI. Anchored to the whole string, so
+  // a longer question that merely mentions a policy is still judged on its own
+  // wording rather than being treated as a consent control.
+  "^\\s*(the\\s+|our\\s+)?(privacy\\s+(policy|notice|statement)|terms\\s*(and|&)\\s*conditions|terms\\s+of\\s+(use|service)|electronic\\s+records?(\\s+(policy|notice|agreement))?|disclosures?|acknowledgements?|acknowledgments?|consent|authorization|agreement|e-?sign(ature)?\\s*(consent|agreement|disclosure)?)\\s*[.:]?\\s*$"
+].join("|"), "i");
 const SELF_ID_Q_RE = /\b(gender|sex|ethnicit|race|hispanic|latino|veteran|disabilit|self-?identif)/i;
+
+// The one list of words that mean "this control is an agreement". Shared by the
+// checkbox pass, the toggle-switch pass and the radio pass, so a wording added
+// for one control type is understood by all three - they used to drift.
+const AGREEMENT_WORDS = ["agree", "consent", "acknowledge", "electronic", "signature", "sign",
+  "policy", "policies", "privacy", "terms", "conditions", "accept", "authoriz", "certify",
+  "confirm", "understand", "attest", "disclosure", "records", "reviewed", "read and",
+  "release", "waiver"];
+const looksLikeAgreementText = s => {
+  const t = String(s || "").toLowerCase();
+  return AGREEMENT_WORDS.some(k => t.includes(k));
+};
 
 // Picks the affirmative side of an agreement control, never the negative.
 function pickAffirmativeIndex(texts){
   const t = (texts || []).map(x => String(x || "").toLowerCase());
-  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|no\b|opt\s*out)/;
-  const POS = /\b(accept|agree|acknowledge|yes\b|confirm|certify|i have read|understood|understand|consent)/;
+  // "cancel" is a refusal even though it names no disagreement, and "continue"
+  // / "proceed" are affirmations even though they name no agreement. Without
+  // both, a Continue/Cancel pair matched neither list and fell through to the
+  // first option - which selected Cancel whenever it came first.
+  const NEG = /\b(decline|disagree|do not|don't|refuse|reject|cancel|deny|opt\s*out|no\b)/;
+  const POS = /\b(accept|agree|acknowledge|authoriz|attest|yes\b|confirm|certify|i have read|understood|understand|consent|continue|proceed|submit|next)/;
   for (let i = 0; i < t.length; i++) if (POS.test(t[i]) && !NEG.test(t[i])) return i;
   for (let i = 0; i < t.length; i++) if (!NEG.test(t[i]) && t[i].trim()) return i;
   return -1;
@@ -2699,7 +3387,19 @@ function decideAnswer(qText, optTexts, pr) {
 
   // Agreements rendered as radios. Must come before the resume-evidence
   // fallback, which has no notion of consent and was declining them.
-  if (AGREEMENT_Q_RE.test(q) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
+  //
+  // The OPTIONS are the more reliable signal. Seen live: "I consent / I do not
+  // consent" was answered "I do not consent", because the question carries no
+  // agreement noun ("terms", "policy") for the wording rule to catch - the
+  // consent verb is in the options, not in the question.
+  const optsAreConsent = (() => {
+    const o = (optTexts || []).map(x => String(x || "").toLowerCase());
+    if (o.length < 2 || o.length > 4) return false;
+    const pos = o.some(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify)\b/.test(x));
+    const neg = o.some(x => /^\s*(i\s+)?(do not|don't|decline|disagree|reject|refuse)\b/.test(x));
+    return pos && neg;
+  })();
+  if ((AGREEMENT_Q_RE.test(q) || optsAreConsent) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
 
   // Use intelligent resume analysis for questions without hardcoded answers
   if (hasYesNo && _candidateProfile) {
@@ -2893,7 +3593,7 @@ async function fillForm(t, clientName, profile, log, opts) {
   }
 
   const formData = await t.evaluate(({ onlyNew, SEEN, REF, seenKeys }) => {
-    const result = { radios: [], texts: [], textareas: [], checkboxes: [], dropdowns: [], handledKeys: [] };
+    const result = { radios: [], texts: [], textareas: [], checkboxes: [], switches: [], dropdowns: [], handledKeys: [] };
     const keyOf = el => {                        // keep identical to countUnseenControls' copy
       const nm = (el.getAttribute("name") || "").trim();
       const lab = ((el.getAttribute("aria-label") || "").trim()
@@ -3052,7 +3752,12 @@ async function fillForm(t, clientName, profile, log, opts) {
       const ctx = (lt + " " + ph + " " + nm + " " + ac).toLowerCase();
 
       const isIdentity = /first name|given name|fname|last name|surname|family name|lname|full name|your name|legal name|phone|mobile|telephone|\btel\b|email/.test(ctx) || inp.type === "tel" || inp.type === "email";
-      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience/.test(ctx);
+      // Date fields do not all contain the word "date": "License Expiration"
+      // and "Certification Expiration" do not, so an optional one was dropped
+      // here before any date rule could see it. The format mask counts too,
+      // since a box labelled only "MM/DD/YYYY" is still a date box.
+      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience/.test(ctx)
+        || /expir|graduat|birth|\bdob\b|available|mm\s*\/\s*dd|dd\s*\/\s*mm|yyyy/.test(ctx);
       const hasValue = !!(inp.value && inp.value.trim());
       const req = inp.getAttribute("required") !== null || inp.getAttribute("aria-required") === "true";
 
@@ -3100,6 +3805,31 @@ async function fillForm(t, clientName, profile, log, opts) {
       const aria = cb.getAttribute("aria-label") || "";
       const parent = (cb.parentElement?.textContent || "").trim().slice(0, 200);
       result.checkboxes.push({ id: cb.id, label: lbl ? lbl.textContent.trim() : "", aria, parent });
+    });
+
+    // Toggle switches. Modern UI kits render consent as a switch rather than a
+    // checkbox, and a switch is usually a <div role="switch"> with no input at
+    // all - so the checkbox pass above cannot see it and the agreement went
+    // unaccepted, blocking the application.
+    document.querySelectorAll('[role="switch"]').forEach((sw, wIdx) => {
+      if (skip(sw)) return;
+      if (sw.getAttribute("aria-checked") === "true" || sw.checked) return;   // already on
+      const lbl = sw.closest("label") || (sw.id ? document.querySelector('label[for="' + CSS.escape(sw.id) + '"]') : null);
+      const aria = sw.getAttribute("aria-label") || "";
+      // The switch is usually a bare <div> with no text of its own, so
+      // closest("div") returns the switch ITSELF and yields nothing - the
+      // wording sits in a sibling. Walk up until an ancestor actually has text.
+      let ctx = "";
+      for (let n = sw.parentElement, hops = 0; n && hops < 5; n = n.parentElement, hops++) {
+        const txt = (n.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt.length > 3 && txt.length < 400) { ctx = txt; break; }
+      }
+      result.switches.push({
+        ref: refOf(sw, "w", wIdx),
+        label: (lbl ? lbl.textContent : "").replace(/\s+/g, " ").trim().slice(0, 160),
+        aria,
+        context: ctx.slice(0, 200)
+      });
     });
 
     document.querySelectorAll("select").forEach((sel, sIdx) => {
@@ -3284,11 +4014,29 @@ async function fillForm(t, clientName, profile, log, opts) {
     }
     else if (ctx.includes("where did you hear") || ctx.includes("how did you hear") || ctx.includes("hear about"))
       val = "Indeed";
-    else if (ctx.includes("date") || ctx.includes("mm/dd") || ctx.includes("today")) {
-      const now = new Date();
-      val = inp.type === "date"
-        ? now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0")
-        : String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0") + "/" + now.getFullYear();
+    else if (dateIntentFor(ctx)) {
+      // Dates come from the Dashboard profile. Only a signature date is
+      // generated here; every other date field used to be filled with TODAY,
+      // so a graduation date and a licence expiry both became the run date.
+      const got = resolveDateForField(ctx, profile);
+      if (got && got.date) {
+        // A native date input needs ISO; everything else takes the format the
+        // control advertises.
+        const style = inp.type === "date" ? "iso"
+          : /dd\s*\/\s*mm/i.test(inp.placeholder || "") ? "dmy"
+          : /yyyy\s*-\s*mm/i.test(inp.placeholder || "") ? "iso"
+          : /^mm\s*\/\s*yyyy$/i.test((inp.placeholder || "").trim()) ? "month"
+          : "us";
+        val = formatDate(got.date, style);
+      } else if (inp.required) {
+        const what = (got && got.intent) || "date";
+        log("  ! " + what + " is not set in the profile - leaving this date blank: " +
+            (inp.label || inp.placeholder || inp.name || "").slice(0, 60));
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Required date has no value in the applicant profile (' + what + ')',
+          inp.label || inp.placeholder || inp.name || 'date');
+        continue;
+      } else continue;
     }
     else if (inp.required) {
       // A required free-text question used to be answered with the literal
@@ -3418,7 +4166,7 @@ async function fillForm(t, clientName, profile, log, opts) {
 
   for (const cb of formData.checkboxes) {
     const text = ((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")).toLowerCase();
-    const shouldCheck = ["agree", "consent", "acknowledge", "electronic", "signature", "policy", "privacy", "terms", "conditions", "accept", "authoriz", "certify", "confirm", "understand"].some(k => text.includes(k));
+    const shouldCheck = looksLikeAgreementText(text);
     if (!shouldCheck) continue;
 
     let el = null, done = false;
@@ -3462,8 +4210,35 @@ async function fillForm(t, clientName, profile, log, opts) {
     } catch {}
   }
 
+  // Toggle switches carrying an agreement. Turned on the same way a person
+  // would - a click on the switch, then a click on its label if that missed -
+  // and only when the surrounding text actually says it is an agreement.
+  for (const sw of formData.switches || []) {
+    const text = (sw.label || "") + " " + (sw.aria || "") + " " + (sw.context || "");
+    if (!looksLikeAgreementText(text)) continue;
+    try {
+      const el = t.locator('[' + AF_REF + '="' + sw.ref + '"]').first();
+      if ((await el.count()) === 0) continue;
+      const isOn = async () => await el.evaluate(e => e.getAttribute("aria-checked") === "true" || !!e.checked).catch(() => false);
+      if (await isOn()) continue;
+
+      await el.scrollIntoViewIfNeeded().catch(() => {});
+      await el.click({ timeout: 3000 }).catch(() => {});
+      if (!(await isOn())) {
+        const lab = el.locator("xpath=ancestor::label[1]");
+        if ((await lab.count().catch(() => 0)) > 0) await lab.first().click({ timeout: 2000 }).catch(() => {});
+      }
+      if (!(await isOn())) {
+        await el.evaluate(e => e.click()).catch(() => {});     // native click, last resort
+      }
+      if (await isOn()) log("  + Switched on: " + (sw.label || sw.aria || "agreement").slice(0, 40));
+      else logValidationFailure(log, profile.company || '', 'Form fill',
+        'Agreement toggle would not switch on', (sw.label || sw.aria || sw.context || "switch").slice(0, 80));
+    } catch {}
+  }
+
   for (const cb of formData.checkboxes) {
-    const shouldCheck = ["agree", "consent", "acknowledge", "electronic", "signature", "policy", "privacy", "terms", "conditions", "accept", "authoriz", "certify", "confirm", "understand"].some(k => ((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")).toLowerCase().includes(k));
+    const shouldCheck = looksLikeAgreementText((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || ""));
     if (shouldCheck) {
       try {
         const el = cb.id ? t.locator('#' + esc(cb.id)) : null;
