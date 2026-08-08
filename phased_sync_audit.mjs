@@ -277,6 +277,4 @@ log(trulyMissing.length === 0
   ? "  The Dashboard can set every concept the automation reads."
   : "  The Dashboard CANNOT set " + trulyMissing.length + " concept(s) the automation reads.");
 
-fs.writeFileSync("PHASE_D_SYNC_AUDIT.txt",
-  "See phased_sync_audit.mjs - regenerate with: node phased_sync_audit.mjs\n");
 process.exit(0);

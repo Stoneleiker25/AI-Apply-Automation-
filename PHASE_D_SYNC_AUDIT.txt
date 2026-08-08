@@ -1,1 +1,159 @@
-See phased_sync_audit.mjs - regenerate with: node phased_sync_audit.mjs
+DASHBOARD / SERVER / AUTOMATION SYNCHRONIZATION AUDIT
+=====================================================
+
+The Dashboard profile is the intended single source of truth for applicant
+data. Each field below is traced through every layer.
+
+server.js profile plumbing
+  OK   acceptsFromRequest
+  OK   passesToClient
+  MISS savesToDisk
+  OK   loadsFromDisk
+  OK   returnedByApi
+
+Fields automation.js reads from the applicant profile
+  field                     dashboard UI  posted  server  automation
+  address                   #address      yes     pass    line 3717
+  age                       MISSING       NO      pass    line 2732
+  applicantAge              MISSING       NO      pass    line 2732
+  availability              MISSING       NO      pass    line 1742
+  availabilityAllDays       MISSING       NO      pass    line 3091
+  birthDate                 MISSING       NO      pass    line 2735
+  birthYear                 MISSING       NO      pass    line 2746
+  birthdate                 MISSING       NO      pass    line 2735
+  canLift                   MISSING       NO      pass    line 3099
+  certifications            MISSING       NO      pass    line 3030
+  certified                 MISSING       NO      pass    line 3028
+  convicted                 MISSING       NO      pass    line 2997
+  country                   MISSING       NO      pass    line 1976
+  countryCode               MISSING       NO      pass    line 3203
+  criminalHistory           MISSING       NO      pass    line 2997
+  criminalRecord            MISSING       NO      pass    line 2997
+  currentEmployer           #currentEmployeryes     pass    line 2951
+  currentTitle              MISSING       NO      pass    line 3842
+  currentlyEmployed         MISSING       NO      pass    line 2949
+  dateOfBirth               MISSING       NO      pass    line 2735
+  degree                    MISSING       NO      pass    line 2824
+  desiredHourlyRate         #desiredHourlyRateyes     pass    line 1740
+  desiredSalary             #desiredSalaryyes     pass    line 1738
+  desiredTitle              MISSING       NO      pass    line 3707
+  disability                MISSING       NO      pass    line 2987
+  dob                       MISSING       NO      pass    line 2735
+  driverLicense             MISSING       NO      pass    line 1751
+  driversLicense            #driversLicenseyes     pass    line 1751
+  drugUse                   MISSING       NO      pass    line 3007
+  earliestStartDate         #startDate    yes     pass    line 1742
+  education                 MISSING       NO      pass    line 2824
+  educationLevel            MISSING       NO      pass    line 2824
+  email                     #email        yes     pass    line 1403
+  employed                  MISSING       NO      pass    line 2949
+  ethnicity                 #ethnicity    yes     pass    line 3105
+  expectedHourlyRate        MISSING       NO      pass    line 1740
+  expectedSalary            MISSING       NO      pass    line 1738
+  felony                    MISSING       NO      pass    line 2997
+  gender                    #gender       yes     pass    line 3102
+  github                    #github       yes     pass    line 1759
+  githubUrl                 MISSING       NO      pass    line 1759
+  github_url                MISSING       NO      pass    line 1759
+  highestEducation          MISSING       NO      pass    line 2824
+  hourlyRate                MISSING       NO      pass    line 1740
+  isEmployed                MISSING       NO      pass    line 2949
+  licensed                  MISSING       NO      pass    line 3028
+  licenses                  MISSING       NO      pass    line 3030
+  linkedin                  #linkedin     yes     pass    line 1757
+  linkedinProfile           MISSING       NO      pass    line 3684
+  linkedinUrl               MISSING       NO      pass    line 1757
+  linkedin_url              MISSING       NO      pass    line 1757
+  location                  #location     yes     pass    line 1986
+  noticePeriod              #noticePeriod yes     pass    line 1744
+  phone                     #phone        yes     pass    line 1402
+  phoneCountry              MISSING       NO      pass    line 3203
+  portfolio                 #portfolio    yes     pass    line 1761
+  portfolioUrl              MISSING       NO      pass    line 1761
+  portfolio_url             MISSING       NO      pass    line 1761
+  professionalLicense       MISSING       NO      pass    line 3028
+  referred                  MISSING       NO      pass    line 2966
+  relocate                  MISSING       NO      pass    line 1753
+  relocation                MISSING       NO      pass    line 1753
+  role                      MISSING       NO      pass    line 3842
+  salary                    MISSING       NO      pass    line 1738
+  sponsorship               #sponsorship  yes     pass    line 2938
+  startDate                 MISSING       NO      pass    line 1742
+  state                     MISSING       NO      pass    line 1998
+  targetTitle               MISSING       NO      pass    line 3707
+  travel                    MISSING       NO      pass    line 1755
+  traveling                 MISSING       NO      pass    line 1755
+  usCitizen                 #usCitizen    yes     pass    line 2942
+  usesDrugs                 MISSING       NO      pass    line 3007
+  veteran                   #veteran      yes     pass    line 3108
+  website                   #website      yes     pass    line 1763
+  websiteUrl                MISSING       NO      pass    line 1763
+  website_url               MISSING       NO      pass    line 1763
+  willingToRelocate         #willingToRelocateyes     pass    line 1753
+  willingToTravel           #willingToTravelyes     pass    line 1755
+  yearOfBirth               MISSING       NO      pass    line 2746
+  zip                       #zip          yes     pass    line 3713
+
+FINDINGS
+--------
+
+1. Fields the automation reads that the Dashboard never sends
+   38 genuinely unreachable, 22 covered by a settable alias
+
+   1a. GENUINELY UNREACHABLE - no spelling of these can be set
+       20 concept(s), 38 field name(s)
+       - age                   (also applicantAge)   automation.js:2732
+       - availabilityAllDays      automation.js:3091
+       - birthYear             (also yearOfBirth)   automation.js:2746
+       - canLift                  automation.js:3099
+       - criminalHistory       (also convicted, felony, criminalRecord)   automation.js:2997
+       - currentlyEmployed     (also employed, isEmployed)   automation.js:2949
+       - currentTitle          (also role)   automation.js:3842
+       - dateOfBirth           (also dob, birthDate, birthdate)   automation.js:2735
+       - degree                   automation.js:2824
+       - desiredTitle          (also targetTitle)   automation.js:3707
+       - disability               automation.js:2987
+       - drugUse               (also usesDrugs)   automation.js:3007
+       - education                automation.js:2824
+       - educationLevel           automation.js:2824
+       - highestEducation         automation.js:2824
+       - licenses              (also certifications)   automation.js:3030
+       - phoneCountry          (also country, countryCode)   automation.js:3203
+       - professionalLicense   (also licensed, certified)   automation.js:3028
+       - referred                 automation.js:2966
+       - state                    automation.js:1998
+
+   1b. Alternate spellings, satisfied by a field that IS settable (22)
+       desiredSalary          also accepts: expectedSalary, salary
+       desiredHourlyRate      also accepts: hourlyRate, expectedHourlyRate
+       earliestStartDate, noticePeriod also accepts: startDate, availability
+       driversLicense         also accepts: driverLicense
+       willingToRelocate      also accepts: relocate, relocation
+       willingToTravel        also accepts: travel, traveling
+       linkedin               also accepts: linkedinUrl, linkedin_url, linkedinProfile
+       github                 also accepts: githubUrl, github_url
+       portfolio, website     also accepts: portfolioUrl, portfolio_url, url
+       website                also accepts: url, websiteUrl, website_url
+       currentEmployer        also accepts: company
+
+2. Fields the Dashboard sends that no input populates (0)
+   none
+
+3. Orphan fields - sent by the Dashboard, never read by the automation (0)
+   none
+
+4. Hardcoded applicant values in automation.js
+   - 1x    "Indeed" as the job source
+   - 1x    "20" as a salary/rate fallback
+   - 3x    "N/A" as a required-field fallback
+   - 10x   a hardcoded "Yes" answer
+   - 5x    a hardcoded "No" answer
+
+SUMMARY
+  profile fields traced ............ 80
+  genuinely unreachable ............ 38
+  alternate spellings (covered) .... 22
+  dashboard fields with no input ... 0
+  orphan fields .................... 0
+
+  The Dashboard CANNOT set 38 concept(s) the automation reads.
