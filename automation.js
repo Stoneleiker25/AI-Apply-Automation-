@@ -613,6 +613,8 @@ export const __testables = {
   pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
   // Phase C: searchable dropdowns.
   desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText, pickAffirmativeIndex,
+  // Phase D: dates and calendars.
+  parseProfileDate, formatDate, dateIntentFor, resolveDateForField, fillDatePickers,
   readDropdownOptions, waitForOptionsSettle, scrollDropdownFor, clickDropdownOption, readDropdownValue,
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
@@ -1912,6 +1914,261 @@ const COMBO_SEL = [
   '.MuiAutocomplete-root', '.ant-select', '.select2-container'
 ].join(",");
 
+// --- Dates and calendars ----------------------------------------------------
+// Every date the engine enters comes from the applicant's Dashboard profile.
+// The one exception is a SIGNATURE date - "date signed", "today's date" - which
+// is a property of the act of applying, not of the applicant, and is the only
+// date legitimately generated here.
+//
+// Before this, any field whose label mentioned a date was filled with TODAY:
+// a graduation date, a licence expiry and an availability date all became the
+// day the application ran.
+
+// Accepts what a person actually types into a Dashboard box - 2026-09-01,
+// 09/01/2026, Sep 1 2026, "immediately" - and returns a Date, or null.
+function parseProfileDate(v){
+  const s = String(v == null ? "" : v).trim();
+  if (!s) return null;
+  if (/^(asap|immediate|immediately|now|anytime|any time|flexible)$/i.test(s)) return new Date();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);            // ISO
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);      // US
+  if (m) return new Date(+m[3], +m[1] - 1, +m[2]);
+  m = s.match(/^(\d{1,2})[\/\-](\d{4})$/);                     // MM/YYYY
+  if (m) return new Date(+m[2], +m[1] - 1, 1);
+  m = s.match(/^(\d{4})$/);                                    // YYYY
+  if (m) return new Date(+m[1], 0, 1);
+  const d = new Date(s);                                       // "Sep 1 2026"
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function formatDate(d, style){
+  if (!d || isNaN(d.getTime())) return "";
+  const y = d.getFullYear(), mo = String(d.getMonth() + 1).padStart(2, "0"), da = String(d.getDate()).padStart(2, "0");
+  switch (style) {
+    case "iso":   return y + "-" + mo + "-" + da;
+    case "us":    return mo + "/" + da + "/" + y;
+    case "dmy":   return da + "/" + mo + "/" + y;
+    case "long":  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    case "month": return mo + "/" + y;
+    case "year":  return String(y);
+    default:      return mo + "/" + da + "/" + y;
+  }
+}
+
+// Which profile field a date control is asking for. Order matters: the more
+// specific intents are tested first, because "graduation date" also contains
+// "date" and "expiration date" also contains "date".
+function dateIntentFor(label){
+  const q = String(label || "").toLowerCase();
+  if (/\b(date of birth|birth\s*date|birthday|dob)\b/.test(q)) return "dateOfBirth";
+  if (/\bgraduat/.test(q)) return "graduationDate";
+  if (/\b(licen[sc]e)\b[^.?]{0,24}\b(expir|renew)/.test(q) || /\bexpir\w*[^.?]{0,20}\blicen[sc]e\b/.test(q)) return "licenseExpiration";
+  if (/\bcertificat\w*\b[^.?]{0,24}\b(expir|renew)/.test(q) || /\bexpir\w*[^.?]{0,20}\bcertificat/.test(q)) return "certificationExpiration";
+  if (/\b(available|availability)\b/.test(q)) return "dateAvailable";
+  if (/\b(start|begin|commence)\b/.test(q)) return "earliestStartDate";
+  // A signature/today date is about the application, not the applicant.
+  if (/\b(today|current date|date signed|signature date|date of (application|signature)|sign(ed)? on)\b/.test(q)) return "__TODAY__";
+  if (/\bdate\b|\bmm\s*\/\s*dd\b/.test(q)) return "__GENERIC__";
+  return null;
+}
+
+// The date this control should carry, or null when the profile does not say.
+// Never invents an applicant date: an unknown graduation date stays empty and
+// is reported, rather than being filled with today.
+function resolveDateForField(label, profile){
+  const intent = dateIntentFor(label);
+  if (!intent) return null;
+  const pr = profile || {};
+  if (intent === "__TODAY__") return { date: new Date(), source: "today (signature date)" };
+
+  const CHAIN = {
+    dateOfBirth: ["dateOfBirth", "dob", "birthDate", "birthdate"],
+    graduationDate: ["graduationDate", "graduation"],
+    licenseExpiration: ["licenseExpiration", "licenceExpiration", "licenseExpiry"],
+    certificationExpiration: ["certificationExpiration", "certExpiration", "certificationExpiry"],
+    dateAvailable: ["dateAvailable", "availableDate", "earliestStartDate", "startDate", "availability"],
+    earliestStartDate: ["earliestStartDate", "startDate", "dateAvailable", "availableDate", "availability"]
+  };
+
+  if (intent === "__GENERIC__") {
+    // An unlabelled date box: the start date is the only sensible applicant
+    // date to offer, and only if the profile actually carries one.
+    for (const f of CHAIN.earliestStartDate) {
+      const d = parseProfileDate(pr[f]);
+      if (d) return { date: d, source: f };
+    }
+    // A box labelled only "Date" - the one beside a signature line - is the
+    // date of the application, not a fact about the applicant. Leaving it
+    // blank blocks the form. This applies ONLY to a bare label: a graduation
+    // date or an expiry with nothing in the profile still stays empty.
+    const bare = /^\s*(date|date\s*\*|todays?\s*date|dated)\s*[:*]?\s*$/i.test(String(label || "").trim());
+    if (bare) return { date: new Date(), source: "today (signature date)" };
+    return null;
+  }
+
+  for (const f of (CHAIN[intent] || [intent])) {
+    const d = parseProfileDate(pr[f]);
+    if (d) return { date: d, source: f };
+  }
+  return { date: null, source: null, intent };     // asked for, but not in the profile
+}
+
+// Date pickers that are not a plain input: React DatePicker, MUI, Ant Design,
+// Flatpickr and hand-rolled calendar popups. All of them accept keyboard entry
+// into their text input, so that is tried first - it is what a person does and
+// it avoids navigating a calendar month by month. Clicking a day cell is the
+// fallback for pickers that are readonly or ignore typing.
+const DP_ROOT_SEL = [
+  '.react-datepicker__input-container', '.react-datepicker-wrapper',
+  '.MuiFormControl-root:has(.MuiInputAdornment-root)', '[class*="MuiDatePicker"]', '[class*="MuiDateField"]',
+  '.ant-picker', '.flatpickr-wrapper',
+  'input.flatpickr-input', 'input[data-toggle="datepicker"]', 'input[class*="datepicker" i]'
+].join(",");
+
+const DP_CAL_SEL = [
+  '.react-datepicker', '.MuiPickersPopper-root', '.MuiCalendarPicker-root', '.MuiDateCalendar-root',
+  '.ant-picker-dropdown', '.flatpickr-calendar', '[role="dialog"][class*="picker" i]',
+  '[class*="calendar" i][class*="open" i]'
+].join(",");
+
+const DP_DAY_SEL = [
+  '.react-datepicker__day:not(.react-datepicker__day--outside-month)',
+  '.MuiPickersDay-root', '.ant-picker-cell-inner',
+  '.flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)',
+  '[role="gridcell"]:not([aria-disabled="true"])', 'td[data-day]'
+].join(",");
+
+async function fillDatePickers(t, profile, log){
+  let handled = 0;
+  let boxes = [];
+  try {
+    boxes = await t.evaluate(({ ROOT, SEEN }) => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      // A format mask is not a label. "MM/DD/YYYY" and "Select date" say
+      // nothing about WHICH date is being asked for, and preferring the
+      // placeholder over the real label made a licence expiry, a certification
+      // expiry and a date of birth all resolve to the generic start date.
+      const isMask = s => !s || /^\s*(mm|dd|yyyy|yy)[\s\/.-]*(mm|dd|yyyy|yy)?[\s\/.-]*(mm|dd|yyyy|yy)?\s*$/i.test(s) ||
+                           /^\s*(select|choose|pick)\b/i.test(s) || /^\s*date\s*$/i.test(s);
+      const labelOf = el => {
+        const al = el.getAttribute("aria-label"); if (al && !isMask(al)) return al;
+        const lab = el.closest("label"); if (lab && !isMask(lab.textContent.trim())) return lab.textContent.trim();
+        if (el.id) { const f = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (f && !isMask(f.textContent.trim())) return f.textContent.trim(); }
+        const innerAria = el.querySelector("input[aria-label]");
+        if (innerAria && !isMask(innerAria.getAttribute("aria-label"))) return innerAria.getAttribute("aria-label");
+        let n = el, hops = 0;
+        while (n && hops++ < 5) {
+          let prev = n.previousElementSibling;
+          while (prev) {
+            const txt = (prev.textContent || "").trim();
+            if (txt && txt.length < 80 && !prev.querySelector("input,select,textarea")) return txt;
+            prev = prev.previousElementSibling;
+          }
+          n = n.parentElement;
+        }
+        // Last resort only: a placeholder that actually names something.
+        const inner = el.querySelector("input[placeholder]");
+        const ph = inner ? inner.getAttribute("placeholder") : "";
+        return isMask(ph) ? "" : (ph || "");
+      };
+      const out = [];
+      document.querySelectorAll(ROOT).forEach((el, i) => {
+        if (!vis(el)) return;
+        const inp = el.tagName === "INPUT" ? el : el.querySelector("input");
+        if (inp && inp.value && inp.value.trim()) return;       // already answered
+        el.setAttribute("data-auto-dp", String(i));
+        out.push({ key: String(i), label: (labelOf(el) || (inp && inp.getAttribute("placeholder")) || "").slice(0, 140) });
+      });
+      return out;
+    }, { ROOT: DP_ROOT_SEL, SEEN: AF_SEEN });
+  } catch { return 0; }
+  if (!boxes.length) return 0;
+
+  for (const box of boxes) {
+    const name = (box.label || "date").slice(0, 70);
+    try {
+      const got = resolveDateForField(box.label, profile);
+      if (!got) continue;                       // not a date we know how to source
+      if (!got.date) {
+        log("  ! " + (got.intent || "date") + " is not set in the profile - leaving this picker blank: " + name);
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Date picker has no value in the applicant profile (' + (got.intent || "date") + ')', name);
+        continue;
+      }
+
+      const root = t.locator('[data-auto-dp="' + box.key + '"]').first();
+      const input = (await root.evaluate(e => e.tagName === "INPUT").catch(() => false))
+        ? root : root.locator("input").first();
+      if ((await input.count().catch(() => 0)) === 0) continue;
+
+      const ph = (await input.getAttribute("placeholder").catch(() => "")) || "";
+      const type = (await input.getAttribute("type").catch(() => "")) || "";
+      const style = type === "date" ? "iso"
+        : /dd\s*[\/.-]\s*mm/i.test(ph) ? "dmy"
+        : /yyyy\s*-\s*mm/i.test(ph) ? "iso"
+        : /^mm\s*\/\s*yyyy$/i.test(ph.trim()) ? "month"
+        : "us";
+      const want = formatDate(got.date, style);
+
+      // 1. Keyboard entry - what a person does, and every one of these
+      //    libraries accepts it.
+      await input.scrollIntoViewIfNeeded().catch(() => {});
+      await input.click({ timeout: 3000 }).catch(() => {});
+      await input.fill("").catch(() => {});
+      await input.type(want, { delay: 25 }).catch(() => {});
+      await t.keyboard.press("Enter").catch(() => {});
+      await t.waitForTimeout(250);
+      let have = (await input.inputValue().catch(() => "")) || "";
+
+      // 2. Calendar fallback: open it and click the day cell.
+      if (!have.trim()) {
+        await input.click({ timeout: 2000 }).catch(() => {});
+        await t.waitForTimeout(350);
+        const clicked = await t.evaluate(({ CAL, DAY, y, m, d }) => {
+          const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const cal = [...document.querySelectorAll(CAL)].filter(vis).pop();
+          if (!cal) return false;
+          const want = String(d);
+          const cells = [...cal.querySelectorAll(DAY)].filter(vis);
+          // Prefer a cell that states its full date, then a plain day number.
+          const byLabel = cells.find(c => {
+            const a = (c.getAttribute("aria-label") || "") + " " + (c.getAttribute("title") || "");
+            return a && new RegExp("\\b" + d + "\\b").test(a) && new RegExp("\\b" + y + "\\b").test(a);
+          });
+          const byText = cells.find(c => (c.innerText || c.textContent || "").trim() === want);
+          const target = byLabel || byText;
+          if (!target) return false;
+          target.scrollIntoView({ block: "center" });
+          for (const ev of ["mouseover", "mousedown", "mouseup", "click"])
+            target.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
+          return true;
+        }, { CAL: DP_CAL_SEL, DAY: DP_DAY_SEL,
+             y: got.date.getFullYear(), m: got.date.getMonth() + 1, d: got.date.getDate() }).catch(() => false);
+        if (clicked) { await t.waitForTimeout(300); have = (await input.inputValue().catch(() => "")) || ""; }
+      }
+
+      await t.keyboard.press("Escape").catch(() => {});
+
+      // 3. Verify: the control must actually hold the date we meant.
+      const okDay = have && String(got.date.getDate()) && new RegExp("\\b" + got.date.getFullYear() + "\\b").test(have);
+      if (have.trim() && (have.trim() === want || okDay)) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + have.trim() + (got.source ? "   (from profile." + got.source + ")" : ""));
+      } else {
+        log("  ! date picker would not accept a value: " + name + (have ? " (shows " + JSON.stringify(have) + ")" : ""));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Date picker did not take the profile date', name);
+      }
+    } catch (e) {
+      log("  ! date picker error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return handled;
+}
+
 // --- Searchable dropdowns ---------------------------------------------------
 // React Select, MUI Autocomplete, Ant Design, Select2 and plain ARIA comboboxes
 // all render an input plus a popup listbox instead of a <select>. Three things
@@ -2573,6 +2830,7 @@ async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
 
     if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
+    await fillDatePickers(t, profile, log).catch(() => 0);  // React DatePicker / MUI / Ant / Flatpickr / popups
     // A radio the safety net answers here can itself reveal fields, so it has
     // to run INSIDE the loop - not only once after it, as it used to.
     await ensureRadiosAnswered(t, profile, log).catch(() => true);
@@ -3477,7 +3735,12 @@ async function fillForm(t, clientName, profile, log, opts) {
       const ctx = (lt + " " + ph + " " + nm + " " + ac).toLowerCase();
 
       const isIdentity = /first name|given name|fname|last name|surname|family name|lname|full name|your name|legal name|phone|mobile|telephone|\btel\b|email/.test(ctx) || inp.type === "tel" || inp.type === "email";
-      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience/.test(ctx);
+      // Date fields do not all contain the word "date": "License Expiration"
+      // and "Certification Expiration" do not, so an optional one was dropped
+      // here before any date rule could see it. The format mask counts too,
+      // since a box labelled only "MM/DD/YYYY" is still a date box.
+      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience/.test(ctx)
+        || /expir|graduat|birth|\bdob\b|available|mm\s*\/\s*dd|dd\s*\/\s*mm|yyyy/.test(ctx);
       const hasValue = !!(inp.value && inp.value.trim());
       const req = inp.getAttribute("required") !== null || inp.getAttribute("aria-required") === "true";
 
@@ -3734,11 +3997,29 @@ async function fillForm(t, clientName, profile, log, opts) {
     }
     else if (ctx.includes("where did you hear") || ctx.includes("how did you hear") || ctx.includes("hear about"))
       val = "Indeed";
-    else if (ctx.includes("date") || ctx.includes("mm/dd") || ctx.includes("today")) {
-      const now = new Date();
-      val = inp.type === "date"
-        ? now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0")
-        : String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0") + "/" + now.getFullYear();
+    else if (dateIntentFor(ctx)) {
+      // Dates come from the Dashboard profile. Only a signature date is
+      // generated here; every other date field used to be filled with TODAY,
+      // so a graduation date and a licence expiry both became the run date.
+      const got = resolveDateForField(ctx, profile);
+      if (got && got.date) {
+        // A native date input needs ISO; everything else takes the format the
+        // control advertises.
+        const style = inp.type === "date" ? "iso"
+          : /dd\s*\/\s*mm/i.test(inp.placeholder || "") ? "dmy"
+          : /yyyy\s*-\s*mm/i.test(inp.placeholder || "") ? "iso"
+          : /^mm\s*\/\s*yyyy$/i.test((inp.placeholder || "").trim()) ? "month"
+          : "us";
+        val = formatDate(got.date, style);
+      } else if (inp.required) {
+        const what = (got && got.intent) || "date";
+        log("  ! " + what + " is not set in the profile - leaving this date blank: " +
+            (inp.label || inp.placeholder || inp.name || "").slice(0, 60));
+        logValidationFailure(log, profile.company || '', 'Form fill',
+          'Required date has no value in the applicant profile (' + what + ')',
+          inp.label || inp.placeholder || inp.name || 'date');
+        continue;
+      } else continue;
     }
     else if (inp.required) {
       // A required free-text question used to be answered with the literal

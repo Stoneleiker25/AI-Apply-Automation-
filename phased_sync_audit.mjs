@@ -35,6 +35,18 @@ function automationFields(src) {
       }
     }
   }
+  // Fields read through a lookup table - `for (const f of CHAIN[intent]) pr[f]`
+  // - are invisible to the patterns above, so every one of them would be
+  // reported as an orphan the automation never reads. Pick the names out of the
+  // table itself.
+  const chain = src.match(/const CHAIN = \{[\s\S]*?\n  \};/);
+  if (chain) {
+    const line = src.slice(0, src.indexOf(chain[0])).split("\n").length;
+    let m2; const re2 = /["']([A-Za-z_][A-Za-z0-9_]*)["']/g;
+    while ((m2 = re2.exec(chain[0]))) if (!out.has(m2[1])) out.set(m2[1], line);
+    const keys = chain[0].match(/^\s{4}([A-Za-z_][A-Za-z0-9_]*):/gm) || [];
+    for (const k of keys) { const n = k.trim().replace(":", ""); if (!out.has(n)) out.set(n, line); }
+  }
   return out;
 }
 
