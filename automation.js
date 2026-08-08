@@ -612,7 +612,7 @@ export const __testables = {
   // High-stakes answer helpers, for the answer-quality audit.
   pickJobSourceIndex, applicantEducationRank, requiredEducationRank, educationRankFromText,
   // Phase C: searchable dropdowns.
-  desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText,
+  desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText, pickAffirmativeIndex,
   readDropdownOptions, waitForOptionsSettle, scrollDropdownFor, clickDropdownOption, readDropdownValue,
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
@@ -1978,6 +1978,22 @@ function desiredDropdownValue(label, profile){
     return mk("United States", ["united states"], COUNTRY_SYNONYMS["united states"], ["us"]);
   }
 
+  // A combined location box ("City, state", "Location", "City and state") is
+  // asking WHERE the applicant is, not which state. Seen live: the label
+  // matched the state rule, the engine searched "Texas", and picked
+  // "Texas City, TX" - a different city in the right state.
+  if (/\bcity\b|\blocation\b|\bcity,?\s*(and\s*)?state\b/.test(lt)) {
+    const loc = String(pr.location || "").trim();
+    if (!loc) return null;
+    const city = loc.split(",")[0].trim();
+    const abbr = (loc.split(",")[1] || "").trim().toUpperCase();
+    const full = US_STATES[abbr] || "";
+    const exact = [normalizeOptionText(loc)];
+    if (city && abbr) exact.push(normalizeOptionText(city + ", " + abbr));
+    if (city && full) exact.push(normalizeOptionText(city + ", " + full));
+    return { query: loc, exact, syn: city ? [normalizeOptionText(city)] : [], iso: [] };
+  }
+
   if (/\b(state|province|region)\b/.test(lt)) {
     const abbr = ((pr.location || "").split(",")[1] || pr.state || "").trim().toUpperCase();
     const full = US_STATES[abbr] || "";
@@ -3050,7 +3066,19 @@ function decideAnswer(qText, optTexts, pr) {
 
   // Agreements rendered as radios. Must come before the resume-evidence
   // fallback, which has no notion of consent and was declining them.
-  if (AGREEMENT_Q_RE.test(q) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
+  //
+  // The OPTIONS are the more reliable signal. Seen live: "I consent / I do not
+  // consent" was answered "I do not consent", because the question carries no
+  // agreement noun ("terms", "policy") for the wording rule to catch - the
+  // consent verb is in the options, not in the question.
+  const optsAreConsent = (() => {
+    const o = (optTexts || []).map(x => String(x || "").toLowerCase());
+    if (o.length < 2 || o.length > 4) return false;
+    const pos = o.some(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify)\b/.test(x));
+    const neg = o.some(x => /^\s*(i\s+)?(do not|don't|decline|disagree|reject|refuse)\b/.test(x));
+    return pos && neg;
+  })();
+  if ((AGREEMENT_Q_RE.test(q) || optsAreConsent) && !SELF_ID_Q_RE.test(q)) return "__AFFIRM__";
 
   // Use intelligent resume analysis for questions without hardcoded answers
   if (hasYesNo && _candidateProfile) {

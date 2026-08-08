@@ -100,6 +100,19 @@ async function run(browser, html) {
     check("curly apostrophes normalised", NEW.normalizeOptionText("Cote d’Ivoire").includes("'"));
     check("matches despite padding", NEW.scoreDropdownOption("  United States  ", want) >= 100);
 
+    log("\n=== A combined location box is not a state box ===");
+    // Found on a live form: the label "City, state" matched the state rule, the
+    // engine searched "Texas", and selected "Texas City, TX" - the right state,
+    // the wrong city.
+    const locWant = NEW.desiredDropdownValue("City, state", PROFILE);
+    check("resolves to the profile location", locWant && locWant.query === "Austin, TX", locWant && locWant.query);
+    check("Austin, TX matches exactly", NEW.scoreDropdownOption("Austin, TX", locWant) >= 100);
+    check("Texas City, TX does NOT match", NEW.scoreDropdownOption("Texas City, TX", locWant) < 0);
+    check("picks Austin over other Texas cities",
+          ["Texas City, TX", "Austin, TX", "Dallas, TX"][NEW.pickDropdownOption(["Texas City, TX", "Austin, TX", "Dallas, TX"], locWant)] === "Austin, TX");
+    check("a plain State box still wants the state",
+          NEW.desiredDropdownValue("State", PROFILE).query === "Texas");
+
     log("\n=== Profile drives the value, not the list ===");
     const uk = NEW.desiredDropdownValue("Country", { ...PROFILE, country: "United Kingdom" });
     check("an explicit profile country is used", uk.query === "United Kingdom", uk.query);
