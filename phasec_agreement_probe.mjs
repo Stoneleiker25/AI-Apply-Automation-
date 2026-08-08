@@ -23,7 +23,9 @@ const check = (n, c, x) => { log((c ? "  PASS " : "  FAIL ") + n + (x ? " -> " +
 const PROFILE = { name: "Stone Leiker", location: "Austin, TX", usCitizen: "yes", sponsorship: "no" };
 const RESUME = "2011 - Present Warehouse Associate, Austin TX";
 
-// Every wording from the specification.
+// Every wording from the specification. The last four are bare document names -
+// on many forms the whole question IS the document's name, with no verb for a
+// wording rule to catch, and all four fell through to the AI before this suite.
 const WORDINGS = [
   "I agree", "I consent", "Yes, I agree to sign electronically",
   "Electronic signature", "Electronic consent", "Accept", "Accept Terms",
@@ -32,7 +34,8 @@ const WORDINGS = [
   "I have reviewed and agree", "I accept the agreement",
   "I accept the terms and conditions", "I agree to the privacy policy",
   "I agree to the disclosures", "I agree to the electronic records policy",
-  "Continue with electronic signature"
+  "Continue with electronic signature",
+  "Privacy Policy", "Electronic Records", "Terms and Conditions", "Disclosures"
 ];
 
 // Option pairs, each tried in both orders.
@@ -142,6 +145,21 @@ const SNAP = `(() => {
     check("NO negative option is ever selected", newNeg === 0, newNegCases.slice(0, 3).join(" | "));
     check("every wording is deterministic (no AI needed)", newAI === 0, newAICases.slice(0, 3).join(" | "));
     check("strictly better than before on AI reliance", newAI <= oldAI, oldAI + " -> " + newAI);
+
+    // ---- the rule must not over-reach ----
+    // Matching a bare document name risks swallowing real questions that merely
+    // mention one. These must stay ordinary questions.
+    log("\n=== Questions that only MENTION a policy are not consent controls ===");
+    for (const q of ["Does our privacy policy require you to have 5 years of experience?",
+                     "Have you ever violated a company privacy policy?",
+                     "How many years have you worked under an electronic records system?"]) {
+      const a = NEW.decideAnswer(q, ["Yes", "No"], PROFILE);
+      check("not treated as consent: " + q.slice(0, 52), a !== "__AFFIRM__", String(a));
+    }
+    check("voluntary self-identification is never treated as consent",
+          NEW.decideAnswer("Race/Ethnicity", ["I consent", "I do not consent"], PROFILE) === "decline");
+    check("a disability question still comes from the profile",
+          NEW.decideAnswer("Voluntary Self-Identification of Disability", ["Yes", "No"], { ...PROFILE, disability: "yes" }) === "Yes");
 
     // ---- the affirmative side is chosen regardless of order ----
     log("\n=== The affirmative option, whichever side it is on ===");

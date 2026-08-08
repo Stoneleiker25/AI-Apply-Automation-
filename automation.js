@@ -2848,13 +2848,25 @@ const AGREEMENT_Q_RE = new RegExp([
   // "I have read and agree", "I have reviewed and agree"
   "\\bi\\s+have\\s+(read|reviewed)\\b[^.?]{0,40}\\b(agree|accept|consent|understand)\\b",
   "\\bi\\s+have\\s+read\\b",
-  // electronic signature / consent / records in any arrangement
-  "\\b(electronic|e-)\\s*-?\\s*(signature|signing|consent|record|records|disclosure)\\b",
+  // Electronic signature / signing / consent / disclosure name a consent
+  // control wherever they appear. "electronic records" deliberately does NOT
+  // appear here: it is a system as often as it is an agreement, and a free
+  // mention turned "how many years have you worked under an electronic records
+  // system?" into a consent control. It is still covered as a bare document
+  // name below, and by the verb+noun rule in "I agree to the electronic
+  // records policy".
+  "\\b(electronic|e-)\\s*-?\\s*(signature|signing|consent|disclosure)\\b",
   "\\bsign\\s+electronically\\b",
   "\\bcontinue\\s+with\\s+electronic\\s+signature\\b",
   // "Accept Terms", "Accept & Continue"
   "^\\s*accept\\b",
-  "\\baccept\\s*(&|and)\\s*continue\\b"
+  "\\baccept\\s*(&|and)\\s*continue\\b",
+  // The question is JUST the document's name - "Privacy Policy", "Terms and
+  // Conditions", "Disclosures". There is no verb for the rules above to catch,
+  // and these were falling through to the AI. Anchored to the whole string, so
+  // a longer question that merely mentions a policy is still judged on its own
+  // wording rather than being treated as a consent control.
+  "^\\s*(the\\s+|our\\s+)?(privacy\\s+(policy|notice|statement)|terms\\s*(and|&)\\s*conditions|terms\\s+of\\s+(use|service)|electronic\\s+records?(\\s+(policy|notice|agreement))?|disclosures?|acknowledgements?|acknowledgments?|consent|authorization|agreement|e-?sign(ature)?\\s*(consent|agreement|disclosure)?)\\s*[.:]?\\s*$"
 ].join("|"), "i");
 const SELF_ID_Q_RE = /\b(gender|sex|ethnicit|race|hispanic|latino|veteran|disabilit|self-?identif)/i;
 
