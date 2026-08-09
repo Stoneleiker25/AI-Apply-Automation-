@@ -619,6 +619,11 @@ export const __testables = {
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
+  // Phase E: multi-select controls, repeating groups, and "Add another" sections.
+  parseListField, desiredMultiValues, readMultiSelectChips, fillNativeMultiSelects,
+  detectCheckboxMultiGroups, fillCheckboxMultiGroups, fillMultiSelects,
+  handleAddAnotherSections, clickAddAnotherOnce,
+  get ADD_ANOTHER(){ return { PATTERNS: ADD_ANOTHER_PATTERNS, MAX: ADD_ANOTHER_MAX }; },
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -2539,6 +2544,7 @@ async function fillComboboxes(t, profile, log){
       document.querySelectorAll(sel).forEach((el, i) => {
         if (!vis(el)) return;
         if (el.closest("select")) return;                 // native handled elsewhere
+        if (el.hasAttribute("data-auto-multi-handled")) return;  // Phase E already filled this as a multi-select
         if (already(el)) return;                          // already answered
         el.setAttribute("data-auto-combo", String(i));
         out.push({ key: String(i), label: labelOf(el).slice(0, 120) });
@@ -2651,6 +2657,423 @@ async function fillComboboxes(t, profile, log){
       log("  ! searchable dropdown error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
     }
   }
+  return handled;
+}
+
+// --- Phase E: multi-select controls -----------------------------------------
+// Skills, languages, certifications, industries, job categories, work
+// locations, areas of expertise - questions with MULTIPLE correct answers
+// instead of one. The control can be a native <select multiple>, a react-
+// select / MUI / Ant Design / Select2 combobox running in multi mode, a chip
+// / tag / token input, or a plain group of checkboxes. All of them are read
+// the same way: the LABEL decides which profile array answers it (never the
+// widget's position or type), and every value the profile lists is selected -
+// no more, no fewer, and never twice.
+
+// Splits a Dashboard text box ("Python, SQL, JavaScript") into the list of
+// values it names. Accepts commas, semicolons or newlines, because a person
+// typing into a plain text field will use whichever separator comes to mind.
+function parseListField(v){
+  return String(v == null ? "" : v)
+    .split(/[,;\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+// What the applicant's profile says a MULTI-select control should contain,
+// keyed off the control's label - mirrors desiredDropdownValue's approach for
+// single selects. Returns null when the label names no known multi-value
+// field, so the control is left for other handlers (or a human) rather than
+// guessed at. Patterns are deliberately specific: a bare "Location" or
+// "State" must keep resolving to the single-value rules in
+// desiredDropdownValue, so these only match wording that actually implies
+// more than one answer (plural nouns, "work locations", "areas of").
+function desiredMultiValues(label, profile){
+  const lt = String(label || "").toLowerCase();
+  const pr = profile || {};
+
+  if (/\blanguages?\b/.test(lt)) return { field: "languages", values: parseListField(pr.languages) };
+
+  if (/\bcertificat|\blicens|\blicenc/.test(lt)) {
+    const own = parseListField(pr.licenses);
+    return { field: "certifications", values: own.length ? own : parseListField(pr.certifications) };
+  }
+
+  if (/\bindustr(y|ies)\b/.test(lt)) return { field: "industries", values: parseListField(pr.industries) };
+
+  if (/\bjob\s*categor(y|ies)\b|\bcategories\b|\bjob\s*type(s)?\b/.test(lt))
+    return { field: "jobCategories", values: parseListField(pr.jobCategories) };
+
+  if (/\bwork\s*locations?\b|\bpreferred\s*locations?\b|\blocations?\s+(you|are)\s+(willing|available)/.test(lt))
+    return { field: "workLocations", values: parseListField(pr.workLocations) };
+
+  if (/\bareas?\s+of\s+expertise\b|\bexpertise\b|\bspecializ/.test(lt))
+    return { field: "areasOfExpertise", values: parseListField(pr.areasOfExpertise) };
+
+  if (/\bskills?\b|\bsoftware\b|\btools?\b|\bproficienc/.test(lt)) {
+    const own = parseListField(pr.skills);
+    if (own.length) return { field: "skills", values: own };
+    return { field: "skills", values: (_candidateProfile && _candidateProfile.skills) || [] };
+  }
+
+  return null;
+}
+
+// Chips / tags a multi-select control has already COMMITTED, scoped to the
+// control's own subtree only - never document-wide, so one control's chips
+// cannot be read as another's.
+const MULTI_CHIP_SEL = [
+  '.ant-select-selection-item', '.react-select__multi-value__label',
+  '[class*="MuiChip-label"]', '.select2-selection__choice',
+  '[class*="chip"]', '[class*="tag-item"]', '[class*="token-"]'
+].join(",");
+
+async function readMultiSelectChips(t, key){
+  try {
+    return await t.evaluate(({ k, CHIP }) => {
+      const el = document.querySelector('[data-auto-multi-key="' + k + '"]') ||
+                 document.querySelector('[data-auto-combo="' + k + '"]');
+      if (!el) return [];
+      const out = [];
+      el.querySelectorAll(CHIP).forEach(c => {
+        const txt = (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt) out.push(txt);
+      });
+      return out;
+    }, { k: key, CHIP: MULTI_CHIP_SEL });
+  } catch { return []; }
+}
+
+// Native <select multiple> - the simplest case, addressed directly since
+// Playwright can select several options in one call. Excluded from the
+// ordinary single-<select> pass in fillForm (see the sel.multiple guard
+// there) so the two never fight over the same control.
+async function fillNativeMultiSelects(t, profile, log){
+  let handled = 0;
+  let boxes = [];
+  try {
+    boxes = await t.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const labelOf = el => {
+        if (el.id) { try { const f = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (f && f.textContent.trim()) return f.textContent.trim(); } catch {} }
+        const wrap = el.closest("label"); if (wrap && wrap.textContent.trim()) return wrap.textContent.trim();
+        const al = el.getAttribute("aria-label"); if (al) return al;
+        let p = el.previousElementSibling, hops = 0;
+        while (p && hops++ < 5) { if (p.textContent && p.textContent.trim().length < 100) return p.textContent.trim(); p = p.previousElementSibling; }
+        return "";
+      };
+      const out = [];
+      document.querySelectorAll("select[multiple]").forEach((sel, i) => {
+        if (!vis(sel)) return;
+        sel.setAttribute("data-auto-nmulti", String(i));
+        out.push({
+          key: String(i),
+          label: labelOf(sel).slice(0, 120),
+          options: [...sel.querySelectorAll("option")].map((o, oi) => ({ idx: oi, text: (o.textContent || "").trim() }))
+        });
+      });
+      return out;
+    });
+  } catch { return 0; }
+
+  for (const box of boxes) {
+    const want = desiredMultiValues(box.label, profile);
+    if (!want || !want.values.length) continue;
+    const name = (box.label || ("multi-select " + box.key)).slice(0, 70);
+
+    const texts = box.options.map(o => o.text);
+    const chosenIdx = new Set();
+    for (const value of want.values) {
+      const idx = pickDropdownOption(texts, { query: value, exact: [normalizeOptionText(value)], syn: [], iso: [] });
+      if (idx >= 0) chosenIdx.add(idx);
+      else log("  ! no option matched " + JSON.stringify(value) + " in " + name);
+    }
+    if (!chosenIdx.size) continue;
+
+    try {
+      const el = t.locator('[data-auto-nmulti="' + box.key + '"]').first();
+      const labels = [...chosenIdx].map(i => box.options[i].text);
+      await el.selectOption(labels.map(l => ({ label: l }))).catch(() => {});
+      const got = await el.evaluate(s => [...s.selectedOptions].map(o => o.textContent.trim())).catch(() => []);
+      const missing = labels.filter(l => !got.some(g => normalizeOptionText(g) === normalizeOptionText(l)));
+      if (got.length) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + got.join(", ").slice(0, 140));
+      }
+      if (missing.length) {
+        log("  ! " + missing.length + " value(s) not selected in " + name + ": " + missing.join(", ").slice(0, 100));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill', 'Native multi-select missing expected value(s)', name);
+      }
+    } catch (e) {
+      log("  ! native multi-select error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return handled;
+}
+
+// Groups of checkboxes offered as one question ("Which of these do you have
+// experience with?"). Grouped first by a shared name attribute (the common
+// real-world pattern: name="skills" repeated on every box); ungrouped boxes
+// fall back to clustering by nearest shared parent, the same "closest
+// container with at least two of them" heuristic ensureRadiosAnswered uses
+// for the question text.
+async function detectCheckboxMultiGroups(t){
+  try {
+    return await t.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      const labelOfCb = cb => {
+        const lb = cb.closest("label") || (cb.id && document.querySelector('label[for="' + CSS.escape(cb.id) + '"]'));
+        if (lb && lb.textContent.trim()) return lb.textContent.replace(/\s+/g, " ").trim();
+        const al = cb.getAttribute("aria-label"); if (al) return al.trim();
+        const n = cb.nextElementSibling;
+        if (n && n.textContent && n.textContent.trim()) return n.textContent.replace(/\s+/g, " ").trim();
+        return "";
+      };
+      const groupLabel = (container, firstCb) => {
+        const fs = firstCb.closest("fieldset");
+        if (fs) { const lg = fs.querySelector("legend"); if (lg && lg.textContent.trim()) return lg.textContent.trim(); }
+        let n = container, hops = 0;
+        while (n && hops++ < 6) {
+          let p = n.previousElementSibling;
+          while (p) {
+            const txt = (p.textContent || "").trim();
+            if (txt && txt.length < 100 && !p.querySelector("input")) return txt;
+            p = p.previousElementSibling;
+          }
+          n = n.parentElement;
+        }
+        return "";
+      };
+      const all = [...document.querySelectorAll('input[type="checkbox"]')].filter(cb => vis(cb) && !(cb.id || "").includes("recaptcha"));
+      const byName = {}, noName = [];
+      for (const cb of all) {
+        const nm = (cb.getAttribute("name") || "").trim();
+        if (nm) (byName[nm] = byName[nm] || []).push(cb); else noName.push(cb);
+      }
+      const groups = [];
+      let gi = 0;
+      const emit = (cbs, container) => {
+        if (cbs.length < 2) return;
+        cbs.forEach((cb, ix) => cb.setAttribute("data-auto-mcb", "g" + gi + "-" + ix));
+        groups.push({ key: "g" + gi, label: groupLabel(container || cbs[0].parentElement, cbs[0]),
+          options: cbs.map((cb, ix) => ({ idx: ix, text: labelOfCb(cb), checked: cb.checked })) });
+        gi++;
+      };
+      for (const cbs of Object.values(byName)) emit(cbs);
+      const parentMap = new Map();
+      for (const cb of noName) {
+        const p = cb.parentElement ? (cb.parentElement.parentElement || cb.parentElement) : null;
+        if (!p) continue;
+        if (!parentMap.has(p)) parentMap.set(p, []);
+        parentMap.get(p).push(cb);
+      }
+      for (const [container, cbs] of parentMap.entries()) emit(cbs, container);
+      return groups;
+    });
+  } catch { return []; }
+}
+
+async function fillCheckboxMultiGroups(t, profile, log){
+  let handled = 0;
+  const groups = await detectCheckboxMultiGroups(t);
+  for (const g of groups) {
+    const want = desiredMultiValues(g.label, profile);
+    if (!want || !want.values.length) continue;
+    const name = (g.label || ("checkbox group " + g.key)).slice(0, 70);
+
+    const texts = g.options.map(o => o.text);
+    const targetIdx = new Set();
+    for (const value of want.values) {
+      const idx = pickDropdownOption(texts, { query: value, exact: [normalizeOptionText(value)], syn: [], iso: [] });
+      if (idx >= 0) targetIdx.add(idx);
+      else log("  ! no checkbox matched " + JSON.stringify(value) + " in " + name);
+    }
+    if (!targetIdx.size) continue;
+
+    const checkedNow = [];
+    for (const idx of targetIdx) {
+      if (g.options[idx].checked) { checkedNow.push(g.options[idx].text); continue; }   // no duplicate work
+      try {
+        const box = t.locator('[data-auto-mcb="' + g.key + '-' + idx + '"]').first();
+        await box.scrollIntoViewIfNeeded().catch(() => {});
+        await box.check({ force: true }).catch(() => {});
+        if (!(await box.isChecked().catch(() => false))) {
+          const lab = box.locator("xpath=ancestor::label[1]");
+          if ((await lab.count().catch(() => 0)) > 0) await lab.first().click({ timeout: 2000 }).catch(() => {});
+        }
+        if (await box.isChecked().catch(() => false)) checkedNow.push(g.options[idx].text);
+      } catch {}
+    }
+
+    const missing = [...targetIdx].filter(idx => !checkedNow.includes(g.options[idx].text));
+    if (checkedNow.length) {
+      handled++;
+      log("  ? " + name);
+      log("    = " + checkedNow.join(", ").slice(0, 140));
+    }
+    if (missing.length) {
+      log("  ! " + missing.length + " checkbox value(s) would not check in " + name);
+      logValidationFailure(log, (profile && profile.company) || '', 'Form fill', 'Checkbox multi-select missing expected value(s)', name);
+    }
+  }
+  return handled;
+}
+
+// react-select / MUI / Ant Design / Select2 / plain ARIA combobox, run in
+// multi mode: an input plus a popup, but every match is ADDED as a chip
+// instead of closing the popup - so this loops over every desired value,
+// re-opening the popup if the widget happened to close it, instead of
+// stopping after the first pick the way the single-select pass does.
+async function fillMultiSelects(t, profile, log){
+  let handled = 0;
+  handled += await fillNativeMultiSelects(t, profile, log);
+
+  let boxes = [];
+  try {
+    boxes = await t.evaluate((sel) => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      const labelOf = el => {
+        const id = el.getAttribute("aria-labelledby");
+        if (id) { const n = id.split(/\s+/).map(x => (document.getElementById(x) || {}).textContent || "").join(" ").trim(); if (n) return n; }
+        const al = el.getAttribute("aria-label"); if (al) return al;
+        const lab = el.closest("label"); if (lab) return lab.textContent.trim();
+        const inner = el.querySelector("input[aria-label]");
+        if (inner) return inner.getAttribute("aria-label");
+        let n = el, hops = 0;
+        while (n && hops++ < 5) {
+          let prev = n.previousElementSibling;
+          while (prev) {
+            const txt = (prev.textContent || "").trim();
+            if (txt && txt.length < 80 && !prev.querySelector("input,select,textarea,[role=option]")) return txt;
+            prev = prev.previousElementSibling;
+          }
+          n = n.parentElement;
+        }
+        return "";
+      };
+      const out = [];
+      document.querySelectorAll(sel).forEach((el, i) => {
+        if (!vis(el)) return;
+        if (el.closest("select")) return;
+        if (el.hasAttribute("data-auto-multi-handled")) return;
+        const key = "m" + i;
+        el.setAttribute("data-auto-multi-key", key);
+        el.setAttribute("data-auto-combo", key);   // reuse the single-select popup/scroll/read helpers
+        out.push({ key, label: labelOf(el).slice(0, 120) });
+      });
+      return out;
+    }, COMBO_SEL);
+  } catch { boxes = []; }
+
+  for (const box of boxes) {
+    const want = desiredMultiValues(box.label, profile);
+    if (!want || !want.values.length) continue;
+    const root = t.locator('[data-auto-multi-key="' + box.key + '"]').first();
+    const name = (box.label || box.key).slice(0, 70);
+
+    try {
+      for (const value of want.values) {
+        const already = await readMultiSelectChips(t, box.key);
+        if (already.some(c => normalizeOptionText(c) === normalizeOptionText(value) || normalizeOptionText(c).includes(normalizeOptionText(value)))) continue;
+
+        // Scoped to THIS control only. A page can have more than one
+        // multi-select, and a multi-select is deliberately left open between
+        // picks - so by the time a second control is processed, the first
+        // one's popup can still be visible. A document-wide "is anything
+        // open" check gets fooled by that leftover popup and wrongly
+        // concludes THIS control is still open, so it skips reopening it and
+        // types into whatever popup it found instead. Only two things count:
+        // a popup this control explicitly owns (aria-controls/owns), or the
+        // popup readDropdownOptions last scoped to this control's key. With
+        // neither yet recorded (nothing has been read for this key), there is
+        // nothing reliable to check - treat it as closed.
+        const popupOpen = async () => t.evaluate(({ k }) => {
+          const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const rootEl = document.querySelector('[data-auto-combo="' + k + '"]');
+          const owns = rootEl && (rootEl.getAttribute("aria-controls") || rootEl.getAttribute("aria-owns"));
+          const pop = (owns && document.getElementById(owns)) || document.querySelector('[data-auto-combo-pop="' + k + '"]');
+          return pop ? vis(pop) : false;
+        }, { k: box.key }).catch(() => false);
+
+        if (!(await popupOpen())) {
+          await root.scrollIntoViewIfNeeded().catch(() => {});
+          await root.click({ timeout: 4000 }).catch(() => {});
+          await waitForOptionsSettle(t, box.key, 2000);
+        }
+
+        const typer = await t.evaluate(({ k, LIST }) => {
+          const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const rootEl = document.querySelector('[data-auto-combo="' + k + '"]');
+          const cand = [];
+          if (rootEl) cand.push(...rootEl.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+          const owns = rootEl && (rootEl.getAttribute("aria-controls") || rootEl.getAttribute("aria-owns"));
+          const pop = owns ? document.getElementById(owns) : [...document.querySelectorAll(LIST)].filter(vis).pop();
+          if (pop) cand.push(...pop.querySelectorAll('input:not([type=hidden]):not([readonly])'));
+          if (document.activeElement && document.activeElement.tagName === "INPUT") cand.push(document.activeElement);
+          const el = cand.find(e => vis(e) || e === document.activeElement);
+          if (!el) return null;
+          document.querySelectorAll('[data-auto-combo-input]').forEach(e => e.removeAttribute('data-auto-combo-input'));
+          el.setAttribute("data-auto-combo-input", k);
+          return true;
+        }, { k: box.key, LIST: DD_LISTBOX_SEL }).catch(() => null);
+
+        const singleWant = { query: value, exact: [normalizeOptionText(value)], syn: [], iso: [] };
+        let opts = [];
+        if (typer) {
+          const input = t.locator('[data-auto-combo-input="' + box.key + '"]').first();
+          await input.fill("").catch(() => {});
+          await input.type(String(value).slice(0, 30), { delay: 20 }).catch(() => {});
+          opts = await waitForOptionsSettle(t, box.key, 3500);
+        } else {
+          opts = await readDropdownOptions(t, box.key);
+        }
+        if (pickDropdownOption(opts, singleWant) < 0) opts = await scrollDropdownFor(t, box.key, singleWant);
+
+        const idx = pickDropdownOption(opts, singleWant);
+        if (idx < 0) {
+          log("  ! no option matched " + JSON.stringify(value) + " in " + name +
+              (opts.length ? " (" + opts.length + " option(s), e.g. " + opts.slice(0, 3).join(" / ").slice(0, 60) + ")" : ""));
+          continue;
+        }
+        await clickDropdownOption(t, box.key, opts[idx]);
+        // Not waitForOptionsSettle here: this control's OWN popup may have
+        // just closed (several libraries close between picks), and re-reading
+        // options right now would fall back to whatever OTHER popup still
+        // happens to be open on the page - a different multi-select, left
+        // open per ITS library's behaviour - and mis-tag it as this control's
+        // "last known popup". The next value's reopen check would then see
+        // that unrelated popup as still open and skip reopening this one.
+        // Poll the committed chip instead: readMultiSelectChips is scoped to
+        // this control's own subtree and cannot be confused by another
+        // control's popup.
+        for (let waited = 0; waited < 600; waited += 100) {
+          await t.waitForTimeout(100).catch(() => {});
+          const chipsNow = await readMultiSelectChips(t, box.key);
+          if (chipsNow.some(c => normalizeOptionText(c) === normalizeOptionText(value) || normalizeOptionText(c).includes(normalizeOptionText(value)))) break;
+        }
+      }
+
+      await t.keyboard.press("Escape").catch(() => {});
+      const finalChips = await readMultiSelectChips(t, box.key);
+      const missing = want.values.filter(v => !finalChips.some(c => normalizeOptionText(c) === normalizeOptionText(v) || normalizeOptionText(c).includes(normalizeOptionText(v))));
+
+      if (finalChips.length) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + finalChips.join(", ").slice(0, 140));
+      }
+      if (missing.length) {
+        log("  ! " + missing.length + " value(s) not selected in " + name + ": " + missing.join(", ").slice(0, 100));
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill', 'Multi-select missing expected value(s)', name);
+      }
+      await t.evaluate(({ k }) => { const el = document.querySelector('[data-auto-multi-key="' + k + '"]'); if (el) el.setAttribute('data-auto-multi-handled', '1'); }, { k: box.key }).catch(() => {});
+    } catch (e) {
+      log("  ! multi-select error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+
+  handled += await fillCheckboxMultiGroups(t, profile, log);
   return handled;
 }
 
@@ -2808,6 +3231,87 @@ async function countUnseenControls(t, seenKeys){
   } catch { return { unseen: 0, triggers: 0 }; }
 }
 
+// --- Phase E: dynamic "Add Another" sections --------------------------------
+// Employment history, education, certifications, licenses, references,
+// projects, awards - forms that let the applicant repeat a whole block of
+// fields. The engine's job here is narrow on purpose: click the control the
+// right number of times so the extra sections EXIST, then let the ordinary
+// rescan loop (fillForm et al., which already re-reads the DOM every pass)
+// populate whatever fields those sections turned out to contain. Duplicating
+// per-field logic here would fight the generic fill pass instead of feeding
+// it.
+//
+// How many times to click comes from the résumé-derived candidate profile -
+// the number of entries actually found, never a guess - and is capped so a
+// button that keeps "succeeding" forever cannot be clicked without limit.
+const ADD_ANOTHER_MAX = 6;
+const ADD_ANOTHER_PATTERNS = {
+  employment: /\badd\s+(another\s+)?(job|position|employer|employment|work\s*experience)\b/i,
+  education: /\badd\s+(another\s+)?(education|degree|school)\b/i,
+  certifications: /\badd\s+(another\s+)?(certificat|licens|licenc)/i,
+  projects: /\badd\s+(another\s+)?project\b/i
+};
+
+async function clickAddAnotherOnce(t, reSource){
+  const found = await t.evaluate((src) => {
+    const re = new RegExp(src, "i");
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const cand = [...document.querySelectorAll('button,[role="button"],a')]
+      .find(e => vis(e) && !e.disabled && re.test((e.innerText || e.textContent || "").replace(/\s+/g, " ").trim()));
+    if (!cand) return false;
+    cand.scrollIntoView({ block: "center" });
+    return true;
+  }, reSource).catch(() => false);
+  if (!found) return false;
+
+  return t.evaluate((src) => {
+    const re = new RegExp(src, "i");
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const cand = [...document.querySelectorAll('button,[role="button"],a')]
+      .find(e => vis(e) && !e.disabled && re.test((e.innerText || e.textContent || "").replace(/\s+/g, " ").trim()));
+    if (!cand) return false;
+    for (const type of ["mouseover", "mousedown", "mouseup", "click"])
+      cand.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    return true;
+  }, reSource).catch(() => false);
+}
+
+// `state` is one plain object shared across every rescan pass FOR THIS PAGE
+// (the caller owns it) - it is what makes repeated calls idempotent: once a
+// section type has reached its target, later passes see state[kind] >=
+// target and skip it, instead of clicking "Add another" again on every pass.
+async function handleAddAnotherSections(t, log, state){
+  let added = 0;
+  const cp = _candidateProfile || {};
+  const targets = {
+    employment: (cp.workHistory || []).length,
+    education: (cp.education || []).length,
+    certifications: (cp.certifications || []).length,
+    projects: (cp.projects || []).length
+  };
+
+  for (const [kind, re] of Object.entries(ADD_ANOTHER_PATTERNS)) {
+    const target = Math.max(1, Math.min(targets[kind] || 1, ADD_ANOTHER_MAX));
+    if (state[kind] === undefined) state[kind] = 1;   // one section exists by default
+    if (state[kind] >= target) continue;
+
+    while (state[kind] < target) {
+      const hits = await controlHits(t);
+      const clicked = await clickAddAnotherOnce(t, re.source);
+      if (!clicked) break;   // no "Add another" control for this section on the page
+      const changed = await waitForControlChange(t, hits, REVEAL_BUDGET_MS);
+      if (!changed) {
+        log("  ! 'Add another' (" + kind + ") did not reveal a new section - stopping at " + state[kind] + "/" + target);
+        break;
+      }
+      state[kind]++; added++;
+      log("  + Added another " + kind + " section (" + state[kind] + "/" + target + ")");
+      await waitForQuiet(t, 200, 1500);
+    }
+  }
+  return added;
+}
+
 async function formFingerprint(t){
   return t.evaluate(() => {
     const vis = el => {
@@ -2836,12 +3340,18 @@ async function formFingerprint(t){
 async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
   const cap = Math.max(1, Math.min(maxPasses || MAX_DYNAMIC_PASSES, MAX_DYNAMIC_PASSES));
   const seenKeys = new Set();
+  const addAnotherState = {};   // shared across passes so "Add another" is idempotent per page
   let ok = true;
   for (let pass = 1; pass <= cap; pass++) {
     await installControlWatcher(t);
     const handledBefore = seenKeys.size;
 
+    // Add-another sections FIRST: the new blocks they create should already
+    // be on the page for this same pass's fillForm/fillMultiSelects calls.
+    await handleAddAnotherSections(t, log, addAnotherState).catch(() => 0);
+
     if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
+    await fillMultiSelects(t, profile, log).catch(() => 0);  // Phase E: skills/languages/etc - must run before the single-select combobox pass
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
     await fillDatePickers(t, profile, log).catch(() => 0);  // React DatePicker / MUI / Ant / Flatpickr / popups
     // A radio the safety net answers here can itself reveal fields, so it has
@@ -3353,17 +3863,46 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("full time") || q.includes("full-time") || q.includes("40 hours"))
     return "Yes";
 
-  if (q.includes("weekend") || q.includes("evening") || q.includes("night shift") || q.includes("overtime") || q.includes("shift work"))
-    return "Yes";
+  // Weekend / holiday availability - Phase E: each has its own explicit
+  // profile field now, defaulting to Yes (unset) exactly like the tri-state
+  // fields above, rather than the blanket "Yes" this used to hardcode.
+  if (/\bweekend/.test(q)) return tri(pr.weekendAvailability, "Yes");
+  if (/\bholiday/.test(q)) return tri(pr.holidayAvailability, "Yes");
+
+  // A named shift ("Morning shift", "Evening:", "Are you available for the
+  // night shift?") is answered from the applicant's chosen shifts when the
+  // Dashboard states any - the same repeated-question pattern as the day grid
+  // below, just keyed on shift name instead of day name. No stated preference
+  // keeps the previous behaviour: Yes, since applying implies willingness.
+  {
+    const shiftM = q.match(/\b(morning|afternoon|evening|overnight|night)\b/);
+    if (shiftM) {
+      const shifts = parseListField(pr.availableShifts);
+      if (shifts.length) return shifts.some(s => s.toLowerCase().includes(shiftM[1])) ? "Yes" : "No";
+      return "Yes";   // no stated shift preference - same default as before Phase E
+    }
+  }
+  if (q.includes("overtime") || q.includes("shift work")) return "Yes";
 
   // Availability grids ask one Yes/No per day - "Monday: *Yes No". Seen live,
   // where every day was answered "No", which makes the applicant unschedulable.
   // Availability is the applicant's own choice, and they are applying, so Yes
-  // unless the profile says otherwise.
-  if (/^\s*(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q.trim()) ||
-      /\bavailable\s+(to\s+work\s+)?(on\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q) ||
-      /\bavailability\b/.test(q))
-    return tri(pr.availabilityAllDays, "Yes");
+  // unless the profile says otherwise. Phase E: when the Dashboard states
+  // WHICH days (availableDays), a day not on that list is answered No instead
+  // of the previous all-or-nothing availabilityAllDays toggle - a repeated
+  // question per day, answered consistently from the same source rather than
+  // guessed independently for each one.
+  {
+    const dayM = q.trim().match(/^\s*(mon|tues|wednes|thurs|fri|satur|sun)day\b/) ||
+                 q.match(/\bavailable\s+(to\s+work\s+)?(on\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b/);
+    if (dayM) {
+      const stem = dayM[1] || dayM[3];
+      const days = parseListField(pr.availableDays);
+      if (days.length) return days.some(d => d.toLowerCase().startsWith(stem)) ? "Yes" : "No";
+      return tri(pr.availabilityAllDays, "Yes");
+    }
+    if (/\bavailability\b/.test(q)) return tri(pr.availabilityAllDays, "Yes");
+  }
 
   if (q.includes("start immediately") || q.includes("immediate start") || q.includes("start right away") || q.includes("start asap"))
     return (pr.noticePeriod && !/none|immediate|asap|^0/i.test(String(pr.noticePeriod).trim())) ? "No" : "Yes";
@@ -3834,6 +4373,7 @@ async function fillForm(t, clientName, profile, log, opts) {
 
     document.querySelectorAll("select").forEach((sel, sIdx) => {
       if (skip(sel)) return;
+      if (sel.multiple) return;   // Phase E: select[multiple] is handled by fillNativeMultiSelects
       if (sel.value && sel.selectedIndex > 0) return;
       // Reuse the same label resolver the text inputs use: a wrapping <label>
       // is only one of several ways a form labels a control, and government /

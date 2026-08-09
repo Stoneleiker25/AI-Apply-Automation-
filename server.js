@@ -1165,6 +1165,32 @@ app.get("/", (req, res) => {
         <div class="form-group"><label>Willing to Travel</label><select id="willingToTravel"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
       </div>
 
+      <div class="section-title">Skills &amp; Availability <span style="color:#555;font-size:10px;font-weight:400;text-transform:none;letter-spacing:0">(Phase E - multi-select &amp; repeating questions)</span></div>
+      <!-- Comma-separated lists. Read by automation.js's multi-select engine
+           (react-select / MUI / Ant Design / Select2 / checkbox groups) to
+           answer "Skills", "Languages", "Industries" etc. Left blank, the
+           control is left alone rather than guessed at. -->
+      <div class="form-row">
+        <div class="form-group"><label>Skills / Software</label><input type="text" id="skills" placeholder="e.g. Python, Excel, Forklift Operation" /></div>
+        <div class="form-group"><label>Languages</label><input type="text" id="languages" placeholder="e.g. English, Spanish" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Industries</label><input type="text" id="industries" placeholder="e.g. Retail, Logistics" /></div>
+        <div class="form-group"><label>Job Categories</label><input type="text" id="jobCategories" placeholder="e.g. Warehouse, Customer Service" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Preferred Work Locations</label><input type="text" id="workLocations" placeholder="e.g. Austin TX, Round Rock TX" /></div>
+        <div class="form-group"><label>Areas of Expertise</label><input type="text" id="areasOfExpertise" placeholder="e.g. Inventory Management" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Available Days</label><input type="text" id="availableDays" placeholder="e.g. Monday, Tuesday, Wednesday" /><span class="hint">Blank = follow "Available All Days / Shifts" above</span></div>
+        <div class="form-group"><label>Available Shifts</label><input type="text" id="availableShifts" placeholder="e.g. Morning, Evening" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Weekend Availability</label><select id="weekendAvailability"><option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        <div class="form-group"><label>Holiday Availability</label><select id="holidayAvailability"><option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+      </div>
+
       <div class="section-title">Resume * <span id="resumeClientLabel" style="color:#555;font-size:10px;font-weight:400;text-transform:none;letter-spacing:0">(per client)</span></div>
       <div class="upload-area" id="uploadArea" onclick="document.getElementById('resumeFile').click()">
         <input type="file" id="resumeFile" accept=".pdf,.txt,.doc,.docx" onchange="uploadResume(this)">
@@ -1328,6 +1354,11 @@ app.get("/", (req, res) => {
       const st = f('state'), ctry = f('country'), proLic = f('professionalLicense'), lics = f('licenses');
       const crim = f('criminalHistory'), drug = f('drugUse'), disab = f('disability'), refd = f('referred');
       const lift = f('canLift'), allDays = f('availabilityAllDays');
+      // Phase E: multi-select + repeating-question profile fields.
+      const skl = f('skills'), langs = f('languages'), inds = f('industries'), jobCats = f('jobCategories');
+      const workLocs = f('workLocations'), expertise = f('areasOfExpertise');
+      const availDays = f('availableDays'), availShifts = f('availableShifts');
+      const wkndAvail = f('weekendAvailability'), holAvail = f('holidayAvailability');
       const src = [];
       if (document.getElementById('cbIndeed').checked) src.push('indeed');
       if (document.getElementById('cbSimplyHired').checked) src.push('simplyhired');
@@ -1393,7 +1424,22 @@ app.get("/", (req, res) => {
               disability: disab,
               referred: refd,
               canLift: lift,
-              availabilityAllDays: allDays
+              availabilityAllDays: allDays,
+              // Phase E: multi-select controls (Skills, Languages, Industries,
+              // Job Categories, Work Locations, Areas of Expertise) and
+              // repeating-question groups (per-day / per-shift / weekend /
+              // holiday availability). Comma-separated lists are split into
+              // arrays by automation.js; blank means "not stated" there too.
+              skills: skl,
+              languages: langs,
+              industries: inds,
+              jobCategories: jobCats,
+              workLocations: workLocs,
+              areasOfExpertise: expertise,
+              availableDays: availDays,
+              availableShifts: availShifts,
+              weekendAvailability: wkndAvail,
+              holidayAvailability: holAvail
             }
           }) });
         if (!r.ok) { uiMsg(r.error); resetUI(); return; }
