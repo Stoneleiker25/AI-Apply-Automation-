@@ -3734,7 +3734,12 @@ function decideAnswer(qText, optTexts, pr) {
       const words = (q.match(/[a-z][a-z+#.-]{2,}/g) || []).filter(w => w.length > 3);
       if (words.some(w => list.toLowerCase().includes(w))) return "Yes";
     }
-    return "__UNCERTAIN__";
+    // Nothing in the profile claims this credential. "No" is the truthful
+    // answer and the conservative direction - it can never overclaim - whereas
+    // leaving it blank stalls the application on a question that IS answerable.
+    // Set Professional License or Licenses/Certifications on the Dashboard for
+    // anyone who does hold one.
+    return "No";
   }
 
   // Age requirements. This used to match only the literal "18": anything else
@@ -4150,19 +4155,32 @@ async function fillForm(t, clientName, profile, log, opts) {
       const firstRadio = document.querySelector('input[type="radio"][name="' + name + '"]');
       let qText = "";
 
-      let p = firstRadio?.parentElement;
-      for (let i = 0; i < 10 && p; i++) {
-        if (p.textContent && p.textContent.length > 20 && p.textContent.length < 800) {
-          qText = p.textContent.trim();
-          break;
-        }
-        p = p.parentElement;
-      }
+      // What the OPTIONS say, so none of them can be mistaken for the question.
+      const optTexts = opts.map(o => (o.text || "").replace(/\s+/g, " ").trim()).filter(Boolean);
+      const norm = x => String(x || "").replace(/\s+/g, " ").trim();
+      const isOptionish = x => {
+        const t = norm(x);
+        if (!t) return true;
+        return optTexts.some(o => t === o || (o.length > 3 && t.length <= o.length + 4 && o.indexOf(t) !== -1));
+      };
 
+      // 1. The fieldset's legend. Semantically the question, and what Indeed
+      //    actually uses - so it is tried FIRST, not as a fallback.
+      const fs0 = firstRadio ? firstRadio.closest('fieldset') : null;
+      const legend0 = fs0 ? fs0.querySelector('legend') : null;
+      if (legend0 && norm(legend0.textContent)) qText = norm(legend0.textContent);
+
+      // 2. Walk up, but never accept a <label> (that is an option) and never
+      //    accept a container whose whole text IS one of the options.
       if (!qText) {
-        const fs = firstRadio?.closest('fieldset');
-        const legend = fs ? fs.querySelector('legend') : null;
-        if (legend && legend.textContent && legend.textContent.trim()) qText = legend.textContent.trim();
+        let p = firstRadio ? firstRadio.parentElement : null;
+        for (let i = 0; i < 10 && p; i++) {
+          if (p.tagName !== "LABEL") {
+            const t = norm(p.textContent);
+            if (t.length > 20 && t.length < 800 && !isOptionish(t)) { qText = t; break; }
+          }
+          p = p.parentElement;
+        }
       }
 
       if (!qText) {
@@ -4191,6 +4209,16 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!qText) {
         const grp = firstRadio?.closest('[role="group"], .question, .form-group, .field-group, .radio-group');
         if (grp && grp.textContent && grp.textContent.trim()) qText = grp.textContent.trim();
+      }
+
+      // A container holding the question AND the options carries both. Strip
+      // the option labels back out: a real log showed a race question arriving
+      // as "MaleFemaleNon-BinaryDeclined to answer", which no rule can match.
+      if (qText) {
+        let cleaned = qText;
+        for (const o of optTexts) if (o.length > 2) cleaned = cleaned.split(o).join(" ");
+        cleaned = norm(cleaned);
+        if (cleaned.length > 8) qText = cleaned;
       }
 
       result.radios.push({ name, question: qText.substring(0, 400), options: opts.map(o => o.text) });
@@ -4378,7 +4406,7 @@ async function fillForm(t, clientName, profile, log, opts) {
     if (answer === "__UNCERTAIN__") {
       const qt = (group.question || group.name).replace(/\s+/g, " ").slice(0, 140);
       log("  ! Cannot answer truthfully - leaving blank for manual completion: " + qt);
-      logValidationFailure(log, profile.company || '', 'Form fill', 'Age requirement could not be established from the profile or resume', qt);
+      logValidationFailure(log, profile.company || '', 'Form fill', 'Could not be answered truthfully from the profile or resume', qt);
       if (!_uncertain.includes(qt)) _uncertain.push(qt);
       continue;
     }
