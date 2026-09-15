@@ -3480,6 +3480,11 @@ const WORK_AUTH_RE = new RegExp([
 
 // Consenting to a check is safe. Having a record is a statement of fact.
 const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check|screen\w*|investigation|inquiry|verification)\b|\bconsent\w*\s+to\b[^.?]{0,40}\b(background|screen)/i;
+// A postal code box takes digits. "N/A" is rejected exactly the way it was in
+// a years box, so the field stays invalid and the form will not advance - and
+// unlike a years count, a ZIP cannot honestly be defaulted to anything.
+const POSTAL_CODE_RE = /\b(zip|postal)\s*(code)?\b/i;
+
 // "How many years of X experience do you have?" and friends. These boxes take
 // an integer, so they can never be answered with "N/A" or left blank.
 const EXPERIENCE_YEARS_RE = /\bhow\s+many\s+years\b|\byears?\s+of\s+(work\s+)?experience\b|\byears?\s+experience\b/i;
@@ -4044,10 +4049,27 @@ async function fillForm(t, clientName, profile, log, opts) {
 
           const uploadedName = await fi.first().evaluate((input) => (input.files && input.files.length) ? input.files[0].name : (input.value || ''));
           const base = path.basename(_rp || '');
-          const pageHasName = await t.evaluate((name) => document.body && document.body.innerText && name ? document.body.innerText.includes(name) : false, base);
-          if (!uploadedName || (!pageHasName && (!uploadedName || !uploadedName.includes(base)))) {
-            logValidationFailure(log, profile.company || '', 'Resume Upload', 'Resume upload failed', uploadedName || base);
-            return false;
+          // Match loosely. A React upload widget routinely takes the file into
+          // its own state and clears the native input, and the page rarely
+          // echoes the filename byte-for-byte - it truncates it, swaps
+          // separators, or shows it without the extension. The old exact-match
+          // check therefore reported "Resume upload failed" on uploads that had
+          // plainly worked: every one of those applications went on to submit.
+          const stem = base.replace(/\.[^.]+$/, "");
+          const loose = x => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+          const pageText = await t.evaluate(() => (document.body && document.body.innerText) || "").catch(() => "");
+          const attached = !!uploadedName ||
+            (loose(stem).length > 3 && loose(pageText).includes(loose(stem))) ||
+            loose(pageText).includes(loose(base));
+
+          if (!attached) {
+            // A warning, NOT an abort. Returning false here skipped the whole
+            // rest of the form - which is how a page could report "23 field(s)
+            // the engine cannot handle" and leave required address boxes empty
+            // while the resume itself had uploaded fine. Whatever happened to
+            // the file, the remaining questions still have to be answered.
+            log("  ! Could not confirm the resume attached (" + base + ") - continuing with the rest of the form.");
+            logValidationFailure(log, profile.company || '', 'Resume Upload', 'Resume upload could not be confirmed', uploadedName || base);
           }
         }
       } catch (e) {
@@ -4055,7 +4077,21 @@ async function fillForm(t, clientName, profile, log, opts) {
         return false;
       }
     }
-    if (isResumePage) return true;
+    if (isResumePage) {
+      // Only a PURE resume step ends the pass here. isResumePage is true when
+      // the words "add a resume" appear ANYWHERE in the page text, and Indeed
+      // serves pages that carry the resume control AND real questions - so
+      // bailing out on the phrase alone abandoned every question on them,
+      // which is how required address boxes stayed empty while the run
+      // reported nothing worse than an unconfirmed upload.
+      const otherFields = await t.evaluate(() => {
+        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const sel = 'input:not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select';
+        return Array.from(document.querySelectorAll(sel)).filter(vis).length;
+      }).catch(() => 0);
+      if (!otherFields) return true;
+      log("  [Resume] this step also carries " + otherFields + " other field(s) - filling those too.");
+    }
   }
 
   const formData = await t.evaluate(({ onlyNew, SEEN, REF, seenKeys }) => {
@@ -4528,6 +4564,16 @@ async function fillForm(t, clientName, profile, log, opts) {
       // which is how these ended up blank with "Answer this question to
       // continue" still showing. 0 is the honest numeric answer when the
       // resume evidences nothing.
+      // A ZIP is a fact about the applicant. There is no honest default for
+      // it, and "N/A" is rejected by the field anyway, so it is left blank and
+      // recorded - which routes the application to Save and close for a human
+      // to finish, exactly as an unanswerable date already does. Set ZIP Code
+      // on the Dashboard profile and this stops happening.
+      if (POSTAL_CODE_RE.test(qLabel) && !(profile.zip || profile.postalCode)) {
+        log('  ! ZIP/postal code is not set in the Dashboard profile - leaving it blank rather than inventing one: ' + qLabel.slice(0, 60));
+        if (!_uncertain.includes(qLabel)) _uncertain.push(qLabel);
+        continue;
+      }
       val = EXPERIENCE_YEARS_RE.test(qLabel)
         ? "0"
         : (inp.type !== "number" && looksLikeQuestion(qLabel))
