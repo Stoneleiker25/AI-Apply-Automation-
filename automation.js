@@ -5035,8 +5035,18 @@ async function openSimplyHiredApply(mp, log){
   const popupP = ctx.waitForEvent("page", { timeout: 12000 }).catch(() => null);
   log("  + Quick Apply - clicking...");
   await el.scrollIntoViewIfNeeded().catch(() => {});
-  if (!(await clickWithRecovery(mp, el, "Quick Apply")))
-    return { ok: false, status: "no_apply_button", reason: "Quick Apply click failed" };
+  if (!(await clickWithRecovery(mp, el, "Quick Apply"))) {
+    // Every rung of the click ladder failed. Record what was actually on the
+    // page so the next run's log explains it instead of just naming the step.
+    const seen = await mp.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      return Array.from(document.querySelectorAll('button,a,[role="button"]'))
+        .filter(vis).map(b => (b.innerText || "").replace(/\s+/g, " ").trim())
+        .filter(t => t && t.length < 40).slice(0, 8);
+    }).catch(() => []);
+    log('  x Quick Apply click failed - controls visible were: ' + (seen.join(" / ") || "(none readable)"));
+    return { ok: false, status: "no_apply_button", reason: "Quick Apply click failed (label: " + label + ")" };
+  }
 
   // Quick Apply redirects THIS tab to SmartApply; an external ATS opens a new
   // tab instead - close it so no stray tabs pile up, and skip the job.
@@ -5050,9 +5060,13 @@ async function openSimplyHiredApply(mp, log){
     return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
   }
 
-  const deadline = Date.now() + 25000;
+  // 45s, not 25s: the handoff routinely has to wait out a reCAPTCHA solve, and
+  // the only cost of waiting longer is on a job that was never going to work.
+  const deadline = Date.now() + 45000;
+  let lastSeen = before;
   for (;;) {
     const u = mp.url();
+    lastSeen = u;
     if (/^https:\/\/smartapply\.indeed\.com\//.test(u)) return { ok: true, url: u };
     if (/^https:\/\/secure\.indeed\.com\//.test(u))
       return { ok: false, status: "login_required", reason: "Indeed sign-in required before Quick Apply" };
@@ -5061,8 +5075,18 @@ async function openSimplyHiredApply(mp, log){
       log("  x Redirected to an external ATS/career site (" + h + ") - skipping" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
       return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
     }
-    if (Date.now() >= deadline)
-      return { ok: false, status: "no_apply_button", reason: "Quick Apply did not reach smartapply.indeed.com in 25s" };
+    if (Date.now() >= deadline) {
+      // Report WHERE it stopped. "did not reach smartapply" on its own cannot
+      // distinguish a slow redirect from SimplyHired serving the application
+      // on its own site, and the difference decides what to build next.
+      const stuckHost = hostOf(lastSeen);
+      const movedOnSh = lastSeen !== before && /(^|\.)simplyhired\.com/.test(stuckHost);
+      log("  x Quick Apply did not hand off in 45s - still on " + stuckHost +
+          (movedOnSh ? " (SimplyHired navigated, but not to SmartApply: " + String(lastSeen).slice(0, 120) + ")"
+                     : " (page never moved)"));
+      return { ok: false, status: "no_apply_button",
+               reason: "Quick Apply did not reach smartapply.indeed.com in 45s (last url: " + String(lastSeen).slice(0, 160) + ")" };
+    }
     try { await mp.waitForTimeout(500); } catch { return { ok: false, status: "no_apply_button", reason: "Page closed during redirect" }; }
   }
 }
