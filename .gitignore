@@ -22,3 +22,6 @@ phaseb_preaq_engine.mjs
 phaseb_preselfid_engine.mjs
 phasec_preagree_engine.mjs
 phased_predate_engine.mjs
+
+# Application store (SQLite): client job history, same class as profiles/uploads
+data/
