@@ -1253,7 +1253,7 @@ app.get("/", (req, res) => {
 
       <div class="section-title">Settings</div>
       <label>Job Boards</label>
-      <div class="checkbox-row"><label class="checkbox-label"><input type="checkbox" id="cbIndeed" checked> Indeed</label><label class="checkbox-label"><input type="checkbox" id="cbSimplyHired" checked> SimplyHired</label></div>
+      <div class="checkbox-row"><label class="checkbox-label"><input type="checkbox" id="cbIndeed" checked> Indeed</label><label class="checkbox-label"><input type="checkbox" id="cbSimplyHired"> SimplyHired</label></div>
       <div class="form-row">
         <div class="form-group"><label>Speed</label><select id="speed"><option value="fast">Fast - max throughput</option><option value="normal" selected>Normal - balanced</option><option value="safe">Safe - slowest, most human</option></select><span class="hint">Safe adds longer random gaps between jobs</span></div>
         <div class="form-group"><label>Max Jobs</label><select id="maxJobs"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50" selected>50</option><option value="80">80</option></select></div>

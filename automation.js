@@ -619,7 +619,7 @@ export const __testables = {
   // directly. No runtime behaviour depends on this export.
   aiGetExperienceYears,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
-  getSH, getIndeed, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  getSH, getIndeed, scrape, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
   // Test-only handles for the Indeed CTA fix. No runtime behaviour depends on these.
   isEasy, classifyApplyCta,
   // Dynamic-form plumbing, so a probe can watch the reveal the engine watches.
@@ -4886,15 +4886,64 @@ async function doSearch(p, st, loc, log){
 async function getIndeed(p, st, loc, mx, log){
   const all = [], seen = new Set(); if (!(await doSearch(p, st, loc, log))) return all;
   const p1 = await scrape(p); for (const j of p1) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); }
-  log("  p1: +" + p1.length + " (" + all.length + ")"); const base = p.url();
+  log("  p1: +" + p1.length + " (" + all.length + ", " + p1.filter(j => j.easyApply).length + " Easily apply)"); const base = p.url();
   for (let pg = 1; all.length < mx; pg++) {
     let u = base; if (u.includes("start=")) u = u.replace(/start=\d+/, "start=" + (pg * 10)); else u += "&start=" + (pg * 10);
-    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; } log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ")"); } catch { break; }
+    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply) ea++; } log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
   }
   return all;
 }
 
-async function scrape(p){ for (const s of JSELS) { try { await p.waitForSelector(s, { timeout: 3000 }); return await p.$$eval(s, ls => ls.map(l => ({ title: l.innerText.trim(), url: l.href }))); } catch {} } return []; }
+// Indeed lazy-renders its results list and mixes card shapes, and the old
+// version did neither of the two things that matters: it returned on the FIRST
+// selector that matched (so every card using a different shape was invisible)
+// and it never scrolled (so everything below the fold was not in the DOM yet).
+// Between them, a page showing 15+ jobs routinely yielded 8 - the "hop, skip
+// and jump" through a list that plainly had more in it.
+//
+// Now: wait for the list, scroll until it stops growing, UNION every known
+// title selector, and carry the "Easily apply" badge off the card so the run
+// can spend its budget on postings it can actually complete.
+async function scrape(p){
+  let ready = false;
+  for (const s of JSELS) { try { await p.waitForSelector(s, { timeout: 3000 }); ready = true; break; } catch {} }
+  if (!ready) return [];
+
+  // Let the lazy list render. Stops as soon as the page stops growing, so a
+  // short list costs one pass rather than the full twelve.
+  try {
+    let lastH = 0;
+    for (let i = 0; i < 12; i++) {
+      const h = await p.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); return document.body.scrollHeight; });
+      await p.waitForTimeout(500);
+      if (h === lastH) break;
+      lastH = h;
+    }
+    await p.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+  } catch {}
+
+  try {
+    return await p.$$eval(JSELS.join(","), ls => {
+      const seen = new Set(), out = [];
+      for (const l of ls) {
+        const url = l.href;
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        const card = l.closest('[data-testid="slider_item"], .job_seen_beacon, .cardOutline, li, article') || l.parentElement;
+        const txt = ((card && card.innerText) || "").replace(/\s+/g, " ");
+        out.push({
+          title: (l.innerText || "").trim(),
+          url,
+          // The blue badge on the card. Knowing this up front is what stops a
+          // run burning its budget on "Apply on company site" postings that can
+          // never be submitted.
+          easyApply: /\bEasily apply\b|\bEasy Apply\b|\bQuick Apply\b/i.test(txt)
+        });
+      }
+      return out.filter(j => j.title.length > 2);
+    });
+  } catch { return []; }
+}
 
 async function getSH(p, st, loc, mx, log){
   const all = [], seen = new Set(), q = encodeURIComponent(st), l = encodeURIComponent(loc); log("  SimplyHired...");
@@ -5730,6 +5779,17 @@ export async function runAutomation(cl, cfg, onLog){
         const dropped = before - jobs.length;
         if (dropped) log("  Skipping " + dropped + " posting(s) already applied to or exhausted.");
       }
+      // Put the postings that carry an Easy Apply / Quick Apply badge first.
+      // An external "Apply on company site" job costs a slot and can never be
+      // submitted, so a 30-job run should spend those 30 slots on the badged
+      // postings in the list rather than on whatever happened to come first in
+      // page order. Array.prototype.sort is stable, so within each group the
+      // original ordering is untouched.
+      const appliable = j => (j.easyApply || j.quickApply) ? 0 : 1;
+      jobs.sort((a, b) => appliable(a) - appliable(b));
+      const badged = jobs.filter(j => !appliable(j)).length;
+      log("  " + badged + " of " + jobs.length + " postings carry an Easy Apply / Quick Apply badge - applying to those first.");
+
       jobs = jobs.slice(0, mx);
       if (!jobs.length) {
         log("No jobs found.");
