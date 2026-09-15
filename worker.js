@@ -53,6 +53,10 @@ process.on("message", async (msg) => {
         client,
         {
           ...cfg,
+          // Hand each finished application to the server AS IT COMPLETES, so
+          // an interrupted run keeps everything it already did. This hook
+          // existed in automation.js all along but nothing ever passed it.
+          onResult: async (r) => { send({ type: "result_one", runId, result: r }); },
           waitForSetupConfirmation: async (_ctx, l) => {
             send({ type: "setup", runId, pending: true, client: client.name });
             while (!setupContinueRequested) {

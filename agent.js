@@ -194,7 +194,10 @@ async function doRun(msg) {
       if (stopRequested) throw new Error("Stopped by user");
     };
     const apiKey = cfg.apiKey || process.env.OPENAI_API_KEY;
-    const results = await runAutomation(client, { ...cfg, apiKey, control }, onLog);
+    // Stream each finished application to the server as it completes, so a
+    // desktop run that is interrupted keeps everything it already did.
+    const onResult = async (r) => { send({ type: "result_one", runId: currentRun.runId, result: r }); };
+    const results = await runAutomation(client, { ...cfg, apiKey, control, onResult }, onLog);
     send({ type: "result", runId: currentRun.runId, results: results || [] });
   } catch (e) {
     if (e && e.message === "Stopped by user") {

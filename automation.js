@@ -9,6 +9,12 @@ import { logMemory, resetPeakRss } from "./memlog.js";
 config();
 
 let _ai, _rt, _rp, _pr, _cn, _speed, _candidateProfile = null;
+
+// The last control the engine touched, so a failure can name the step and the
+// selector instead of just the exception. Reset per job by apply().
+let _lastAction = { step: null, selector: null };
+function noteAction(step, selector){ _lastAction = { step: step || null, selector: selector || null }; }
+function resetAction(){ _lastAction = { step: null, selector: null }; }
 // Answer context: the resume is parsed once per run (_resumeCtx) and the job
 // posting once per job (_jobCtx). Both feed the EXISTING OpenAI calls so
 // answers cite real resume evidence for the actual posting.
@@ -244,7 +250,12 @@ async function isNav(el){
 // Words that mark a candidate as the WRONG button when the caller didn't ask
 // for them: has-text("Save") would otherwise happily click "Don't save" in
 // Indeed's "Save application progress before you exit" dialog.
-const BTN_DENY = /don['’]?t|do not|cancel|go back|report|delete|remove|withdraw/i;
+// "apply on company site" and friends are here because a bare has-text("Apply")
+// matches them - they are literally "Apply" plus more words. That is how an
+// employer-site button gets clicked while the engine believes it pressed the
+// Indeed one, sending the applicant off Indeed entirely. No caller ever asks
+// for these by name, so denying them costs nothing and closes the hole.
+const BTN_DENY = /don['’]?t|do not|cancel|go back|report|delete|remove|withdraw|appl(?:y|ication)\s+(?:on|at|via|through)\b[^.]{0,30}\b(?:compan|employer|external|third|partner|their)|appl(?:y|ying)\s+external|(?:compan(?:y|ies)|employer)(?:'s|s')?\s+(?:web)?site/i;
 function deniedMismatch(candidateText, wantedText){
   return BTN_DENY.test(candidateText || "") && !BTN_DENY.test(wantedText || "");
 }
@@ -255,6 +266,10 @@ function deniedMismatch(candidateText, wantedText){
 async function clickWithRecovery(t, el, label){
   const name = label || "(button)";
   const short = e => String((e && e.message) || e).split("\n")[0];
+  // Remember what we are touching. Until now a click failure existed only as a
+  // console line, so a job that died mid-form recorded the exception but never
+  // WHICH control broke. apply() attaches this to the result.
+  noteAction("click", name);
   try {
     await el.scrollIntoViewIfNeeded().catch(() => {});
     await el.click({ timeout: 4000 });
@@ -600,8 +615,13 @@ export const __testables = {
   // with a real resume and a real posting. Test-only; no runtime behavior change.
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
   answerContext, aiFreeTextAnswer, looksLikeQuestion, coverMsg, aiPickOption,
+  // Test-only handle: lets the resume-matching answer path be exercised
+  // directly. No runtime behaviour depends on this export.
+  aiGetExperienceYears,
   aiRetry, aiExhausted, resetAiFailures, aiFailureReason, saveAndCloseRecovery,
   getSH, getIndeed, openSimplyHiredApply, hostOf, getCo, selectRadioOption, ensureRadiosAnswered, decideAnswer, fillForm, fillFormWithRescan, formFingerprint, fillComboboxes, pickOptionIndex,
+  // Test-only handles for the Indeed CTA fix. No runtime behaviour depends on these.
+  isEasy, classifyApplyCta,
   // Dynamic-form plumbing, so a probe can watch the reveal the engine watches.
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
@@ -615,10 +635,14 @@ export const __testables = {
   desiredDropdownValue, scoreDropdownOption, pickDropdownOption, normalizeOptionText, pickAffirmativeIndex,
   // Phase D: dates and calendars.
   parseProfileDate, formatDate, dateIntentFor, resolveDateForField, fillDatePickers,
+  // Phase E: multi-select, repeating groups, uploads.
+  fillMultiSelects, multiSelectProfileList, multiSelectWants,
+  fillRepeatingSections, repeatSectionList, fillFileUploads, uploadPathFor,
   readDropdownOptions, waitForOptionsSettle, scrollDropdownFor, clickDropdownOption, readDropdownValue,
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
+  removeIncompleteResumeItems,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1589,7 +1613,10 @@ async function attemptToResolveValidationError(wt, errorSnippets, profile, log) 
 }
 
 async function aiGetExperienceYears(questionText){
-  if (!_rt) return "3";
+  // No resume text: answer 0 rather than inventing a number. A blank or
+  // fabricated figure both hurt - blank blocks the form, and a made-up one
+  // misrepresents the applicant to the employer.
+  if (!_rt) return "0";
   const raw = await aiRetry("experience years", questionText, async () => {
     const r = await _ai.chat.completions.create({
       model: "gpt-4o-mini",
@@ -1620,13 +1647,24 @@ ${questionText}
 
 Reply ONLY with one integer.`
         }
-      ]
+      ],
+      // Deterministic on purpose. This is a factual extraction from the
+      // resume, not a creative answer, and the API default of 1.0 made it
+      // unstable: the same resume and question returned 0 five times and 5
+      // once, i.e. it sometimes claimed years of experience the resume does
+      // not support. Every other call in this file pins a temperature; this
+      // one was missed.
+      temperature: 0,
+      max_tokens: 5
     });
     const num = parseInt((r.choices[0].message.content || "").trim());
     // Non-numeric is an invalid AI response - let aiRetry retry it.
     return isNaN(num) ? "" : String(num);
   }, null);
-  return raw || "3";
+  // The AI could not answer. 0 is the only honest fallback: it keeps the
+  // required field filled so the form advances, without claiming experience
+  // the resume does not evidence.
+  return raw || "0";
 }
 
 async function aiPickOption(question, options, previousContext = null){
@@ -1913,6 +1951,380 @@ const COMBO_SEL = [
   '.react-select__control', '[class*="react-select__control"]',
   '.MuiAutocomplete-root', '.ant-select', '.select2-container'
 ].join(",");
+
+// --- Multi-select controls --------------------------------------------------
+// "Select all that apply" appears as a checkbox group, a native <select
+// multiple>, or a chip/token control from React Select, MUI, Ant Design or
+// Select2. Indeed serves the first shape - a <fieldset> whose legend id carries
+// "multi-select-question-label" - and it was the single most common blocker in
+// the Phase B live runs.
+//
+// Two shapes need different answers. A CONSENT multi-select ("I consent",
+// "Add Preferred Name / Yes") is an agreement and takes the affirmative. A
+// LIST multi-select ("which of these do you have experience with?") is a claim
+// about the applicant, so only values their profile actually states are ticked
+// - never everything on the list, and never the first option to satisfy a
+// required field.
+
+const MS_LIST_FIELDS = ["skills", "languages", "software", "industries",
+                        "certifications", "licenses", "jobCategories", "workLocations"];
+
+// Which profile list a multi-select is asking about.
+function multiSelectProfileList(label, pr){
+  const q = String(label || "").toLowerCase();
+  const read = f => String((pr || {})[f] || "").split(/[,;\n|]/).map(s => s.trim()).filter(Boolean);
+  const pick = (...fields) => { for (const f of fields) { const v = read(f); if (v.length) return { field: f, values: v }; } return null; };
+
+  if (/\blanguages?\b|\bbilingual\b|\bspeak\b/.test(q)) return pick("languages");
+  if (/\bsoftware\b|\bapplications?\b|\btools?\b|\bprograms?\b|\bsystems?\b|\bplatforms?\b/.test(q)) return pick("software", "skills");
+  if (/\bcertificat|\blicen[sc]e/.test(q)) return pick("certifications", "licenses");
+  if (/\bindustr/.test(q)) return pick("industries");
+  if (/\bjob\s*(categor|function|famil)/.test(q)) return pick("jobCategories");
+  if (/\b(work\s*)?locations?\b|\bcities\b|\bregions?\b/.test(q)) return pick("workLocations");
+  if (/\bskills?\b|\bexperience\s+(with|in|installing|maintaining|using)\b|\bproficien/.test(q)) return pick("skills", "software");
+  return null;
+}
+
+// Does an option text name something the applicant's profile claims?
+function multiSelectWants(optionText, values){
+  const t = normalizeOptionText(optionText);
+  if (!t) return false;
+  return (values || []).some(v => {
+    const n = normalizeOptionText(v);
+    if (!n) return false;
+    if (t === n) return true;
+    // "Microsoft Excel" answers a profile entry of "Excel", and vice versa.
+    if (n.length > 2 && t.includes(n)) return true;
+    if (t.length > 2 && n.includes(t)) return true;
+    return false;
+  });
+}
+
+// Every option in a multi-select group, wherever the control keeps them.
+const MS_GROUP_SEL = [
+  'fieldset[data-testid]', 'fieldset[name]', '[role="group"]',
+  'select[multiple]',
+  '.react-select__control:has(.react-select__multi-value)', '[class*="react-select"][class*="multi" i]',
+  '.MuiSelect-multiple', '[aria-multiselectable="true"]',
+  '.ant-select-multiple', '.select2-selection--multiple'
+].join(",");
+
+async function fillMultiSelects(t, profile, log){
+  let handled = 0;
+  let groups = [];
+  try {
+    groups = await t.evaluate(({ SEL, SEEN }) => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return (r.width > 0 || r.height > 0) && s.visibility !== "hidden" && s.display !== "none"; };
+      const out = [];
+      document.querySelectorAll(SEL).forEach((el, i) => {
+        if (!vis(el)) return;
+        const boxes = [...el.querySelectorAll('input[type="checkbox"]')].filter(vis);
+        const nativeMulti = el.tagName === "SELECT" && el.multiple;
+        const chips = el.querySelector('.react-select__multi-value, .ant-select-selection-item, .MuiChip-root, .select2-selection__choice');
+        const roleOpts = [...el.querySelectorAll('[role="option"],[role="checkbox"]')].filter(vis);
+        // A group of ONE checkbox is still a multi-select on Indeed - the
+        // consent questions are exactly that shape.
+        if (!nativeMulti && !boxes.length && !chips && roleOpts.length < 2) return;
+
+        const legend = el.querySelector("legend");
+        const legendId = legend ? (legend.getAttribute("id") || "") : "";
+        const label = ((legend && legend.innerText) || el.getAttribute("aria-label") || "")
+          .replace(/\s+/g, " ").trim();
+        const options = nativeMulti
+          ? [...el.querySelectorAll("option")].map(o => ({ text: (o.textContent || "").trim(), on: o.selected }))
+          : boxes.length
+            ? boxes.map(b => {
+                const lb = b.closest("label") || (b.id ? document.querySelector('label[for="' + CSS.escape(b.id) + '"]') : null);
+                return { text: ((lb && lb.innerText) || b.value || "").replace(/\s+/g, " ").trim(), on: b.checked };
+              })
+            : roleOpts.map(o => ({ text: (o.innerText || o.textContent || "").replace(/\s+/g, " ").trim(),
+                                   on: o.getAttribute("aria-selected") === "true" || o.getAttribute("aria-checked") === "true" }));
+
+        el.setAttribute("data-auto-ms", String(i));
+        out.push({
+          key: String(i),
+          label: (label || el.getAttribute("name") || "").slice(0, 200),
+          legendId,
+          kind: nativeMulti ? "native" : (boxes.length ? "checkboxes" : "widget"),
+          required: /\*\s*required/i.test(el.innerText || "") || el.getAttribute("aria-required") === "true",
+          options: options.filter(o => o.text).slice(0, 120),
+          context: (el.innerText || "").replace(/\s+/g, " ").slice(0, 300)
+        });
+      });
+      return out;
+    }, { SEL: MS_GROUP_SEL, SEEN: AF_SEEN });
+  } catch { return 0; }
+  if (!groups.length) return 0;
+
+  for (const g of groups) {
+    const name = (g.label || g.key).slice(0, 70);
+    try {
+      const texts = g.options.map(o => o.text);
+      if (!texts.length) continue;
+
+      // Which options should end up ticked?
+      let wanted = [];
+      const consentish = AGREEMENT_Q_RE.test(g.label) || AGREEMENT_Q_RE.test(g.context) ||
+                         texts.some(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify)\b/i.test(x));
+      const list = multiSelectProfileList(g.label, profile);
+
+      if (list) {
+        wanted = texts.filter(x => multiSelectWants(x, list.values));
+      } else if (consentish && !SELF_ID_Q_RE.test(g.label)) {
+        // An agreement: take the affirmative option(s), never a refusal.
+        wanted = texts.filter(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify|yes)\b/i.test(x) &&
+                                   !/\b(do not|don'?t|decline|disagree|refuse)\b/i.test(x));
+        if (!wanted.length && texts.length === 1) wanted = [texts[0]];   // single "Yes" tick
+      }
+
+      if (!wanted.length) {
+        if (g.required) {
+          log("  ! multi-select has no answer in the profile - leaving it blank: " + name);
+          logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+            'Required multi-select had nothing matching the applicant profile - left blank rather than guessed', name);
+        }
+        continue;
+      }
+
+      // Tick only what is missing, so a second pass cannot double-toggle a
+      // checkbox back off.
+      const already = new Set(g.options.filter(o => o.on).map(o => normalizeOptionText(o.text)));
+      const todo = wanted.filter(w => !already.has(normalizeOptionText(w)));
+      if (!todo.length) continue;
+
+      const result = await t.evaluate(({ k, want, kind }) => {
+        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const norm = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+        const el = document.querySelector('[data-auto-ms="' + k + '"]');
+        if (!el) return { ok: 0 };
+        let ok = 0;
+        if (kind === "native") {
+          for (const o of el.querySelectorAll("option"))
+            if (want.some(w => norm(w) === norm(o.textContent))) { o.selected = true; ok++; }
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return { ok };
+        }
+        const boxes = [...el.querySelectorAll('input[type="checkbox"]')].filter(vis);
+        for (const b of boxes) {
+          const lb = b.closest("label") || (b.id ? document.querySelector('label[for="' + CSS.escape(b.id) + '"]') : null);
+          const txt = norm((lb && lb.innerText) || b.value || "");
+          if (!want.some(w => norm(w) === txt)) continue;
+          if (b.checked) { ok++; continue; }                     // never toggle off
+          (lb || b).click();
+          if (b.checked) ok++;
+        }
+        if (ok) return { ok };
+        // role-based options (chip/token widgets)
+        for (const o of [...el.querySelectorAll('[role="option"],[role="checkbox"]')].filter(vis)) {
+          const txt = norm(o.innerText || o.textContent);
+          if (!want.some(w => norm(w) === txt)) continue;
+          if (o.getAttribute("aria-selected") === "true" || o.getAttribute("aria-checked") === "true") { ok++; continue; }
+          for (const ev of ["mouseover", "mousedown", "mouseup", "click"])
+            o.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
+          ok++;
+        }
+        return { ok };
+      }, { k: g.key, want: todo, kind: g.kind }).catch(() => ({ ok: 0 }));
+
+      await t.waitForTimeout(250);
+
+      // Verify: every wanted value must be selected, and nothing extra ticked
+      // by us. Reads the live control rather than trusting the clicks.
+      const now = await t.evaluate(({ k, kind }) => {
+        const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const el = document.querySelector('[data-auto-ms="' + k + '"]');
+        if (!el) return [];
+        if (kind === "native") return [...el.querySelectorAll("option")].filter(o => o.selected).map(o => (o.textContent || "").trim());
+        const on = [];
+        for (const b of [...el.querySelectorAll('input[type="checkbox"]')].filter(vis)) {
+          if (!b.checked) continue;
+          const lb = b.closest("label") || (b.id ? document.querySelector('label[for="' + CSS.escape(b.id) + '"]') : null);
+          on.push(((lb && lb.innerText) || b.value || "").replace(/\s+/g, " ").trim());
+        }
+        for (const o of [...el.querySelectorAll('[role="option"],[role="checkbox"]')].filter(vis))
+          if (o.getAttribute("aria-selected") === "true" || o.getAttribute("aria-checked") === "true")
+            on.push((o.innerText || o.textContent || "").replace(/\s+/g, " ").trim());
+        return on;
+      }, { k: g.key, kind: g.kind }).catch(() => []);
+
+      const onSet = new Set(now.map(normalizeOptionText));
+      const missing = wanted.filter(w => !onSet.has(normalizeOptionText(w)));
+      if (!missing.length) {
+        handled++;
+        log("  ? " + name);
+        log("    = " + wanted.join(", ").slice(0, 90) + (list ? "   (from profile." + list.field + ")" : ""));
+      } else {
+        log("  ! multi-select would not keep " + JSON.stringify(missing.slice(0, 3)) + ": " + name);
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'Multi-select did not retain the selected values', name);
+      }
+    } catch (e) {
+      log("  ! multi-select error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return handled;
+}
+
+// --- Repeatable "Add another" sections --------------------------------------
+// Employment history, education, certifications, references and the like are
+// entered one block at a time behind an "Add another" button. The engine adds
+// only as many blocks as the profile has ENTRIES for: clicking the button
+// speculatively leaves empty required sub-forms that block the application.
+//
+// Each entry is one line in a Dashboard textarea, fields separated by | :
+//   Gulf Distribution | Forklift Operator | 2015-2020
+// The existing fill pass populates whatever a new block reveals, so this only
+// has to create the blocks and let the reveal machinery do the rest.
+
+const ADD_MORE_RE = /^\s*(\+\s*)?(add|add another|add more|add additional|add new)\b[^.?]{0,30}$/i;
+
+// Which profile list feeds a repeatable section.
+function repeatSectionList(label, pr){
+  const q = String(label || "").toLowerCase();
+  const read = f => String((pr || {})[f] || "").split(/\n/).map(s => s.trim()).filter(Boolean);
+  const pick = (...fields) => { for (const f of fields) { const v = read(f); if (v.length) return { field: f, entries: v }; } return null; };
+  if (/\bemployment\b|\bwork\s+history\b|\bexperience\b|\bemployer\b|\bposition\b/.test(q)) return pick("employmentHistory");
+  if (/\beducation\b|\bschool\b|\bdegree\b|\buniversit/.test(q)) return pick("educationHistory");
+  if (/\bcertificat/.test(q)) return pick("certifications");
+  if (/\blicen[sc]e/.test(q)) return pick("licenses");
+  if (/\breference/.test(q)) return pick("references");
+  return null;
+}
+
+async function fillRepeatingSections(t, profile, log){
+  let added = 0;
+  try {
+    const buttons = await t.evaluate(RE => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const re = new RegExp(RE, "i");
+      const out = [];
+      document.querySelectorAll('button,[role="button"],a').forEach((b, i) => {
+        if (!vis(b) || b.disabled) return;
+        const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        if (!re.test(txt)) return;
+        // What is this adding? Take the nearest heading or legend above it.
+        let ctx = "";
+        for (let n = b.parentElement, hops = 0; n && hops < 6; n = n.parentElement, hops++) {
+          const h = n.querySelector("legend,h1,h2,h3,h4,label");
+          if (h && (h.innerText || "").trim()) { ctx = h.innerText.replace(/\s+/g, " ").trim(); break; }
+        }
+        b.setAttribute("data-auto-add", String(i));
+        out.push({ key: String(i), text: txt.slice(0, 60), context: (ctx + " " + txt).slice(0, 160) });
+      });
+      return out;
+    }, ADD_MORE_RE.source).catch(() => []);
+    if (!buttons.length) return 0;
+
+    for (const b of buttons) {
+      const list = repeatSectionList(b.context, profile);
+      if (!list) continue;                       // nothing in the profile to add
+      // One block already exists, so add entries beyond the first.
+      const extra = Math.max(0, Math.min(list.entries.length - 1, 5));
+      if (!extra) continue;
+      log("  [Repeat] " + b.text + ": profile." + list.field + " has " + list.entries.length +
+          " entr(y|ies) - adding " + extra + " more section(s)");
+      for (let i = 0; i < extra; i++) {
+        const el = t.locator('[data-auto-add="' + b.key + '"]').first();
+        if ((await el.count().catch(() => 0)) === 0) break;
+        await el.scrollIntoViewIfNeeded().catch(() => {});
+        await el.click({ timeout: 3000 }).catch(() => {});
+        // Let the new block render; the dynamic-form loop fills it.
+        await waitForQuiet(t, 250, 2500);
+        added++;
+      }
+    }
+  } catch {}
+  return added;
+}
+
+// --- File uploads -----------------------------------------------------------
+// Beyond the resume: cover letters, certifications, licences, portfolios and
+// generic supporting documents. Each upload control is matched to a file the
+// applicant's profile actually provides, a control that already holds a file is
+// left alone, and the upload is confirmed before moving on.
+
+function uploadPathFor(label, profile){
+  const q = String(label || "").toLowerCase();
+  const pr = profile || {};
+  const pick = (...fields) => { for (const f of fields) { const v = String(pr[f] || "").trim(); if (v) return { path: v, field: f }; } return null; };
+  if (/\bcover\s*letter\b/.test(q)) return pick("coverLetterPath", "coverLetter");
+  if (/\bportfolio\b|\bwork\s*samples?\b/.test(q)) return pick("portfolioPath");
+  if (/\bcertificat/.test(q)) return pick("certificationPath", "certificationsPath");
+  if (/\blicen[sc]e\b/.test(q)) return pick("licensePath");
+  if (/\btranscript/.test(q)) return pick("transcriptPath");
+  if (/\bresume\b|\bcv\b/.test(q)) return _rp ? { path: _rp, field: "resume" } : null;
+  // A generic "supporting document" slot: the resume is the safe answer.
+  if (/\bsupporting\b|\badditional\s+document|\battach/.test(q)) return _rp ? { path: _rp, field: "resume" } : null;
+  return null;
+}
+
+async function fillFileUploads(t, profile, log){
+  let done = 0;
+  let slots = [];
+  try {
+    slots = await t.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        // File inputs are routinely hidden behind a styled button, so an
+        // invisible input is normal here - only a hidden CONTAINER disqualifies.
+        return s.display !== "none" || !!el.closest("label,[class*='upload' i],[class*='file' i]"); };
+      const out = [];
+      document.querySelectorAll('input[type="file"]').forEach((el, i) => {
+        if (!vis(el)) return;
+        if (el.files && el.files.length) return;              // already has a file
+        const lb = el.closest("label") || (el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null);
+        let ctx = "";
+        for (let n = el.parentElement, hops = 0; n && hops < 5; n = n.parentElement, hops++) {
+          const txt = (n.textContent || "").replace(/\s+/g, " ").trim();
+          if (txt.length > 3 && txt.length < 300) { ctx = txt; break; }
+        }
+        el.setAttribute("data-auto-file", String(i));
+        out.push({ key: String(i),
+                   label: (((lb && lb.innerText) || "") + " " + (el.getAttribute("aria-label") || "") + " " +
+                           (el.getAttribute("name") || "") + " " + ctx).replace(/\s+/g, " ").trim().slice(0, 200) });
+      });
+      return out;
+    });
+  } catch { return 0; }
+  if (!slots.length) return 0;
+
+  const usedPaths = new Set();
+  for (const s of slots) {
+    const name = (s.label || "upload").slice(0, 60);
+    try {
+      const want = uploadPathFor(s.label, profile);
+      if (!want) continue;
+      if (!fs.existsSync(want.path)) {
+        log("  ! " + want.field + " file is not on disk - skipping upload: " + path.basename(want.path));
+        continue;
+      }
+      // Never send the same document into two slots on one form.
+      const slotKey = want.path + "|" + name;
+      if (usedPaths.has(slotKey)) continue;
+      usedPaths.add(slotKey);
+
+      const el = t.locator('[data-auto-file="' + s.key + '"]').first();
+      if ((await el.count().catch(() => 0)) === 0) continue;
+      await el.setInputFiles(want.path).catch(() => {});
+      await t.waitForTimeout(600);
+
+      // Confirm the browser actually took it.
+      const got = await el.evaluate(e => (e.files && e.files.length) ? e.files[0].name : "").catch(() => "");
+      if (got) {
+        done++;
+        log("  + Uploaded " + want.field + ": " + got.slice(0, 40) + "  -> " + name.slice(0, 40));
+      } else {
+        log("  ! upload did not take: " + name);
+        logValidationFailure(log, (profile && profile.company) || '', 'Form fill',
+          'File upload control did not accept the file', name);
+      }
+    } catch (e) {
+      log("  ! upload error (" + name.slice(0, 40) + "): " + ((e && e.message) || "").slice(0, 60));
+    }
+  }
+  return done;
+}
 
 // --- Dates and calendars ----------------------------------------------------
 // Every date the engine enters comes from the applicant's Dashboard profile.
@@ -2844,6 +3256,11 @@ async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
     if (!(await fillForm(t, clientName, profile, log, { onlyNew: pass > 1, seenKeys }))) ok = false;
     await fillComboboxes(t, profile, log).catch(() => 0);   // React Select / MUI / Ant / Select2 / ARIA
     await fillDatePickers(t, profile, log).catch(() => 0);  // React DatePicker / MUI / Ant / Flatpickr / popups
+    await fillMultiSelects(t, profile, log).catch(() => 0); // checkbox groups / native multiple / chip+token widgets
+    await fillFileUploads(t, profile, log).catch(() => 0);  // cover letter / certifications / portfolio / supporting docs
+    // Adding a section reveals new fields, so this runs INSIDE the loop and the
+    // next pass fills what it created.
+    await fillRepeatingSections(t, profile, log).catch(() => 0);
     // A radio the safety net answers here can itself reveal fields, so it has
     // to run INSIDE the loop - not only once after it, as it used to.
     await ensureRadiosAnswered(t, profile, log).catch(() => true);
@@ -3063,6 +3480,10 @@ const WORK_AUTH_RE = new RegExp([
 
 // Consenting to a check is safe. Having a record is a statement of fact.
 const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check|screen\w*|investigation|inquiry|verification)\b|\bconsent\w*\s+to\b[^.?]{0,40}\b(background|screen)/i;
+// "How many years of X experience do you have?" and friends. These boxes take
+// an integer, so they can never be answered with "N/A" or left blank.
+const EXPERIENCE_YEARS_RE = /\bhow\s+many\s+years\b|\byears?\s+of\s+(work\s+)?experience\b|\byears?\s+experience\b/i;
+
 const CRIMINAL_HISTORY_RE = /\b(convict\w*|felon\w*|misdemean\w*|criminal\s+(history|record|conviction|offen[cs]e)|plead\w*\s+(guilty|no\s+contest)|been\s+arrested|incarcerat\w*)\b/i;
 
 // Agreeing to be tested is safe. Admitting use is a statement of fact.
@@ -3340,7 +3761,52 @@ function decideAnswer(qText, optTexts, pr) {
       q.includes("reliable vehicle") || q.includes("own vehicle") || q.includes("reliable means of transportation"))
     return tri(pr.driversLicense, "Yes");
 
-  if (q.includes("commute") || q.includes("commuting distance") || q.includes("get to work"))
+  // "Do you have your own MEANS OF transportation?" - seen live answered No.
+  // The list above matches "own transportation" and "reliable means of
+  // transportation" but NOT "own means of transportation", so the question
+  // fell through to the AI, which guessed No and disqualified the applicant on
+  // a question about their own arrangements.
+  if (/\bmeans of transportation\b/.test(q) ||
+      /\btransportation to (and from )?(work|the office)\b/.test(q) ||
+      /\bown (a |your own )?(car|vehicle|automobile)\b/.test(q))
+    return tri(pr.driversLicense, "Yes");
+
+  // Vehicle insurance, asked as a capability right next to the licence
+  // question ("Can you provide proof of car insurance?"). Also seen live
+  // answered No. Anyone who drives to work carries this; No only
+  // disqualifies.
+  if (/\binsuran\w*\b/.test(q) &&
+      /\b(car|auto|automobile|vehicle|driv\w*|proof|valid|provide|liability|coverage)\b/.test(q))
+    return "Yes";
+
+  // "...reliable means to get to and from the office" only matched the older
+  // "get to work" wording, so it was deferred to the AI instead of being
+  // answered from the profile.
+  if (q.includes("commute") || q.includes("commuting distance") ||
+      /\bget to (and from )?(work|the office|the job|the worksite|the location)\b/.test(q) ||
+      /\breliable means\b/.test(q))
+    return "Yes";
+
+  // Acknowledging the ROLE's own conditions - a commission structure, a
+  // direct-to-consumer sales environment, a dress code, a shift pattern.
+  // "Do you acknowledge and understand that this position entails ...?" came
+  // back No, which reads as refusing the job's terms. These are affirmations
+  // about the posting, not statements of fact about the applicant, so the
+  // answer is always Yes.
+  //
+  // Nothing damaging can reach here: criminal history, drug use and
+  // background-check questions are all matched and returned further up.
+  if (/\b(acknowledge|acknowledgement|understand|aware)\b/.test(q) &&
+      /\b(position|role|job|entails|involves|requires|environment|this is|that this|duties|responsibilit)\b/.test(q))
+    return "Yes";
+
+  // "Are you comfortable working in a predominantly performance based,
+  // commission sales role?" - also seen live answered No. A willingness
+  // question about the job being applied for; the applicant is applying for
+  // it. Scoped to sales/commission wording so it cannot swallow an unrelated
+  // "are you comfortable with ..." question.
+  if (/\b(comfortable|willing|able|open|prepared)\b/.test(q) &&
+      /\b(commission|performance[- ]based|performance based|quota|sales|cold[- ]call\w*|door[- ]to[- ]door|direct[- ]to[- ]consumer|d2c|incentive|target|base plus)\b/.test(q))
     return "Yes";
 
   if (q.includes("relocat") || q.includes("moving"))
@@ -4057,9 +4523,16 @@ async function fillForm(t, clientName, profile, log, opts) {
     // unmatched required field already does.
     if ((val === null || val === "") && inp.required) {
       const qLabel = (inp.label || inp.placeholder || inp.name || "").replace(/\*/g, "").trim();
-      val = (inp.type !== "number" && looksLikeQuestion(qLabel))
-        ? ((await aiFreeTextAnswer(qLabel, { maxWords: 45 })) || "N/A")
-        : "N/A";
+      // A "How many years of X experience do you have?" box wants a NUMBER.
+      // "N/A" is rejected by the field and the form still refuses to advance,
+      // which is how these ended up blank with "Answer this question to
+      // continue" still showing. 0 is the honest numeric answer when the
+      // resume evidences nothing.
+      val = EXPERIENCE_YEARS_RE.test(qLabel)
+        ? "0"
+        : (inp.type !== "number" && looksLikeQuestion(qLabel))
+          ? ((await aiFreeTextAnswer(qLabel, { maxWords: 45 })) || "N/A")
+          : "N/A";
       log("  ! required field had no profile value - answering \"" + val.slice(0, 30) + "\": " + qLabel.slice(0, 50));
     }
     if (val === null || val === "") continue;
@@ -4545,13 +5018,80 @@ async function openSimplyHiredApply(mp, log){
   }
 }
 
+// What an apply-like control MEANS. Used only by isEasy's fallback below.
+const CTA_EXTERNAL_RE = new RegExp([
+  "\\bappl(?:y|ication)\\s+(?:on|at|via|through|using)\\b[^.]{0,30}\\b(?:compan|employer|external|third[-\\s]?party|partner|their)",
+  "\\bappl(?:y|ying)\\s+external(?:ly)?\\b",
+  "\\bexternal(?:ly)?\\s+appl(?:y|ication)\\b",
+  "\\b(?:compan(?:y|ies)|employer)(?:'s|s')?\\s+(?:web)?site\\b",
+  "\\b(?:visit|continue\\s+to|go\\s+to|redirect)\\b[^.]{0,30}\\b(?:compan|employer)"
+].join("|"), "i");
+// Requires the noun, so SmartApply's own plain "Continue" can never match.
+const CTA_CONTINUE_RE = /\b(?:continue|resume|finish|complete)\b[^.]{0,24}\bapplication\b|\bcontinue\s+applying\b/i;
+const CTA_INDEED_RE = /\bappl(?:y|ication)\s+(?:now\s+)?(?:with|on|via|using)\s+indeed\b|\beas(?:y|ily)\s+apply\b|\bquick\s+apply\b|\bindeed\s+apply\b/i;
+// A bare "Apply" is also the prefix of "Apply on company site", so it only
+// counts with corroboration - the widget's identity, or an Easy Apply posting.
+const CTA_BARE_APPLY_RE = /^\s*appl(?:y|y\s+now|y\s+here)\s*$/i;
+const CTA_INDEED_ATTR_RE = /indeed-?apply|indeedapply|jobsearch-?indeedapplybutton/i;
+
+function classifyApplyCta(text, attrHint, pageIsEasyApply){
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t || t.length > 120) return "none";
+  if (CTA_EXTERNAL_RE.test(t)) return "external";
+  if (CTA_CONTINUE_RE.test(t)) return "continue";
+  if (CTA_INDEED_RE.test(t)) return "indeed";
+  if (CTA_BARE_APPLY_RE.test(t) &&
+      (CTA_INDEED_ATTR_RE.test(String(attrHint || "")) || pageIsEasyApply)) return "indeed";
+  return "none";
+}
+
+// Signature, return type and the single call site in apply() are unchanged -
+// Apply, Continue, Review and Submit are not touched. Only HOW eligibility is
+// decided changed, for two reasons seen on live jobs:
+//
+//  1. The four original selectors are all anchored to <button> or one id, so an
+//     ordinary "Apply with Indeed" rendered as an <a> or <div role="button">
+//     was missed, and the job was dropped after the full 9s wait.
+//  2. The employer-site check ran FIRST, so a company-site button belonging to
+//     a DIFFERENT listing in the "Explore other jobs" rail vetoed a job whose
+//     own Apply with Indeed button was sitting right there.
+//
+// So: an Indeed control is positive proof and wins, whatever element it is; an
+// employer-site control can still skip the job, but only when there is no
+// Indeed way to apply. The 9s poll is kept for Indeed's late hydration.
 async function isEasy(p){
   const easy = ['span:has-text("Easily apply")', 'button:has-text("Apply with Indeed")', 'button:has-text("Apply now")', '#indeedApplyButton'];
   const external = ['button:has-text("Apply on company site")', 'a:has-text("Apply on company site")', 'button:has-text("Apply on company website")'];
   const deadline = Date.now() + 9000;
   for (;;) {
     for (const s of easy) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} }
-    for (const s of external) { try { if ((await p.locator(s).count()) > 0) return false; } catch {} }
+
+    let sawExternal = false;
+    try {
+      const cands = await p.evaluate((navSel) => {
+        const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+        const out = [];
+        for (const el of document.querySelectorAll('button,a,[role="button"],input[type="submit"],span')) {
+          if (el.closest(navSel) || !vis(el)) continue;
+          const text = (el.innerText || el.textContent || el.value || "").replace(/\s+/g, " ").trim();
+          if (!text || text.length > 120 || !/appl|resume|continue|visit/i.test(text)) continue;
+          out.push({ text, clickable: el.tagName.toLowerCase() !== "span",
+                     attrHint: [el.id || "", el.className || "", el.getAttribute("data-testid") || ""].join(" ") });
+        }
+        return out;
+      }, NAV_SEL);
+      const easyApplyPosting = cands.some(c => CTA_INDEED_RE.test(c.text));
+      const kinds = cands.map(c => ({ c, k: classifyApplyCta(c.text, c.attrHint, easyApplyPosting) }));
+      if (kinds.some(x => x.c.clickable && (x.k === "indeed" || x.k === "continue"))) return true;
+      if (kinds.some(x => x.c.clickable && x.k === "external")) sawExternal = true;
+    } catch {}
+
+    if (!sawExternal) {
+      for (const s of external) { try { if ((await p.locator(s).count()) > 0) { sawExternal = true; break; } } catch {} }
+    }
+    if (sawExternal) return false;
+
     if (Date.now() >= deadline) return false;
     try { await p.waitForTimeout(400); } catch { return false; }
   }
@@ -4706,6 +5246,114 @@ async function detectResumeDetailsPage(p) {
   }
 }
 
+// Indeed's resume-review step ("structured-data-review") lists the work history
+// and education it parsed out of the uploaded resume. Anything it could only
+// half-parse is flagged red - "There are required details missing from this
+// item" - and Continue will NOT advance while one is on the page.
+//
+// Completing those details would mean inventing employment dates or a school
+// the resume does not actually state, which is exactly what this engine must
+// never do. So the fragment is REMOVED instead: every entry the resume parsed
+// cleanly survives, and only the broken item blocking the form is dropped.
+const INCOMPLETE_ITEM_RE = /required details|missing from this item|add required details/i;
+
+async function removeIncompleteResumeItems(p, log, max) {
+  max = max || 8;
+  let removed = 0;
+
+  for (let i = 0; i < max; i++) {
+    // Find ONE flagged item and tag its delete control. Re-scanned every pass
+    // because removing an item re-renders the whole list.
+    const found = await p.evaluate((reSrc) => {
+      const RE = new RegExp(reSrc, "i");
+      document.querySelectorAll("[data-auto-del]").forEach(e => e.removeAttribute("data-auto-del"));
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const looksDelete = b => {
+        const s = ((b.getAttribute("aria-label") || "") + " " +
+                   (b.getAttribute("title") || "") + " " +
+                   (b.getAttribute("data-testid") || "") + " " +
+                   (typeof b.className === "string" ? b.className : "") + " " +
+                   (b.textContent || "")).toLowerCase();
+        return /\b(delete|remove|trash|discard)\b/.test(s);
+      };
+
+      // The innermost node carrying the error text, so the walk up starts tight.
+      const errs = Array.from(document.querySelectorAll("div,span,p,li,strong"))
+        .filter(e => vis(e) && RE.test(e.textContent || "") &&
+                     !Array.from(e.children).some(c => RE.test(c.textContent || "")));
+
+      for (const err of errs) {
+        let node = err;
+        for (let up = 0; up < 8 && node; up++) {
+          node = node.parentElement;
+          if (!node) break;
+          const del = Array.from(node.querySelectorAll('button,[role="button"],a')).find(b => vis(b) && looksDelete(b));
+          if (del) {
+            del.setAttribute("data-auto-del", "1");
+            const h = node.querySelector("h1,h2,h3,h4,strong,b");
+            return { ok: true, flagged: errs.length, title: ((h && h.textContent) || "").replace(/\s+/g, " ").trim().slice(0, 70) };
+          }
+        }
+      }
+      return { ok: false, remaining: errs.length };
+    }, INCOMPLETE_ITEM_RE.source);
+
+    if (!found.ok) {
+      if (found.remaining) log("  [Resume Details] " + found.remaining + " incomplete item(s) flagged but no delete control found - leaving them.");
+      break;
+    }
+
+    const flaggedBefore = found.flagged;
+
+    const del = p.locator('[data-auto-del="1"]').first();
+    if (!(await del.count().catch(() => 0))) break;
+    const ok = await clickWithRecovery(p, del, "delete incomplete resume item");
+    if (!ok) { log("  [Resume Details] Could not click the delete control - stopping."); break; }
+
+    // Some layouts ask to confirm. The confirm button is looked for ONLY
+    // inside an actual dialog: a page-wide search for "Delete" would happily
+    // match another item's trash icon and remove an entry that was perfectly
+    // fine. Never clicks a "Cancel"/"Keep", which would leave the blocking
+    // item in place.
+    await p.waitForTimeout(400);
+    try {
+      const dlg = p.locator('[role="dialog"],[role="alertdialog"],dialog').filter({ hasText: /delete|remove/i }).first();
+      if (await dlg.count()) {
+        const yes = dlg.locator('button,[role="button"]')
+          .filter({ hasText: /^\s*(delete|remove|yes,?\s*delete|confirm)\s*$/i }).first();
+        if (await yes.count()) {
+          await clickWithRecovery(p, yes, "confirm delete");
+          await p.waitForTimeout(400);
+        }
+      }
+    } catch {}
+
+    await p.waitForTimeout(500);
+
+    // Did the click actually remove anything? A delete control that silently
+    // refuses would otherwise be clicked once per attempt, reporting removals
+    // that never happened. Stop at the first pass that changes nothing.
+    const still = await p.evaluate((reSrc) => {
+      const RE = new RegExp(reSrc, "i");
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      return Array.from(document.querySelectorAll("div,span,p,li,strong"))
+        .filter(e => vis(e) && RE.test(e.textContent || "") &&
+                     !Array.from(e.children).some(c => RE.test(c.textContent || ""))).length;
+    }, INCOMPLETE_ITEM_RE.source).catch(() => -1);
+
+    if (still >= 0 && still >= flaggedBefore) {
+      log("  [Resume Details] The delete control did not remove the flagged item - stopping rather than clicking it again.");
+      break;
+    }
+
+    removed++;
+    log('  [Resume Details] Removed incomplete item' + (found.title ? ' "' + found.title + '"' : "") + " (Indeed flagged it as missing required details).");
+  }
+
+  if (removed) log("  [Resume Details] " + removed + " incomplete item(s) removed - the form can advance now.");
+  return removed;
+}
+
 async function handleResumeDetailsPage(p, log) {
   try {
     // 1) Understand the purpose of the current page before deciding what to click
@@ -4725,6 +5373,11 @@ async function handleResumeDetailsPage(p, log) {
         page = await detectResumeDetailsPage(p);
         if (!page) return true; // the page advanced after all
       }
+
+      // 2b) Clear anything Indeed flagged as incomplete FIRST. Continue is
+      // inert while a red "required details missing" item is on the page, so
+      // clicking the CTA before this just stalls the application.
+      await removeIncompleteResumeItems(p, log);
 
       // 3) The page's one obvious primary CTA, chosen by styling/structure, not label
       if (!page.primary) {
@@ -5064,7 +5717,20 @@ export async function runAutomation(cl, cfg, onLog){
       let jobs = [];
       if (src.includes("indeed")) jobs.push(...await getIndeed(pg, st, cl.location, mx, log));
       if (src.includes("simplyhired")) jobs.push(...await getSH(pg, st, cl.location, mx, log));
-      const seen = new Set(); jobs = jobs.filter(j => { if (seen.has(j.url)) return false; seen.add(j.url); return true; }).slice(0, mx);
+      const seen = new Set(); jobs = jobs.filter(j => { if (seen.has(j.url)) return false; seen.add(j.url); return true; });
+      // Cross-run de-duplication. The in-run filter above only stops the same
+      // posting appearing twice in ONE search; without this, running the same
+      // client again re-applies to everything the last run already did.
+      // Filtered BEFORE the maxJobs slice, so skipped postings do not eat the
+      // run's budget.
+      const skipUrls = new Set(Array.isArray(cfg.skipUrls) ? cfg.skipUrls : []);
+      if (skipUrls.size) {
+        const before = jobs.length;
+        jobs = jobs.filter(j => !skipUrls.has(j.url));
+        const dropped = before - jobs.length;
+        if (dropped) log("  Skipping " + dropped + " posting(s) already applied to or exhausted.");
+      }
+      jobs = jobs.slice(0, mx);
       if (!jobs.length) {
         log("No jobs found.");
         return res;
@@ -5211,6 +5877,10 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
 
 async function apply(mp, job, cl, log){
   const r = { client: cl.name, jobTitle: job.title, url: job.url, source: job.source || "", status: "unknown", timestamp: new Date().toISOString() };
+  resetAction();
+  // Declared out here, not inside the try, so the catch can still reach the
+  // application surface and press "Save and close" after a failure.
+  let at = null, wt = null;
   try {
     await mp.goto(job.url, { timeout: T, waitUntil: "domcontentloaded" }); await mp.waitForTimeout(1000);
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
@@ -5270,7 +5940,7 @@ async function apply(mp, job, cl, log){
     }
 
     await mp.waitForTimeout(3000);
-    let at = getTab(mp.context(), mp), wt;
+    at = getTab(mp.context(), mp);
     if (at) { await at.waitForLoadState("domcontentloaded").catch(() => {}); wt = at; await at.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {}); }
     else { const fr = await getFrame(mp); wt = fr || mp; }
 
@@ -5653,12 +6323,51 @@ async function apply(mp, job, cl, log){
       }
 
       if (_diagnose) await _diagnose(wt, { job, result: r, where: "step-limit" }).catch(() => {});
-      log("  ! Stuck " + (step+1)); r.status = "stuck_in_form"; break;
+      log("  ! Stuck " + (step+1));
+      // Everything typed so far is still on the page. Save it as a draft so a
+      // human can finish it, rather than abandoning the work.
+      await saveAndCloseRecovery(wt, mp, at, r, job, cl, log, 'StepLimit').catch(() => {});
+      if (r.status === 'validation_saved') r.status = 'saved_for_manual_completion';
+      else if (r.status !== 'saved_for_manual_completion') r.status = "stuck_in_form";
+      break;
     }
 
     if (r.status === "unknown") r.status = "incomplete";
     if (at) try { await at.close(); } catch {}
     try { const cb = mp.locator('[aria-label="close"],[aria-label="Close"]').first(); if ((await cb.count()) > 0) await cb.click(); } catch {}
-  } catch (e) { r.status = "error"; r.error = e.message; log("  x " + e.message); }
+  } catch (e) {
+    r.status = "error";
+    r.error = e.message;
+    // Name the failing step and control, not just the exception. These reach
+    // the database via onResult, so a failed job can be diagnosed and retried
+    // without re-reading the whole log.
+    r.lastStep = _lastAction.step;
+    r.lastSelector = _lastAction.selector;
+    log("  x " + e.message + (_lastAction.selector ? ' (at: "' + _lastAction.selector + '")' : ""));
+
+    // Last resort: an application that failed mid-way has real answers on the
+    // page. Try to save it as a draft so the work survives and a human can
+    // finish it. A user-requested stop is NOT a failure - honour it and do
+    // nothing further. This must never throw, or it would mask the original
+    // error that actually explains the failure.
+    if (!/stopped by user/i.test(String(e && e.message))) {
+      try {
+        const surface = wt || at || mp;
+        if (surface) {
+          log("  [Save Recovery] Application failed - trying to save it as a draft.");
+          await saveAndCloseRecovery(surface, mp, at, r, job, cl, log, 'Error');
+          if (r.status === 'validation_saved' || r.status === 'saved_for_manual_completion') {
+            log("  + Draft saved despite the failure - it can be finished by hand.");
+            r.savedAfterError = true;
+          }
+          // The error stays the headline status; the save is recorded alongside
+          // it so the database still shows WHY this application failed.
+          r.status = "error";
+        }
+      } catch (saveErr) {
+        log("  ! Could not save the draft after the failure: " + (saveErr && saveErr.message));
+      }
+    }
+  }
   await cleanup(mp); return r;
 }

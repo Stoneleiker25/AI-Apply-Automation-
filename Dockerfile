@@ -40,4 +40,4 @@ ENV DISPLAY=:99
 #   -wait 5 -defer 5   poll/coalesce at 5ms instead of ~20-30ms defaults:
 #                      higher frame rate + lower input latency (-nap still
 #                      idles the poller when nothing changes)
-CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop -xkb -add_keysyms -clear_mods -skip_dups -noxrecord -wait 5 -defer 5 >/dev/null 2>&1 & exec node server.js"]
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop -xkb -add_keysyms -clear_mods -skip_dups -noxrecord -wait 5 -defer 5 >/dev/null 2>&1 & exec node --experimental-sqlite server.js"]

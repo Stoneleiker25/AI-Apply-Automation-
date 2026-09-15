@@ -1,0 +1,320 @@
+// Durable application store.
+//
+// Before this, the only record a run left behind was results_<user>_<ts>.json,
+// written ONCE when the run finished. A restart at job 40 of 50 lost all 40,
+// nothing stopped the next run re-applying to the same posting, and a failed
+// application could never be retried because nothing remembered it failed.
+//
+// Three tables fix those three things: runs, applications (UNIQUE per
+// user+client+job_url, carrying retry_count/status/last_error) and events (the
+// step-level trail, including the selector that broke).
+//
+// Uses node:sqlite - built into Node, so no dependency and no native build.
+// It needs --experimental-sqlite on Node 22 and is a no-op flag on Node 24;
+// the Dockerfile passes it. If the module is missing anyway, EVERY function
+// here becomes a no-op and the caller falls back to the old JSON files. A
+// storage layer must never be the reason an application run cannot start.
+
+import fs from "fs";
+import path from "path";
+import { createRequire } from "module";
+
+const DB_PATH = process.env.APPDB_PATH || path.join(process.cwd(), "data", "applications.db");
+
+let db = null;
+let failReason = "";
+
+// Statuses that mean the application is finished and must never be re-tried
+// or re-applied to.
+const DONE = new Set(["submitted", "reached_submit_dryrun"]);
+// Statuses that mean this posting is not applicable through the automation at
+// all. Re-visiting one wastes a slot on a job that will fail the same way.
+const DEAD = new Set(["not_easy_apply", "no_apply_button"]);
+
+export const MAX_RETRIES = Number(process.env.APPDB_MAX_RETRIES || 3);
+
+function init() {
+  if (db || failReason) return db;
+  try {
+    // Not a static import: on a Node without node:sqlite that would abort the
+    // whole module graph, taking server.js down with it.
+    const { DatabaseSync } = process.getBuiltinModule
+      ? process.getBuiltinModule("node:sqlite")
+      : createRequire(import.meta.url)("node:sqlite");
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+    db = new DatabaseSync(DB_PATH);
+    db.exec("PRAGMA journal_mode = WAL");   // survives an abrupt container kill
+    db.exec("PRAGMA foreign_keys = ON");
+    migrate();
+    return db;
+  } catch (e) {
+    failReason = (e && e.message) || String(e);
+    console.error("[db] SQLite unavailable, falling back to JSON files: " + failReason);
+    return null;
+  }
+}
+
+function migrate() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id      TEXT,
+      user        TEXT NOT NULL,
+      client      TEXT NOT NULL,
+      started_at  INTEGER NOT NULL,
+      finished_at INTEGER,
+      total       INTEGER NOT NULL DEFAULT 0,
+      submitted   INTEGER NOT NULL DEFAULT 0,
+      status      TEXT NOT NULL DEFAULT 'running'
+    );
+
+    CREATE TABLE IF NOT EXISTS applications (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      user            TEXT NOT NULL,
+      client          TEXT NOT NULL,
+      job_url         TEXT NOT NULL,
+      job_title       TEXT,
+      company         TEXT,
+      source          TEXT,
+      status          TEXT NOT NULL DEFAULT 'unknown',
+      retry_count     INTEGER NOT NULL DEFAULT 0,
+      last_error      TEXT,
+      last_step       TEXT,
+      last_selector   TEXT,
+      screenshot_path TEXT,
+      duration_ms     INTEGER,
+      run_db_id       INTEGER,
+      first_seen      INTEGER NOT NULL,
+      updated_at      INTEGER NOT NULL,
+      UNIQUE(user, client, job_url)
+    );
+
+    CREATE TABLE IF NOT EXISTS events (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id  INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+      ts              INTEGER NOT NULL,
+      level           TEXT,
+      step            TEXT,
+      selector        TEXT,
+      message         TEXT,
+      screenshot_path TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_app_lookup  ON applications(user, client, status);
+    CREATE INDEX IF NOT EXISTS idx_app_run     ON applications(run_db_id);
+    CREATE INDEX IF NOT EXISTS idx_events_app  ON events(application_id, ts);
+    CREATE INDEX IF NOT EXISTS idx_runs_user   ON runs(user, started_at DESC);
+  `);
+}
+
+/** True when the store is usable. Callers keep their JSON fallback for false. */
+export function available() {
+  return !!init();
+}
+
+export function status() {
+  return { available: available(), path: DB_PATH, error: failReason || null, maxRetries: MAX_RETRIES };
+}
+
+// ---------------------------------------------------------------- runs ---
+
+/** Opens a run row. Returns its id, or null when the store is unavailable. */
+export function startRun({ runId, user, client }) {
+  if (!init()) return null;
+  try {
+    const r = db.prepare(
+      "INSERT INTO runs (run_id, user, client, started_at, status) VALUES (?, ?, ?, ?, 'running')"
+    ).run(runId || null, user, client, Date.now());
+    return Number(r.lastInsertRowid);
+  } catch (e) { console.error("[db] startRun: " + e.message); return null; }
+}
+
+/** Closes a run row. `status` is 'done', 'failed' or 'stopped'. */
+export function finishRun(runDbId, { total = 0, submitted = 0, status: st = "done" } = {}) {
+  if (!init() || !runDbId) return;
+  try {
+    db.prepare(
+      "UPDATE runs SET finished_at = ?, total = ?, submitted = ?, status = ? WHERE id = ?"
+    ).run(Date.now(), total, submitted, st, runDbId);
+  } catch (e) { console.error("[db] finishRun: " + e.message); }
+}
+
+// -------------------------------------------------------- applications ---
+
+/**
+ * Upserts one application result. Safe to call repeatedly for the same job:
+ * the UNIQUE(user, client, job_url) key turns a second call into an update and
+ * bumps retry_count, which is what makes a later retry pass safe.
+ * Returns the application row id.
+ */
+export function recordResult(user, runDbId, r) {
+  if (!init() || !r || !r.url) return null;
+  const now = Date.now();
+  try {
+    db.prepare(`
+      INSERT INTO applications
+        (user, client, job_url, job_title, company, source, status, retry_count,
+         last_error, last_step, last_selector, screenshot_path, duration_ms,
+         run_db_id, first_seen, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user, client, job_url) DO UPDATE SET
+        status          = excluded.status,
+        job_title       = COALESCE(excluded.job_title, applications.job_title),
+        company         = COALESCE(excluded.company, applications.company),
+        last_error      = excluded.last_error,
+        last_step       = COALESCE(excluded.last_step, applications.last_step),
+        last_selector   = COALESCE(excluded.last_selector, applications.last_selector),
+        screenshot_path = COALESCE(excluded.screenshot_path, applications.screenshot_path),
+        duration_ms     = excluded.duration_ms,
+        run_db_id       = excluded.run_db_id,
+        -- A second sighting from a DIFFERENT run is a genuine retry. A repeat
+        -- within the SAME run is just the end-of-run backstop re-recording
+        -- what already streamed in, and must not inflate the count.
+        -- ("IS" is SQLite's null-safe equality, so two NULL run ids match.)
+        retry_count     = CASE WHEN applications.run_db_id IS excluded.run_db_id
+                               THEN applications.retry_count
+                               ELSE applications.retry_count + 1 END,
+        updated_at      = excluded.updated_at
+    `).run(
+      user, r.client || "", r.url, r.jobTitle || null, r.company || null,
+      r.source || null, r.status || "unknown", r.error || null,
+      r.lastStep || null, r.lastSelector || null, r.screenshotPath || null,
+      r.durationMs == null ? null : Number(r.durationMs), runDbId || null, now, now
+    );
+    const row = db.prepare(
+      "SELECT id FROM applications WHERE user = ? AND client = ? AND job_url = ?"
+    ).get(user, r.client || "", r.url);
+    return row ? Number(row.id) : null;
+  } catch (e) { console.error("[db] recordResult: " + e.message); return null; }
+}
+
+/** Persists a whole run's results in ONE transaction. */
+export function recordResults(user, runDbId, results) {
+  if (!init() || !Array.isArray(results) || !results.length) return 0;
+  let n = 0;
+  try {
+    db.exec("BEGIN");
+    for (const r of results) { if (recordResult(user, runDbId, r)) n++; }
+    db.exec("COMMIT");
+  } catch (e) {
+    try { db.exec("ROLLBACK"); } catch {}
+    console.error("[db] recordResults: " + e.message);
+  }
+  return n;
+}
+
+/** The step-level trail: which step, which selector, what broke. */
+export function recordEvent(applicationId, { level, step, selector, message, screenshotPath } = {}) {
+  if (!init() || !applicationId) return;
+  try {
+    db.prepare(
+      "INSERT INTO events (application_id, ts, level, step, selector, message, screenshot_path) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).run(applicationId, Date.now(), level || "info", step || null, selector || null,
+          message == null ? null : String(message).slice(0, 2000), screenshotPath || null);
+  } catch (e) { console.error("[db] recordEvent: " + e.message); }
+}
+
+// ------------------------------------------------------------- queries ---
+
+/**
+ * Job URLs this client must NOT be sent to again: already applied, or dead
+ * ends, or retried to exhaustion. Handed to the engine at run start, which is
+ * what stops a second run re-applying to Tuesday's postings.
+ */
+export function appliedUrls(user, client, maxRetries = MAX_RETRIES) {
+  if (!init()) return [];
+  try {
+    const done = [...DONE, ...DEAD];
+    const marks = done.map(() => "?").join(",");
+    return db.prepare(
+      `SELECT job_url FROM applications
+        WHERE user = ? AND client = ?
+          AND (status IN (${marks}) OR retry_count >= ?)`
+    ).all(user, client, ...done, maxRetries).map(r => r.job_url);
+  } catch (e) { console.error("[db] appliedUrls: " + e.message); return []; }
+}
+
+/** Failed applications still inside the retry budget. */
+export function retryQueue(user, { client, maxRetries = MAX_RETRIES, limit = 100 } = {}) {
+  if (!init()) return [];
+  try {
+    const skip = [...DONE, ...DEAD];
+    const marks = skip.map(() => "?").join(",");
+    const args = [user];
+    let sql = `SELECT id, client, job_url, job_title, company, source, status,
+                      retry_count, last_error, last_step, last_selector, updated_at
+                 FROM applications
+                WHERE user = ? AND status NOT IN (${marks}) AND retry_count < ?`;
+    // NOTE: the status marks bind before maxRetries, so build args in order.
+    args.push(...skip, maxRetries);
+    if (client) { sql += " AND client = ?"; args.push(client); }
+    sql += " ORDER BY updated_at ASC LIMIT ?";
+    args.push(limit);
+    return db.prepare(sql).all(...args);
+  } catch (e) { console.error("[db] retryQueue: " + e.message); return []; }
+}
+
+export function applications(user, { client, status: st, limit = 200 } = {}) {
+  if (!init()) return [];
+  try {
+    const args = [user];
+    let sql = "SELECT * FROM applications WHERE user = ?";
+    if (client) { sql += " AND client = ?"; args.push(client); }
+    if (st)     { sql += " AND status = ?"; args.push(st); }
+    sql += " ORDER BY updated_at DESC LIMIT ?";
+    args.push(limit);
+    return db.prepare(sql).all(...args);
+  } catch (e) { console.error("[db] applications: " + e.message); return []; }
+}
+
+export function eventsFor(applicationId, limit = 200) {
+  if (!init()) return [];
+  try {
+    return db.prepare(
+      "SELECT * FROM events WHERE application_id = ? ORDER BY ts ASC LIMIT ?"
+    ).all(applicationId, limit);
+  } catch (e) { console.error("[db] eventsFor: " + e.message); return []; }
+}
+
+/** Run history, shaped like the old file-scanning /api/history payload. */
+export function history(user, limit = 20) {
+  if (!init()) return [];
+  try {
+    return db.prepare(`
+      SELECT r.id, r.run_id, r.client, r.started_at, r.finished_at, r.status,
+             (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id) AS total,
+             (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
+                AND a.status IN ('submitted','reached_submit_dryrun'))       AS submitted,
+             (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
+                AND a.status IN ('stuck_in_form','incomplete'))              AS stuck
+        FROM runs r
+       WHERE r.user = ?
+       ORDER BY r.started_at DESC
+       LIMIT ?
+    `).all(user, limit);
+  } catch (e) { console.error("[db] history: " + e.message); return []; }
+}
+
+/** One-time import of the legacy results_<user>_<ts>.json files. */
+export function importLegacyFiles(user, dir = process.cwd()) {
+  if (!init()) return { runs: 0, applications: 0 };
+  let runs = 0, apps = 0;
+  try {
+    const re = new RegExp("^results_" + user.replace(/[^a-zA-Z0-9_]/g, "") + "_(\\d+)\\.json$");
+    for (const f of fs.readdirSync(dir)) {
+      const m = f.match(re);
+      if (!m) continue;
+      let rows;
+      try { rows = JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8")); } catch { continue; }
+      if (!Array.isArray(rows) || !rows.length) continue;
+      const ts = Number(m[1]);
+      const id = db.prepare(
+        "INSERT INTO runs (run_id, user, client, started_at, finished_at, total, submitted, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'done')"
+      ).run("legacy-" + ts, user, rows[0]?.client || "?", ts, ts, rows.length,
+            rows.filter(r => r.status === "submitted").length);
+      runs++;
+      apps += recordResults(user, Number(id.lastInsertRowid), rows);
+    }
+  } catch (e) { console.error("[db] importLegacyFiles: " + e.message); }
+  return { runs, applications: apps };
+}

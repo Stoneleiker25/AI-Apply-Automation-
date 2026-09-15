@@ -11,6 +11,9 @@ import { WebSocketServer } from "ws";
 // only needs the profile helpers.
 import { listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
+// Durable run/application store. Every function is a no-op when SQLite is
+// unavailable, so the JSON-file paths below stay as the fallback.
+import * as db from "./db.js";
 
 dotenv.config();
 
@@ -215,6 +218,9 @@ function resetRunState(S, name) {
   S.timeline = [{ t: Date.now(), event: "Run started (" + name + ")" }];
   S.currentClient = name;
   S.lastResults = [];
+  // Open the durable run row. null when SQLite is unavailable, which every
+  // db.* call below tolerates.
+  S.runDbId = db.startRun({ runId: S.runId, user: S.user, client: name });
 }
 
 // End-of-run bookkeeping (used by the agent result path; the cloud path
@@ -226,9 +232,20 @@ function finishRun(S, results) {
     S.logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
     try { fs.writeFileSync("results_" + S.user + "_" + Date.now() + ".json", JSON.stringify(results, null, 2)); } catch (e) { console.error("results write failed:", e.message); }
     S.lastResults = results;
+    // Durable copy. Results already streamed in one-by-one via "result_one"
+    // are upserted, not duplicated - the UNIQUE(user, client, job_url) key
+    // makes this a safe backstop for anything that never streamed.
+    db.recordResults(S.user, S.runDbId, results);
+    db.finishRun(S.runDbId, {
+      total: results.length,
+      submitted: results.filter(r => r.status === "submitted").length,
+      status: "done"
+    });
   } else {
     S.lastResults = [];
+    db.finishRun(S.runDbId, { status: "failed" });
   }
+  S.runDbId = null;
   if (S.cloudRun && cloudRunUser === S.user) cloudRunUser = null;
   S.desktopRun = false;
   S.cloudRun = false;
@@ -319,6 +336,21 @@ function onWorkerMessage(id, msg) {
     case "state":
       if (msg.state === "running") w.state = "busy";
       break;
+    // One finished application, streamed as it completes. This is what makes a
+    // run crash-safe: before this, a restart at job 40 of 50 lost all 40,
+    // because results were only written when the whole run finished.
+    case "result_one": {
+      const appId = db.recordResult(S.user, S.runDbId, msg.result || {});
+      if (appId && msg.result && msg.result.error) {
+        db.recordEvent(appId, {
+          level: "error",
+          step: msg.result.lastStep,
+          selector: msg.result.lastSelector,
+          message: msg.result.error
+        });
+      }
+      break;
+    }
     case "done": {
       finishRun(S, msg.results || []);
       const r = runIndex.get(msg.runId); if (r) { r.state = "done"; r.endedAt = Date.now(); }
@@ -1151,6 +1183,52 @@ app.get("/", (req, res) => {
           <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
         </select></div>
       </div>
+      <!-- Multi-select answers. Comma separated: the engine ticks only the
+           options a form offers that appear here, never everything on the list
+           and never a first option just to satisfy a required field. -->
+      <div class="form-row">
+        <div class="form-group"><label>Skills (comma separated)</label><input type="text" id="skills" placeholder="e.g. Forklift, RF Scanner, Cycle Counting" /></div>
+        <div class="form-group"><label>Languages (comma separated)</label><input type="text" id="languages" placeholder="e.g. English, Spanish" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Software (comma separated)</label><input type="text" id="software" placeholder="e.g. Excel, SAP, WMS" /></div>
+        <div class="form-group"><label>Industries (comma separated)</label><input type="text" id="industries" placeholder="e.g. Warehousing, Logistics" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Job Categories (comma separated)</label><input type="text" id="jobCategories" placeholder="e.g. Warehouse, Operations" /></div>
+        <div class="form-group"><label>Work Locations (comma separated)</label><input type="text" id="workLocations" placeholder="e.g. Austin, Round Rock" /></div>
+      </div>
+
+      <!-- Repeatable sections. ONE ENTRY PER LINE, fields separated by | .
+           The engine adds exactly as many "Add another" blocks as there are
+           entries; clicking that button speculatively leaves empty required
+           sub-forms that block the application. -->
+      <div class="form-row">
+        <div class="form-group"><label>Employment History (one per line: Employer | Title | Dates)</label>
+          <textarea id="employmentHistory" rows="3" placeholder="Gulf Distribution | Forklift Operator | 2015-2020"></textarea></div>
+        <div class="form-group"><label>Education History (one per line: School | Degree | Year)</label>
+          <textarea id="educationHistory" rows="3" placeholder="Austin High School | High school diploma | 2011"></textarea></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>References (one per line: Name | Relationship | Contact)</label>
+          <textarea id="references" rows="3" placeholder="Jane Smith | Former supervisor | jane@example.com"></textarea></div>
+        <div class="form-group"><label>Cover Letter file path (optional)</label><input type="text" id="coverLetterPath" placeholder="uploads/cover-letter.pdf" /></div>
+      </div>
+
+      <!-- The remaining document slots the engine can fill. Without these the
+           uploader found nothing for a portfolio / certification / licence /
+           transcript request and skipped it, which blocks any form where that
+           upload is required. Leave one blank and that slot is simply skipped,
+           exactly as before. -->
+      <div class="form-row">
+        <div class="form-group"><label>Portfolio / work samples file path (optional)</label><input type="text" id="portfolioPath" placeholder="uploads/portfolio.pdf" /></div>
+        <div class="form-group"><label>Certification file path (optional)</label><input type="text" id="certificationPath" placeholder="uploads/forklift-cert.pdf" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Licence file path (optional)</label><input type="text" id="licensePath" placeholder="uploads/cdl.pdf" /></div>
+        <div class="form-group"><label>Transcript file path (optional)</label><input type="text" id="transcriptPath" placeholder="uploads/transcript.pdf" /></div>
+      </div>
+
       <div class="form-row">
         <div class="form-group"><label>Can Lift 50 lbs</label><select id="canLift">
           <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
@@ -1328,6 +1406,10 @@ app.get("/", (req, res) => {
       const st = f('state'), ctry = f('country'), proLic = f('professionalLicense'), lics = f('licenses');
       const crim = f('criminalHistory'), drug = f('drugUse'), disab = f('disability'), refd = f('referred');
       const lift = f('canLift'), allDays = f('availabilityAllDays');
+      const sk = f('skills'), langs = f('languages'), sw = f('software'), inds = f('industries');
+      const jcat = f('jobCategories'), wloc = f('workLocations');
+      const empHist = f('employmentHistory'), eduHist = f('educationHistory'), refs = f('references'), covLtr = f('coverLetterPath');
+      const portPath = f('portfolioPath'), certPath = f('certificationPath'), licPath = f('licensePath'), transPath = f('transcriptPath');
       const src = [];
       if (document.getElementById('cbIndeed').checked) src.push('indeed');
       if (document.getElementById('cbSimplyHired').checked) src.push('simplyhired');
@@ -1393,7 +1475,25 @@ app.get("/", (req, res) => {
               disability: disab,
               referred: refd,
               canLift: lift,
-              availabilityAllDays: allDays
+              availabilityAllDays: allDays,
+              // Multi-select answers, comma separated.
+              skills: sk,
+              languages: langs,
+              software: sw,
+              industries: inds,
+              jobCategories: jcat,
+              workLocations: wloc,
+              // Repeatable sections, one entry per line.
+              employmentHistory: empHist,
+              educationHistory: eduHist,
+              references: refs,
+              // Document uploads. uploadPathFor() in automation.js looks for
+              // exactly these names.
+              coverLetterPath: covLtr,
+              portfolioPath: portPath,
+              certificationPath: certPath,
+              licensePath: licPath,
+              transcriptPath: transPath
             }
           }) });
         if (!r.ok) { uiMsg(r.error); resetUI(); return; }
@@ -1848,6 +1948,26 @@ app.post("/api/profiles/delete", (req, res) => {
 
 // --- History API (per user) ---
 app.get("/api/history", (req, res) => {
+  // Preferred source: the durable store. It survives the results_*.json files
+  // being cleaned up, which the old implementation did not.
+  if (db.available()) {
+    try {
+      const runs = db.history(req.user.user, 20).map(r => ({
+        file: r.run_id || String(r.id),
+        when: new Date(r.started_at).toLocaleString(),
+        ts: r.started_at,
+        client: r.client || "?",
+        total: r.total,
+        submitted: r.submitted,
+        stuck: r.stuck,
+        skipped: Math.max(0, r.total - r.submitted - r.stuck),
+        status: r.status,
+      }));
+      if (runs.length) return res.json({ runs, source: "db" });
+      // Empty store: fall through to the legacy files so an existing install
+      // still shows its history on the first run after this upgrade.
+    } catch (e) { console.error("[db] history route: " + e.message); }
+  }
   try {
     const mineRe = new RegExp("^results_" + req.user.user + "_(\\d+)\\.json$");
     const legacyRe = /^results_(\d+)\.json$/; // pre-multi-user files: admin only
@@ -1869,8 +1989,48 @@ app.get("/api/history", (req, res) => {
         };
       } catch { return null; }
     }).filter(Boolean).sort((a,b) => b.ts - a.ts).slice(0, 20);
-    res.json({ runs });
+    res.json({ runs, source: "files" });
   } catch (e) { res.json({ runs: [], error: e.message }); }
+});
+
+// --- Applications store (per user) ------------------------------------------
+// Every application the automation has ever attempted for this user, with the
+// status, retry_count and last_error that make a later retry safe.
+
+app.get("/api/applications", (req, res) => {
+  if (!db.available()) return res.json({ applications: [], available: false });
+  const { client, status } = req.query;
+  const limit = Math.min(Number(req.query.limit) || 200, 1000);
+  res.json({ applications: db.applications(req.user.user, { client, status, limit }), available: true });
+});
+
+// Failed applications still inside the retry budget - the queue a retry pass
+// would read. Nothing here is retried automatically; that stays a deliberate act.
+app.get("/api/retry-queue", (req, res) => {
+  if (!db.available()) return res.json({ queue: [], available: false });
+  const limit = Math.min(Number(req.query.limit) || 100, 1000);
+  res.json({
+    queue: db.retryQueue(req.user.user, { client: req.query.client, limit }),
+    maxRetries: db.MAX_RETRIES,
+    available: true
+  });
+});
+
+// The step-level trail for one application: which step, which selector, what broke.
+app.get("/api/applications/:id/events", (req, res) => {
+  if (!db.available()) return res.json({ events: [], available: false });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "bad id" });
+  // Scoped to the caller: never let one user read another's trail.
+  const owned = db.applications(req.user.user, { limit: 1000 }).some(a => Number(a.id) === id);
+  if (!owned) return res.status(404).json({ error: "not found" });
+  res.json({ events: db.eventsFor(id), available: true });
+});
+
+// One-time migration of the legacy results_<user>_<ts>.json files into the store.
+app.post("/api/applications/import-legacy", (req, res) => {
+  if (!db.available()) return res.status(503).json({ error: "store unavailable" });
+  res.json(db.importLegacyFiles(req.user.user));
 });
 
 // --- Start automation ---
@@ -1914,7 +2074,11 @@ app.post("/api/start", async (req, res) => {
         type: "start",
         runId: S.runId,
         client,
-        cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal" },
+        // skipUrls: postings this client already finished, hit a dead end on,
+        // or exhausted its retries against. Without it a second run re-applies
+        // to everything the first run already did.
+        cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal",
+               skipUrls: db.appliedUrls(req.user.user, name) },
         resumeB64, resumeName
       }));
     } catch (e) {
@@ -1940,7 +2104,10 @@ app.post("/api/start", async (req, res) => {
       apiKey: ak,
       maxJobs: maxJobs || 50,
       sources: sources || ["indeed"],
-      speed: speed || "normal"
+      speed: speed || "normal",
+      // See the desktop path above: this is what stops a second run
+      // re-applying to postings this client has already been through.
+      skipUrls: db.appliedUrls(req.user.user, name)
     },
     queuedAt: Date.now()
   };
@@ -2117,6 +2284,7 @@ app.get("/api/health", (req, res) => {
     // Whether Chrome profiles (and therefore Indeed logins) are on a persistent
     // disk. Exposed so the mount can be confirmed without reading deploy logs.
     profileStorage: profileStorageInfo(),
+    store: db.status(),
     pool: queueView(),
     agents: agentsView
   });
@@ -2299,6 +2467,17 @@ server.on("upgrade", (req, socket, head) => {
           const line = "[DIAGNOSTIC] run=" + (msg.runId || "?") + " client=" + (msg.client || "?") + " :: " + (msg.message || "?") + (msg.stack ? " :: " + msg.stack : "");
           console.error("[agent:" + owner.user + "] " + line);
           if (S.desktopRun) { S.logs.push(line); S.timeline.push({ t: Date.now(), event: "Error: " + (msg.message || "?") }); }
+        } else if (msg.type === "result_one") {
+          // Same crash-safe streaming as the worker path, for desktop runs.
+          const appId = db.recordResult(S.user, S.runDbId, msg.result || {});
+          if (appId && msg.result && msg.result.error) {
+            db.recordEvent(appId, {
+              level: "error",
+              step: msg.result.lastStep,
+              selector: msg.result.lastSelector,
+              message: msg.result.error
+            });
+          }
         } else if (msg.type === "result") {
           if (S.desktopRun) {
             finishRun(S, Array.isArray(msg.results) ? msg.results : []);
