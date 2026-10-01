@@ -1077,10 +1077,38 @@ app.get("/", (req, res) => {
     
     <div class="form-section">
       <div class="section-title">Client Info</div>
-      <div class="form-row"><div class="form-group"><label>Client Name *
-        <span style="float:right;font-size:11px;color:#4f8fff;cursor:pointer" onclick="saveClientDetails()">save details</span>
-        <span id="savedHint" style="float:right;font-size:11px;color:#3a8f5a;margin-right:10px"></span>
-        </label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
+      <style>
+        /* Saved clients: one obvious place to bring a client back, and one
+           obvious button to keep what was typed for them. */
+        .cm-card{background:#0d1526;border:1px solid #2b4a7a;border-radius:12px;padding:18px 18px 14px;margin:4px 0 22px}
+        .cm-title{font-size:15px;font-weight:700;color:#8fb4ff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+        .cm-sub{font-size:15px;color:#9aa4b8;margin-bottom:14px;line-height:1.55}
+        .cm-card select{width:100%;margin-bottom:14px;font-size:16px;padding:13px 14px;border:1px solid #2b4a7a;cursor:pointer}
+        .cm-actions{display:flex;gap:10px;flex-wrap:wrap}
+        .cm-btn{flex:1;min-width:170px;padding:14px 16px;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:15px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:transform .1s,box-shadow .2s}
+        .cm-btn:hover{transform:translateY(-1px)}
+        .cm-load{background:#132544;color:#cfe0ff;border:1.5px solid #4f8fff}
+        .cm-load:hover{box-shadow:0 4px 18px rgba(79,143,255,.25)}
+        .cm-save{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;border:1.5px solid #27c483}
+        .cm-save:hover{box-shadow:0 4px 18px rgba(31,168,112,.3)}
+        .cm-new{background:#141821;color:#c9d1e0;border:1.5px solid #3a4560}
+        .cm-new:hover{box-shadow:0 4px 18px rgba(120,130,160,.2)}
+        .cm-status{margin-top:14px;font-size:15px;font-weight:600;min-height:22px;color:#4caf50;line-height:1.5}
+        .cm-status.warn{color:#ffb74d}
+        .cm-status.err{color:#ff6b6b}
+      </style>
+      <div class="cm-card" id="clientMemory">
+        <div class="cm-title">Saved clients</div>
+        <div class="cm-sub">Pick a client to fill in everything saved for them last time - their answers, their resume and their Indeed login all come back together.</div>
+        <select id="savedClientPicker" onchange="loadPickedClient()"><option value="">Choose a saved client...</option></select>
+        <div class="cm-actions">
+          <button type="button" class="cm-btn cm-load" onclick="loadPickedClient()">Load client</button>
+          <button type="button" class="cm-btn cm-save" onclick="saveClientDetails()">Save details</button>
+          <button type="button" class="cm-btn cm-new" onclick="newClient()">New client</button>
+        </div>
+        <div class="cm-status" id="savedHint"></div>
+      </div>
+      <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
       <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords *</label><input type="text" id="searchQuery" placeholder="e.g. warehouse"></div></div>
       <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX"></div></div>
       <div class="form-row">
@@ -1418,6 +1446,11 @@ app.get("/", (req, res) => {
       if (document.getElementById('cbSimplyHired').checked) src.push('simplyhired');
       if (!name || !role) { alert('Fill in Client Name and Job Role.'); return; }
       if (!src.length) { alert('Select at least one job board.'); return; }
+      // The form was loaded for a different client. Starting would apply as
+      // this client using the other person's address and background answers,
+      // and the auto-save would then store those answers under this name.
+      if (typeof loadedClient !== 'undefined' && loadedClient && loadedClient.toLowerCase() !== name.toLowerCase() &&
+          !confirm('The form still holds ' + loadedClient + "'s details, but the Client Name is " + name + '. Start anyway with these details?')) return;
       document.getElementById('startBtn').disabled = true;
       document.getElementById('startBtn').style.display = 'none';
       document.getElementById('stopBtn').style.display = 'block';
@@ -1797,78 +1830,169 @@ app.get("/", (req, res) => {
       document.getElementById('clientRunning').style.display = 'none';
     }
 
-    // Every answer on the form, keyed by the input's own id. Collected
-    // generically rather than from a hand-written list, so a field added to
-    // the form later is remembered without touching this code.
+    // ---- Client memory -----------------------------------------------------
+    // What belongs to a CLIENT, as opposed to a run. Settings (job boards,
+    // speed, max jobs, run-on) and the log filter are deliberately excluded:
+    // restoring them per client would quietly re-tick SimplyHired or change
+    // the run's budget, which is not what loading a client means.
+    // Scoped by section rather than by a written list of fields, so a field
+    // added to a client section later is remembered without touching this.
+    const NOT_CLIENT_SECTION = /^(settings|operations|run timeline|health|saved clients|run history|resume|workers)/i;
+    const NOT_CLIENT_ID = new Set(['clientName', 'savedClientPicker']);
+
+    // Whose answers the form is currently showing. Used to stop one client's
+    // address or background answers being run, or saved, under another name.
+    var loadedClient = null;
+
+    function clientControls() {
+      const titles = Array.from(document.querySelectorAll('.section-title'));
+      return Array.from(document.querySelectorAll('input[id], select[id], textarea[id]')).filter(el => {
+        if (NOT_CLIENT_ID.has(el.id)) return false;
+        if (el.type === 'file' || el.type === 'button' || el.type === 'submit') return false;
+        let sec = '';
+        for (const h of titles) {
+          if (h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) sec = h.textContent.trim();
+          else break;
+        }
+        return !!sec && !NOT_CLIENT_SECTION.test(sec);
+      });
+    }
+
+    function defaultOf(el) {
+      if (el.type === 'checkbox' || el.type === 'radio') return el.defaultChecked ? '1' : '';
+      if (el.tagName === 'SELECT') {
+        const d = Array.from(el.options).find(o => o.defaultSelected);
+        return d ? d.value : (el.options[0] ? el.options[0].value : '');
+      }
+      return el.defaultValue || '';
+    }
+    function valueOf(el) {
+      if (el.type === 'checkbox' || el.type === 'radio') return el.checked ? '1' : '';
+      return typeof el.value === 'string' ? el.value : '';
+    }
+
     function collectFields() {
       const out = {};
-      document.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
-        if (el.type === 'file' || el.type === 'button' || el.type === 'submit') return;
-        if (el.id === 'clientName') return;                  // the key, not a value
-        if (el.type === 'checkbox') { out[el.id] = el.checked ? '1' : ''; return; }
-        if (typeof el.value === 'string' && el.value !== '') out[el.id] = el.value;
-      });
+      for (const el of clientControls()) {
+        const v = valueOf(el);
+        if (v !== '') out[el.id] = v;
+      }
       return out;
     }
 
-    function applyFields(obj) {
-      let n = 0;
-      for (const [id, v] of Object.entries(obj || {})) {
-        const el = document.getElementById(id);
-        if (!el || el.type === 'file') continue;
-        try {
-          if (el.type === 'checkbox') el.checked = !!v;
-          else el.value = v;
-          n++;
-        } catch {}
+    // Back to the form's own defaults, so loading one client after another
+    // never leaves the first client's answer in a field the second never set.
+    function resetClientFields() {
+      for (const el of clientControls()) {
+        const d = defaultOf(el);
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = d === '1';
+        else el.value = d;
       }
-      return n;
     }
 
-    function flashSaved(msg, colour) {
+    // Returns how many fields now hold something other than their default.
+    function applyFields(obj) {
+      const allowed = {};
+      for (const el of clientControls()) allowed[el.id] = el;
+      let filled = 0;
+      for (const [id, v] of Object.entries(obj || {})) {
+        const el = allowed[id];
+        if (!el) continue;                 // an old record's run settings are ignored
+        try {
+          if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!v;
+          else el.value = v;
+          if (valueOf(el) !== defaultOf(el)) filled++;
+        } catch {}
+      }
+      return filled;
+    }
+
+    function setStatus(msg, kind) {
       const h = document.getElementById('savedHint');
       if (!h) return;
-      h.style.color = colour || '#3a8f5a';
+      h.className = 'cm-status' + (kind ? ' ' + kind : '');
       h.textContent = msg;
-      setTimeout(() => { h.textContent = ''; }, 4000);
     }
 
     async function saveClientDetails() {
       const name = document.getElementById('clientName').value.trim();
-      if (!name) { alert('Type the Client Name first, then save their details.'); return; }
+      if (!name) { setStatus('Type the Client Name first, then save their details.', 'warn'); document.getElementById('clientName').focus(); return; }
+      const fields = collectFields();
+      const filled = clientControls().filter(el => valueOf(el) !== '' && valueOf(el) !== defaultOf(el)).length;
       const r = await api('/api/clients', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name, fields: collectFields() }) });
-      if (!r.ok) { uiMsg(r.error || 'Could not save'); return; }
-      flashSaved('saved');
-      loadSavedClients();
+        body: JSON.stringify({ name: name, fields: fields }) });
+      if (!r.ok) { setStatus('Could not save: ' + (r.error || 'unknown error'), 'err'); return; }
+      await loadSavedClients(name);
+      loadedClient = name;
+      loadProfiles();
+      setStatus('\u2713 Saved ' + name + ' - ' + filled + ' field(s) filled in. Pick them from the list above any time.');
     }
 
     async function loadClientDetails(name) {
       if (!name) return false;
-      try {
-        const res = await fetch('/api/clients/' + encodeURIComponent(name));
-        if (!res.ok) return false;
-        const c = await res.json();
-        const n = applyFields(c.data);
-        flashSaved('loaded ' + n + ' saved field(s)');
-        return true;
-      } catch { return false; }
+      let res;
+      try { res = await fetch('/api/clients/' + encodeURIComponent(name)); } catch { setStatus('Could not reach the server.', 'err'); return false; }
+      if (res.status === 404) {
+        setStatus('No saved details for ' + name + ' yet - fill in the form and press Save.', 'warn');
+        return false;
+      }
+      if (!res.ok) { setStatus('Could not load ' + name + '.', 'err'); return false; }
+      const c = await res.json();
+      document.getElementById('clientName').value = c.name;
+      resetClientFields();
+      const filled = applyFields(c.data);
+      if (typeof onNameChange === 'function') onNameChange();   // brings their resume back too
+      const pick = document.getElementById('savedClientPicker');
+      if (pick) pick.value = c.name;
+      loadedClient = c.name;
+      setStatus('\u2713 Loaded ' + c.name + ' - ' + filled + ' field(s) filled in.');
+      return true;
     }
 
-    // Names go into a datalist on the Client Name box, so typing "Lu" offers
-    // "Luke" and picking him restores everything that was typed last time.
-    async function loadSavedClients() {
-      try {
-        const d = await (await fetch('/api/clients')).json();
-        const dl = document.getElementById('savedClients');
-        if (!dl) return;
+    function newClient() {
+      resetClientFields();
+      document.getElementById('clientName').value = '';
+      const pick = document.getElementById('savedClientPicker');
+      if (pick) pick.value = '';
+      loadedClient = null;
+      if (typeof onNameChange === 'function') onNameChange();
+      setStatus('Form cleared - type the new client name and fill in their details.');
+      document.getElementById('clientName').focus();
+    }
+
+    function loadPickedClient() {
+      const pick = document.getElementById('savedClientPicker');
+      const name = pick ? pick.value : '';
+      if (!name) { setStatus('Choose a client from the list first.', 'warn'); return; }
+      loadClientDetails(name);
+    }
+
+    // Fills both the picker and the type-ahead on the Client Name box.
+    async function loadSavedClients(select) {
+      let clients = [];
+      try { clients = ((await (await fetch('/api/clients')).json()).clients) || []; } catch {}
+      const dl = document.getElementById('savedClients');
+      if (dl) {
         dl.innerHTML = '';
-        for (const c of (d.clients || [])) {
+        for (const c of clients) { const o = document.createElement('option'); o.value = c.name; dl.appendChild(o); }
+      }
+      const pick = document.getElementById('savedClientPicker');
+      if (pick) {
+        const keep = select || pick.value;
+        pick.innerHTML = '';
+        const first = document.createElement('option');
+        first.value = '';
+        first.textContent = clients.length ? 'Choose a saved client...' : 'No saved clients yet';
+        pick.appendChild(first);
+        for (const c of clients) {
           const o = document.createElement('option');
           o.value = c.name;
-          dl.appendChild(o);
+          o.textContent = c.name + (c.updatedAt ? '  -  saved ' + new Date(c.updatedAt).toLocaleDateString() : '');
+          pick.appendChild(o);
         }
-      } catch {}
+        if (keep && clients.some(c => c.name === keep)) pick.value = keep;
+      }
+      return clients;
     }
 
     async function loadProfiles() {
@@ -1887,46 +2011,69 @@ app.get("/", (req, res) => {
 
         // Start from the logins, then add any client who has answers saved but
         // has not signed in yet - they are still a client worth showing.
-        const rows = (d.profiles || []).map(p => ({ key: p.key, name: p.name, lastUsed: p.lastUsed, login: true }));
+        const rows = (d.profiles || []).map(p => ({ key: p.key, name: p.name, loginUsed: p.lastUsed, login: true }));
         const seen = {};
         for (const r of rows) seen[r.key] = true;
         for (const c of saved) {
           const k = keyOf(c.name);
-          if (!seen[k]) rows.push({ key: k, name: c.name, lastUsed: c.updatedAt, login: false });
+          if (!seen[k]) rows.push({ key: k, name: c.name, loginUsed: null, login: false });
         }
-        // Prefer the name as it was actually typed.
-        for (const r of rows) { const c = detailsByKey[r.key]; if (c) r.name = c.name; r.details = !!c; }
+        // Keep the two dates apart: when the ANSWERS were saved, and when the
+        // LOGIN was last used. One unlabeled date showed the login's last use,
+        // so details saved today read as if they had been saved weeks ago.
+        for (const r of rows) {
+          const c = detailsByKey[r.key];
+          r.details = !!c;
+          if (c) { r.name = c.name; r.savedAt = c.updatedAt; }
+        }
+        // Most recently touched first, so the client you just saved is on top.
+        rows.sort((a, b) => Math.max(b.savedAt || 0, b.loginUsed || 0) - Math.max(a.savedAt || 0, a.loginUsed || 0));
 
-        if (!rows.length) { box.innerHTML = '<span style="color:#555">No saved clients yet.</span>'; return; }
+        if (!rows.length) { box.innerHTML = '<span style="color:#8a93a8;font-size:15px">No saved clients yet.</span>'; return; }
         box.innerHTML = '';
+        const when = ts => new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
         for (const p of rows) {
           const row = document.createElement('div');
-          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #1e1e2e';
-          const left = document.createElement('span');
-          const nm = document.createElement('b'); nm.style.color = '#ddd'; nm.textContent = p.name;
+          row.className = 'client-row';
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px;margin-bottom:12px;background:#0d1526;border:1px solid #23395e;border-radius:12px';
+
+          const left = document.createElement('div');
+          left.style.cssText = 'min-width:0;flex:1';
+          const nm = document.createElement('div');
+          nm.style.cssText = 'color:#f2f5fb;font-size:18px;font-weight:700;margin-bottom:8px;word-break:break-word';
+          nm.textContent = p.name;
           left.appendChild(nm);
+
           const tag = document.createElement('span');
-          tag.style.cssText = 'color:#3a8f5a;font-size:11px;margin-left:8px';
-          tag.textContent = p.login && p.details ? 'login + details'
-                          : p.details ? 'details only (signs in on first run)'
-                          : 'login only (no saved answers yet)';
-          if (!p.details) tag.style.color = '#8a7a3a';
+          tag.className = 'client-tag';
+          const full = p.login && p.details;
+          tag.style.cssText = 'display:inline-block;font-size:13px;font-weight:700;padding:4px 12px;border-radius:20px;' +
+            (full ? 'background:#12321f;color:#5fd38d;border:1px solid #1f6b3e'
+                  : p.details ? 'background:#132544;color:#8fb4ff;border:1px solid #2b4a7a'
+                  : 'background:#2e2610;color:#e0b85a;border:1px solid #5a4a1a');
+          tag.textContent = full ? 'Login + details' : p.details ? 'Details only' : 'Login only';
           left.appendChild(tag);
-          if (p.lastUsed) {
-            const when = document.createElement('span');
-            when.style.cssText = 'color:#555;font-size:11px';
-            when.textContent = ' - ' + new Date(p.lastUsed).toLocaleDateString();
-            left.appendChild(when);
-          }
-          const right = document.createElement('span');
+
+          const dates = document.createElement('div');
+          dates.className = 'client-dates';
+          dates.style.cssText = 'font-size:14px;color:#9aa4b8;margin-top:8px;line-height:1.7';
+          const parts = [];
+          parts.push(p.savedAt ? 'Details saved ' + when(p.savedAt) : 'No saved details yet');
+          if (p.loginUsed) parts.push('Login last used ' + when(p.loginUsed));
+          else if (p.details) parts.push('Signs in to Indeed on the first run');
+          dates.textContent = parts.join('   |   ');
+          left.appendChild(dates);
+
+          const right = document.createElement('div');
+          right.style.cssText = 'display:flex;gap:10px;flex-shrink:0';
           const useBtn = document.createElement('button');
-          useBtn.textContent = 'Use';
-          useBtn.style.cssText = 'background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px;margin-right:6px';
+          useBtn.textContent = p.details ? 'Load' : 'Use';
+          useBtn.style.cssText = 'background:#132544;color:#cfe0ff;border:1.5px solid #4f8fff;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
           useBtn.addEventListener('click', () => useProfile(p.name));
           const delBtn = document.createElement('button');
           delBtn.textContent = 'Remove';
-          delBtn.style.cssText = 'background:#2a1a1a;color:#ff6666;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px';
-          delBtn.addEventListener('click', () => removeProfile(p.key, p.name));
+          delBtn.style.cssText = 'background:#2a1418;color:#ff8a8a;border:1.5px solid #6b2a33;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
+          delBtn.addEventListener('click', () => removeClient(p));
           right.appendChild(useBtn); right.appendChild(delBtn);
           row.appendChild(left); row.appendChild(right);
           box.appendChild(row);
@@ -1934,12 +2081,36 @@ app.get("/", (req, res) => {
       } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
     }
 
-    function useProfile(name) {
+    async function useProfile(name) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      const ok = await loadClientDetails(name);
+      if (ok) return;
+      // Nothing saved for this client. If the form is still showing someone
+      // ELSE's answers, clear them: running this client with another person's
+      // address or background answers is the one outcome to avoid here.
+      if (loadedClient && loadedClient.toLowerCase() !== String(name).toLowerCase()) resetClientFields();
       document.getElementById('clientName').value = name;
       if (typeof onNameChange === 'function') onNameChange();
-      // Bring back everything that was typed for this client last time.
-      loadClientDetails(name);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      loadedClient = null;
+      setStatus('No saved details for ' + name + ' yet - fill in the form and press SAVE DETAILS.', 'warn');
+    }
+
+    async function removeClient(p) {
+      const what = p.login && p.details ? 'saved Indeed login AND saved details'
+                 : p.details ? 'saved details' : 'saved Indeed login';
+      const after = p.login ? ' They will need to sign in to Indeed again.' : '';
+      if (!confirm('Remove the ' + what + ' for ' + p.name + '?' + after)) return;
+      if (p.details) {
+        const r = await api('/api/clients/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: p.name }) });
+        if (!r.ok) { uiMsg(r.error); return; }
+      }
+      if (p.login) {
+        const r = await api('/api/profiles/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: p.key }) });
+        if (!r.ok) { uiMsg(r.error); return; }
+      }
+      if (loadedClient && loadedClient.toLowerCase() === String(p.name).toLowerCase()) loadedClient = null;
+      loadProfiles();
+      loadSavedClients();
     }
 
     async function removeProfile(key, name) {
@@ -1982,21 +2153,30 @@ app.get("/", (req, res) => {
 
     loadProfiles(); loadHistory(); loadHealth(); loadSavedClients();
 
-    // Typing or picking a name that has saved details restores them. Only ever
-    // fills fields that were saved - nothing already on screen is cleared by a
-    // name that has no saved details.
+    // Typing a name that has saved details OFFERS them - it never overwrites
+    // what is on screen by itself. Restoring the moment the box lost focus
+    // raced the operator: the restore could land on top of whatever they had
+    // just started typing in the next field.
     (function () {
       const el = document.getElementById('clientName');
       if (!el) return;
       let last = '';
-      const tryLoad = () => {
+      const offer = async () => {
         const v = el.value.trim();
         if (!v || v === last) return;
         last = v;
-        loadClientDetails(v);
+        const clients = await loadSavedClients();
+        const hit = clients.find(c => c.name.toLowerCase() === v.toLowerCase());
+        const pick = document.getElementById('savedClientPicker');
+        if (hit) {
+          if (pick) pick.value = hit.name;
+          setStatus('Saved details found for ' + hit.name + ' - press LOAD CLIENT to fill them in.', 'warn');
+        } else if (loadedClient && loadedClient.toLowerCase() !== v.toLowerCase()) {
+          setStatus('These fields still hold ' + loadedClient + "'s details. Press NEW CLIENT to start clean, or pick a client to load.", 'warn');
+        }
       };
-      el.addEventListener('change', tryLoad);
-      el.addEventListener('blur', tryLoad);
+      el.addEventListener('change', offer);
+      el.addEventListener('blur', offer);
     })();
     document.getElementById('logFilter').addEventListener('input', renderLogs);
 
