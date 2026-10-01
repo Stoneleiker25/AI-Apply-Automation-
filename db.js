@@ -100,6 +100,21 @@ function migrate() {
       screenshot_path TEXT
     );
 
+    -- Everything typed into the Dashboard for one client, so the same person
+    -- can be run again next week without filling the form in a second time.
+    -- Keyed on the client NAME, which is what the operator types and what the
+    -- Chrome profile directory is already derived from.
+    CREATE TABLE IF NOT EXISTS clients (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user       TEXT NOT NULL,
+      name       TEXT NOT NULL,
+      data       TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(user, name)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_clients     ON clients(user, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_app_lookup  ON applications(user, client, status);
     CREATE INDEX IF NOT EXISTS idx_app_run     ON applications(run_db_id);
     CREATE INDEX IF NOT EXISTS idx_events_app  ON events(application_id, ts);
@@ -293,6 +308,60 @@ export function history(user, limit = 20) {
        LIMIT ?
     `).all(user, limit);
   } catch (e) { console.error("[db] history: " + e.message); return []; }
+}
+
+// ------------------------------------------------------------- clients ---
+// The saved Dashboard form for a client. Chrome profiles under profiles/ keep
+// the LOGIN; this keeps the typed answers, which were previously re-entered by
+// hand on every run.
+
+/** Creates or replaces the saved form for one client. */
+export function saveClient(user, name, data) {
+  if (!init() || !user || !name) return false;
+  const clean = String(name).trim();
+  if (!clean) return false;
+  try {
+    const now = Date.now();
+    db.prepare(`
+      INSERT INTO clients (user, name, data, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user, name) DO UPDATE SET
+        data = excluded.data,
+        updated_at = excluded.updated_at
+    `).run(user, clean, JSON.stringify(data || {}), now, now);
+    return true;
+  } catch (e) { console.error("[db] saveClient: " + e.message); return false; }
+}
+
+/** The saved form for one client, or null. */
+export function getClient(user, name) {
+  if (!init() || !user || !name) return null;
+  try {
+    const row = db.prepare("SELECT name, data, updated_at FROM clients WHERE user = ? AND name = ?")
+      .get(user, String(name).trim());
+    if (!row) return null;
+    let data = {};
+    try { data = JSON.parse(row.data) || {}; } catch {}
+    return { name: row.name, data, updatedAt: row.updated_at };
+  } catch (e) { console.error("[db] getClient: " + e.message); return null; }
+}
+
+/** Saved client names, most recently updated first. */
+export function listClients(user, limit = 100) {
+  if (!init() || !user) return [];
+  try {
+    return db.prepare(
+      "SELECT name, updated_at FROM clients WHERE user = ? ORDER BY updated_at DESC LIMIT ?"
+    ).all(user, limit).map(r => ({ name: r.name, updatedAt: r.updated_at }));
+  } catch (e) { console.error("[db] listClients: " + e.message); return []; }
+}
+
+export function deleteClient(user, name) {
+  if (!init() || !user || !name) return false;
+  try {
+    db.prepare("DELETE FROM clients WHERE user = ? AND name = ?").run(user, String(name).trim());
+    return true;
+  } catch (e) { console.error("[db] deleteClient: " + e.message); return false; }
 }
 
 /** One-time import of the legacy results_<user>_<ts>.json files. */

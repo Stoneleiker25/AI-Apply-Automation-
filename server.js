@@ -1077,7 +1077,10 @@ app.get("/", (req, res) => {
     
     <div class="form-section">
       <div class="section-title">Client Info</div>
-      <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()"></div></div>
+      <div class="form-row"><div class="form-group"><label>Client Name *
+        <span style="float:right;font-size:11px;color:#4f8fff;cursor:pointer" onclick="saveClientDetails()">save details</span>
+        <span id="savedHint" style="float:right;font-size:11px;color:#3a8f5a;margin-right:10px"></span>
+        </label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
       <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords *</label><input type="text" id="searchQuery" placeholder="e.g. warehouse"></div></div>
       <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX"></div></div>
       <div class="form-row">
@@ -1429,6 +1432,9 @@ app.get("/", (req, res) => {
         const runOnSel = document.getElementById('runOnGroup').style.display !== 'none' ? f('runOn') : 'cloud';
         const r = await api('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name, role, searchQuery: sq || role, location: loc, maxJobs: +mj, sources: src, speed: spd, runOn: runOnSel,
+          // The raw form, so the server can remember this client without the
+          // operator having to press save.
+          fields: collectFields(),
             profile: {
               gender: g,
               usCitizen: uc,
@@ -1791,22 +1797,125 @@ app.get("/", (req, res) => {
       document.getElementById('clientRunning').style.display = 'none';
     }
 
+    // Every answer on the form, keyed by the input's own id. Collected
+    // generically rather than from a hand-written list, so a field added to
+    // the form later is remembered without touching this code.
+    function collectFields() {
+      const out = {};
+      document.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
+        if (el.type === 'file' || el.type === 'button' || el.type === 'submit') return;
+        if (el.id === 'clientName') return;                  // the key, not a value
+        if (el.type === 'checkbox') { out[el.id] = el.checked ? '1' : ''; return; }
+        if (typeof el.value === 'string' && el.value !== '') out[el.id] = el.value;
+      });
+      return out;
+    }
+
+    function applyFields(obj) {
+      let n = 0;
+      for (const [id, v] of Object.entries(obj || {})) {
+        const el = document.getElementById(id);
+        if (!el || el.type === 'file') continue;
+        try {
+          if (el.type === 'checkbox') el.checked = !!v;
+          else el.value = v;
+          n++;
+        } catch {}
+      }
+      return n;
+    }
+
+    function flashSaved(msg, colour) {
+      const h = document.getElementById('savedHint');
+      if (!h) return;
+      h.style.color = colour || '#3a8f5a';
+      h.textContent = msg;
+      setTimeout(() => { h.textContent = ''; }, 4000);
+    }
+
+    async function saveClientDetails() {
+      const name = document.getElementById('clientName').value.trim();
+      if (!name) { alert('Type the Client Name first, then save their details.'); return; }
+      const r = await api('/api/clients', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, fields: collectFields() }) });
+      if (!r.ok) { uiMsg(r.error || 'Could not save'); return; }
+      flashSaved('saved');
+      loadSavedClients();
+    }
+
+    async function loadClientDetails(name) {
+      if (!name) return false;
+      try {
+        const res = await fetch('/api/clients/' + encodeURIComponent(name));
+        if (!res.ok) return false;
+        const c = await res.json();
+        const n = applyFields(c.data);
+        flashSaved('loaded ' + n + ' saved field(s)');
+        return true;
+      } catch { return false; }
+    }
+
+    // Names go into a datalist on the Client Name box, so typing "Lu" offers
+    // "Luke" and picking him restores everything that was typed last time.
+    async function loadSavedClients() {
+      try {
+        const d = await (await fetch('/api/clients')).json();
+        const dl = document.getElementById('savedClients');
+        if (!dl) return;
+        dl.innerHTML = '';
+        for (const c of (d.clients || [])) {
+          const o = document.createElement('option');
+          o.value = c.name;
+          dl.appendChild(o);
+        }
+      } catch {}
+    }
+
     async function loadProfiles() {
       const box = document.getElementById('profileList');
       try {
         const d = await (await fetch('/api/profiles')).json();
-        if (!d.profiles || !d.profiles.length) { box.innerHTML = '<span style="color:#555">No saved clients yet.</span>'; return; }
+
+        // The saved ANSWERS, merged in beside the saved LOGINS. getProfileDir()
+        // in automation.js derives the profile directory from the client name
+        // with exactly this rule, which is what ties the two together.
+        const keyOf = n => String(n || '').replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+        let saved = [];
+        try { saved = (await (await fetch('/api/clients')).json()).clients || []; } catch {}
+        const detailsByKey = {};
+        for (const c of saved) detailsByKey[keyOf(c.name)] = c;
+
+        // Start from the logins, then add any client who has answers saved but
+        // has not signed in yet - they are still a client worth showing.
+        const rows = (d.profiles || []).map(p => ({ key: p.key, name: p.name, lastUsed: p.lastUsed, login: true }));
+        const seen = {};
+        for (const r of rows) seen[r.key] = true;
+        for (const c of saved) {
+          const k = keyOf(c.name);
+          if (!seen[k]) rows.push({ key: k, name: c.name, lastUsed: c.updatedAt, login: false });
+        }
+        // Prefer the name as it was actually typed.
+        for (const r of rows) { const c = detailsByKey[r.key]; if (c) r.name = c.name; r.details = !!c; }
+
+        if (!rows.length) { box.innerHTML = '<span style="color:#555">No saved clients yet.</span>'; return; }
         box.innerHTML = '';
-        for (const p of d.profiles) {
+        for (const p of rows) {
           const row = document.createElement('div');
           row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #1e1e2e';
           const left = document.createElement('span');
           const nm = document.createElement('b'); nm.style.color = '#ddd'; nm.textContent = p.name;
           left.appendChild(nm);
+          const tag = document.createElement('span');
+          tag.style.cssText = 'color:#3a8f5a;font-size:11px;margin-left:8px';
+          tag.textContent = p.login && p.details ? 'login + details'
+                          : p.details ? 'details only (signs in on first run)'
+                          : 'login only (no saved answers yet)';
+          if (!p.details) tag.style.color = '#8a7a3a';
+          left.appendChild(tag);
           if (p.lastUsed) {
             const when = document.createElement('span');
             when.style.cssText = 'color:#555;font-size:11px';
-            when.textContent = ' - last used ' + new Date(p.lastUsed).toLocaleDateString();
+            when.textContent = ' - ' + new Date(p.lastUsed).toLocaleDateString();
             left.appendChild(when);
           }
           const right = document.createElement('span');
@@ -1828,6 +1937,8 @@ app.get("/", (req, res) => {
     function useProfile(name) {
       document.getElementById('clientName').value = name;
       if (typeof onNameChange === 'function') onNameChange();
+      // Bring back everything that was typed for this client last time.
+      loadClientDetails(name);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -1869,7 +1980,24 @@ app.get("/", (req, res) => {
       } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
     }
 
-    loadProfiles(); loadHistory(); loadHealth();
+    loadProfiles(); loadHistory(); loadHealth(); loadSavedClients();
+
+    // Typing or picking a name that has saved details restores them. Only ever
+    // fills fields that were saved - nothing already on screen is cleared by a
+    // name that has no saved details.
+    (function () {
+      const el = document.getElementById('clientName');
+      if (!el) return;
+      let last = '';
+      const tryLoad = () => {
+        const v = el.value.trim();
+        if (!v || v === last) return;
+        last = v;
+        loadClientDetails(v);
+      };
+      el.addEventListener('change', tryLoad);
+      el.addEventListener('blur', tryLoad);
+    })();
     document.getElementById('logFilter').addEventListener('input', renderLogs);
 
     // If the page is (re)loaded while a run is in progress, reattach to it.
@@ -1993,6 +2121,39 @@ app.get("/api/history", (req, res) => {
   } catch (e) { res.json({ runs: [], error: e.message }); }
 });
 
+// --- Saved clients (per user) -----------------------------------------------
+// The Dashboard form for a client, kept so the same person can be run again
+// next week without typing their address, licences and history a second time.
+// profiles/ keeps the Chrome LOGIN; this keeps the answers.
+
+app.get("/api/clients", (req, res) => {
+  if (!db.available()) return res.json({ clients: [], available: false });
+  res.json({ clients: db.listClients(req.user.user), available: true });
+});
+
+app.get("/api/clients/:name", (req, res) => {
+  if (!db.available()) return res.status(503).json({ error: "store unavailable" });
+  const c = db.getClient(req.user.user, req.params.name);
+  if (!c) return res.status(404).json({ error: "no saved details for that client" });
+  res.json(c);
+});
+
+app.post("/api/clients", (req, res) => {
+  if (!db.available()) return res.status(503).json({ error: "store unavailable" });
+  const { name, fields } = req.body || {};
+  if (!name || !String(name).trim()) return res.status(400).json({ error: "Client name is required" });
+  if (!fields || typeof fields !== "object") return res.status(400).json({ error: "Nothing to save" });
+  const ok = db.saveClient(req.user.user, name, fields);
+  res.json({ saved: ok, name: String(name).trim() });
+});
+
+app.post("/api/clients/delete", (req, res) => {
+  if (!db.available()) return res.status(503).json({ error: "store unavailable" });
+  const { name } = req.body || {};
+  if (!name) return res.status(400).json({ error: "Client name is required" });
+  res.json({ deleted: db.deleteClient(req.user.user, name) });
+});
+
 // --- Applications store (per user) ------------------------------------------
 // Every application the automation has ever attempted for this user, with the
 // status, retry_count and last_error that make a later retry safe.
@@ -2037,7 +2198,14 @@ app.post("/api/applications/import-legacy", (req, res) => {
 app.post("/api/start", async (req, res) => {
   const S = sess(req.user);
   if (S.isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
-  const { name, role, searchQuery, location, maxJobs, sources, speed, profile } = req.body;
+  const { name, role, searchQuery, location, maxJobs, sources, speed, profile, fields } = req.body;
+
+  // Remember this client's answers automatically. Saving only when someone
+  // remembers to press a button is how the details get lost; starting a run is
+  // proof the form was filled in properly.
+  if (name && fields && typeof fields === "object") {
+    try { db.saveClient(req.user.user, name, fields); } catch {}
+  }
   if (!name || !role) return res.status(400).json({ error: "Missing required fields" });
   const ak = process.env.OPENAI_API_KEY;
   if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
