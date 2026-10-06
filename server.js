@@ -243,7 +243,8 @@ function finishRun(S, results) {
     });
   } else {
     S.lastResults = [];
-    db.finishRun(S.runDbId, { status: "failed" });
+    // A run the operator stopped is not a failure, and must not read as one.
+    db.finishRun(S.runDbId, { status: S.stopRequested ? "stopped" : "failed" });
   }
   S.runDbId = null;
   if (S.cloudRun && cloudRunUser === S.user) cloudRunUser = null;
@@ -1096,6 +1097,18 @@ app.get("/", (req, res) => {
         .cm-status{margin-top:14px;font-size:15px;font-weight:600;min-height:22px;color:#4caf50;line-height:1.5}
         .cm-status.warn{color:#ffb74d}
         .cm-status.err{color:#ff6b6b}
+        .cr-wrap{margin-top:16px;padding-top:14px;border-top:1px solid #23395e}
+        .cr-title{font-size:13px;font-weight:700;color:#8fb4ff;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
+        .cr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:12px}
+        .cr-tile{background:#0a0f1a;border:1px solid #23395e;border-radius:10px;padding:10px 8px;text-align:center}
+        .cr-num{font-size:26px;font-weight:700;line-height:1.2}
+        .cr-lbl{font-size:11px;color:#8a93a8;text-transform:uppercase;letter-spacing:.6px;margin-top:2px}
+        .cr-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #1a2438;font-size:14px}
+        .cr-job{color:#e6ebf5;font-weight:600}
+        .cr-co{color:#8a93a8;font-size:13px}
+        .cr-why{color:#b98a8a;font-size:12px;margin-top:3px}
+        .cr-badge{flex-shrink:0;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;white-space:nowrap}
+        .cr-when{color:#6d7890;font-size:12px;margin-top:3px}
       </style>
       <div class="cm-card" id="clientMemory">
         <div class="cm-title">Saved clients</div>
@@ -1107,6 +1120,7 @@ app.get("/", (req, res) => {
           <button type="button" class="cm-btn cm-new" onclick="newClient()">New client</button>
         </div>
         <div class="cm-status" id="savedHint"></div>
+        <div id="clientResults"></div>
       </div>
       <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
       <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords *</label><input type="text" id="searchQuery" placeholder="e.g. warehouse"></div></div>
@@ -1199,7 +1213,7 @@ app.get("/", (req, res) => {
         <div class="form-group"><label>Licenses / Certifications</label><input type="text" id="licenses" placeholder="e.g. Forklift, OSHA 10" /></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Criminal History</label><select id="criminalHistory">
+        <div class="form-group"><label>Felony / criminal conviction?</label><select id="criminalHistory">
           <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
         </select></div>
         <div class="form-group"><label>Illegal Drug Use</label><select id="drugUse">
@@ -1267,6 +1281,13 @@ app.get("/", (req, res) => {
         <div class="form-group"><label>Available All Days / Shifts</label><select id="availabilityAllDays">
           <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
         </select></div>
+      </div>
+      <div class="form-group"><label>Custom answers <span class="avail-hint">one per line: words from the question | the answer - these win over everything else</span></label>
+        <textarea id="customAnswers" rows="5" placeholder="felony | No
+drug test | Yes
+background check | Yes
+how did you hear | Indeed
+are you a veteran | No"></textarea>
       </div>
       <style>
         .avail-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
@@ -1463,7 +1484,7 @@ app.get("/", (req, res) => {
       const edu = f('education'), curTitle = f('currentTitle'), desTitle = f('desiredTitle'), curEmp = f('currentlyEmployed');
       const st = f('state'), ctry = f('country'), proLic = f('professionalLicense'), lics = f('licenses');
       const crim = f('criminalHistory'), drug = f('drugUse'), disab = f('disability'), refd = f('referred');
-      const lift = f('canLift'), allDays = f('availabilityAllDays');
+      const lift = f('canLift'), allDays = f('availabilityAllDays'), customAns = document.getElementById('customAnswers') ? document.getElementById('customAnswers').value : '';
       // The ticked shifts and days, as the comma lists the engine reads.
       const ticked = pairs => pairs.filter(p => { const e = document.getElementById(p[0]); return e && e.checked; }).map(p => p[1]).join(', ');
       const shiftsAvail = ticked([['shiftMorning', 'Morning'], ['shiftAfternoon', 'Afternoon'], ['shiftNight', 'Night'], ['shiftOvernight', 'Overnight'], ['shiftAny', 'Any shift']]);
@@ -1549,6 +1570,8 @@ app.get("/", (req, res) => {
               // Which shifts and days, for "select all shifts you can work"
               // questions. Blank means not restricted.
               availableShifts: shiftsAvail,
+              // The operator's own per-client answers, checked before any rule.
+              customAnswers: customAns,
               availableDays: daysAvail,
               // Multi-select answers, comma separated.
               skills: sk,
@@ -1680,7 +1703,7 @@ app.get("/", (req, res) => {
           clearInterval(poll);
           resetUI();
           if (d.results) showResults(d.results);
-          loadHistory(); loadProfiles();
+          loadHistory(); loadProfiles(); refreshClientResults();
         }
       } catch {
         // Server unreachable (restart/deploy) — keep polling and say so
@@ -1960,6 +1983,7 @@ app.get("/", (req, res) => {
       await loadSavedClients(name);
       loadedClient = name;
       loadProfiles();
+      renderClientResults(name);
       setStatus('\u2713 Saved ' + name + ' - ' + filled + ' field(s) filled in. Pick them from the list above any time.');
     }
 
@@ -1980,6 +2004,7 @@ app.get("/", (req, res) => {
       const pick = document.getElementById('savedClientPicker');
       if (pick) pick.value = c.name;
       loadedClient = c.name;
+      renderClientResults(c.name);
       setStatus('\u2713 Loaded ' + c.name + ' - ' + filled + ' field(s) filled in.');
       return true;
     }
@@ -1993,6 +2018,97 @@ app.get("/", (req, res) => {
       if (typeof onNameChange === 'function') onNameChange();
       setStatus('Form cleared - type the new client name and fill in their details.');
       document.getElementById('clientName').focus();
+    }
+
+    // ---- One client's results ----------------------------------------------
+    // What each status means to the operator.
+    const RESULT_KIND = {
+      submitted: 'sent', reached_submit_dryrun: 'sent',
+      validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
+      not_easy_apply: 'skipped', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped'
+    };
+    const KIND_LOOK = {
+      sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },
+      saved:   { label: 'Saved - finish by hand', colour: '#8fb4ff', bg: '#132544' },
+      skipped: { label: 'Skipped',                colour: '#e0b85a', bg: '#2e2610' },
+      problem: { label: 'Did not go through',     colour: '#ff8a8a', bg: '#2a1418' }
+    };
+    const kindOf = st => RESULT_KIND[st] || 'problem';
+
+    async function renderClientResults(name) {
+      const box = document.getElementById('clientResults');
+      if (!box) return;
+      name = String(name || '').trim();
+      if (!name) { box.innerHTML = ''; return; }
+      let d;
+      try { d = await (await fetch('/api/clients/' + encodeURIComponent(name) + '/results')).json(); } catch { return; }
+      if (!d || !d.available) { box.innerHTML = ''; return; }
+      const totals = { sent: 0, saved: 0, skipped: 0, problem: 0 };
+      let all = 0;
+      for (const r of (d.byStatus || [])) { totals[kindOf(r.status)] += r.n; all += r.n; }
+      box.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'cr-wrap';
+      const title = document.createElement('div');
+      title.className = 'cr-title';
+      title.textContent = 'Results for ' + name + (all ? '' : ' - no applications yet');
+      wrap.appendChild(title);
+      if (!all) { box.appendChild(wrap); return; }
+
+      const tiles = document.createElement('div');
+      tiles.className = 'cr-tiles';
+      const tile = (n, label, colour) => {
+        const t = document.createElement('div'); t.className = 'cr-tile';
+        const a = document.createElement('div'); a.className = 'cr-num'; a.style.color = colour; a.textContent = String(n);
+        const b = document.createElement('div'); b.className = 'cr-lbl'; b.textContent = label;
+        t.appendChild(a); t.appendChild(b); return t;
+      };
+      tiles.appendChild(tile(totals.sent, 'Submitted', KIND_LOOK.sent.colour));
+      tiles.appendChild(tile(totals.saved, 'Saved to finish', KIND_LOOK.saved.colour));
+      tiles.appendChild(tile(totals.skipped, 'Skipped', KIND_LOOK.skipped.colour));
+      tiles.appendChild(tile(totals.problem, 'Did not go through', KIND_LOOK.problem.colour));
+      tiles.appendChild(tile(all, 'All applications', '#cfd6e4'));
+      wrap.appendChild(tiles);
+
+      const last = (d.runs || [])[0];
+      if (last) {
+        const lr = document.createElement('div');
+        lr.className = 'cr-co';
+        lr.style.marginBottom = '8px';
+        lr.textContent = 'Last run ' + new Date(last.started_at).toLocaleString() + ' - ' + last.submitted + ' submitted of ' + last.total +
+          (last.status === 'stopped' ? ' (stopped by you)' : last.status === 'running' ? ' (still running)' : '');
+        wrap.appendChild(lr);
+      }
+
+      const head = document.createElement('div');
+      head.className = 'cr-title';
+      head.style.marginTop = '6px';
+      head.textContent = 'Recent applications';
+      wrap.appendChild(head);
+      for (const a of (d.recent || [])) {
+        const k = kindOf(a.status), look = KIND_LOOK[k];
+        const row = document.createElement('div'); row.className = 'cr-row';
+        const left = document.createElement('div');
+        const job = document.createElement('div'); job.className = 'cr-job'; job.textContent = a.job_title || '(untitled job)';
+        const co = document.createElement('div'); co.className = 'cr-co'; co.textContent = (a.company || '') + (a.source ? '  -  ' + a.source : '');
+        const when = document.createElement('div'); when.className = 'cr-when'; when.textContent = new Date(a.updated_at).toLocaleString();
+        left.appendChild(job); left.appendChild(co);
+        if (k === 'problem' && a.last_error) {
+          const why = document.createElement('div'); why.className = 'cr-why'; why.textContent = String(a.last_error).slice(0, 140);
+          left.appendChild(why);
+        }
+        left.appendChild(when);
+        const badge = document.createElement('span'); badge.className = 'cr-badge';
+        badge.style.color = look.colour; badge.style.background = look.bg; badge.textContent = look.label;
+        row.appendChild(left); row.appendChild(badge);
+        wrap.appendChild(row);
+      }
+      box.appendChild(wrap);
+    }
+
+    function refreshClientResults() {
+      const n = (loadedClient || (document.getElementById('clientName') || {}).value || '').trim();
+      if (n) renderClientResults(n);
     }
 
     function loadPickedClient() {
@@ -2351,6 +2467,14 @@ app.get("/api/clients/:name", (req, res) => {
   const c = db.getClient(req.user.user, req.params.name);
   if (!c) return res.status(404).json({ error: "no saved details for that client" });
   res.json(c);
+});
+
+// One client's results - shown when the client is pulled up, so their score is
+// there whether this is a new run or an old one, and survives a restart.
+app.get("/api/clients/:name/results", (req, res) => {
+  if (!db.available()) return res.json({ available: false });
+  const r = db.clientResults(req.user.user, req.params.name);
+  res.json(r ? { available: true, ...r } : { available: true, byStatus: [], recent: [], runs: [] });
 });
 
 app.post("/api/clients", (req, res) => {

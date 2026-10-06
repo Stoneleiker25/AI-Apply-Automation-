@@ -651,7 +651,7 @@ export const __testables = {
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
   removeIncompleteResumeItems, classifyTextarea, fillLeftoverTextareas,
-  availabilityTerms, availabilityChoice, availabilityWants, esc,
+  availabilityTerms, availabilityChoice, availabilityWants, esc, customAnswerFor,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -1772,7 +1772,9 @@ CRITICAL RULES:
 - Base answers ONLY on explicit information from the resume and profile
 - NEVER invent jobs, skills, certifications, licenses, or degrees not in the resume
 - NEVER exaggerate experience or qualifications
-- If resume doesn't show evidence: answer "No" or choose the safest option
+- If resume doesn't show evidence of a SKILL or QUALIFICATION: answer "No" or choose the safest option
+- NEVER choose an option that states the candidate's race, ethnicity, gender, veteran status, disability, sexual orientation, or any personal history (foster care, criminal record, relatives, past employers' disputes) unless the Candidate Information states it. For those questions pick the decline / "do not wish to answer" option; if there is none, pick the option that does NOT claim the status.
+- Statements asking the candidate to confirm the APPLICATION itself (that the information is true, that they are eligible, that they have read a policy) are affirmed: pick the affirmative option.
 - Reason through the question from the candidate's actual qualifications
 - Prefer truthfulness over completion
 - If unsure between options: choose the most conservative
@@ -1803,7 +1805,7 @@ Reply with ONLY the number.`;
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt }
         ],
-        temperature: 0.3,
+        temperature: 0,
         max_tokens: 50
       });
       const raw = (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content || '').trim();
@@ -2123,6 +2125,35 @@ function availabilityWants(text, ch){
   // Likewise no day ticked means the day is not restricted.
   if (ch.days.size && days.length && !days.some(d => ch.days.has(d))) return false;
   return true;
+}
+
+// ---- Custom answers, set by the operator per client --------------------
+// One rule per line on the Dashboard: words from the question | the answer.
+//     felony | No
+//     drug test | Yes
+//     how did you hear | Indeed
+// A rule applies when EVERY word on its left appears in the question; when
+// several apply, the most specific (most words) wins. Checked before every
+// built-in rule: this is the operator answering for their own client, so it
+// is the last word on that question.
+function customAnswerFor(question, pr){
+  const raw = String((pr || {}).customAnswers || "").trim();
+  if (!raw || !question) return null;
+  const q = " " + String(question).toLowerCase().replace(/[^a-z0-9']+/g, " ") + " ";
+  let best = null, bestWords = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    const bar = line.indexOf("|");
+    if (bar < 0) continue;
+    const words = line.slice(0, bar).toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+    const answer = line.slice(bar + 1).trim();
+    if (!words.length || !answer) continue;
+    // A word matches its plurals too: test/tests, process/processes, felony/felonies.
+    const forms = w => [w, w + "s", w + "es", w.replace(/y$/, "ies")];
+    if (words.every(w => forms(w).some(f => q.includes(" " + f + " "))) && words.length > bestWords) {
+      best = answer; bestWords = words.length;
+    }
+  }
+  return best;
 }
 
 function multiSelectProfileList(label, pr){
@@ -3666,6 +3697,20 @@ const WORK_AUTH_RE = new RegExp([
   "\\blawfully\\s+(employed|authoriz)"
 ].join("|"), "i");
 
+// True when the APPLICANT asserts the absence of the fact ("I have never been
+// convicted", "I do not use illegal drugs") rather than being asked whether it
+// is true ("Have you been convicted of a crime that has not been expunged?").
+// Only a first-person statement counts: a question with "not" in it is still
+// asking about the fact.
+function assertsAbsence(q, kind){
+  const t = String(q || "").toLowerCase();
+  if (!/\b(i|i've|i'm)\b/.test(t)) return false;
+  if (kind === "criminal")
+    return /\b(never|not|no)\b[^.?]{0,25}\b(been\s+)?(convict\w*|criminal|felon\w*|misdemean\w*)\b/.test(t);
+  return /\b(never|not|no longer|don'?t|do not)\b[^.?]{0,25}\b(use|used|using|take|taking|abuse)\b/.test(t) ||
+         /\bdrug[- ]free\b/.test(t);
+}
+
 // Consenting to a check is safe. Having a record is a statement of fact.
 const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check|screen\w*|investigation|inquiry|verification)\b|\bconsent\w*\s+to\b[^.?]{0,40}\b(background|screen)/i;
 // A postal code box takes digits. "N/A" is rejected exactly the way it was in
@@ -3674,7 +3719,7 @@ const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check
 const POSTAL_CODE_RE = /\b(zip|postal)\s*(code)?\b/i;
 
 // A "name" field asking for someone or something other than the applicant.
-const OTHER_NAME_RE = /\b(reference|referr\w*|supervisor|manager|emergency|school|university|college|institution|employer|company|business|organi[sz]ation|spouse|parent|guardian|father|mother|recruiter|user ?name|project|team)\b/;
+const OTHER_NAME_RE = /\b(reference|referr\w*|supervisor|manager|emergency|school|university|college|institution|employer|company|business|organi[sz]ation|spouse|parent|guardian|father|mother|recruiter|user ?name|project|team|related|relatives?|family member|employees?)\b/;
 
 // Desired pay. Whole words only: the old substring test matched "rate" inside
 // "corporate", "accurate", "separate" and "moderate", and "pay" inside
@@ -3820,6 +3865,10 @@ function pickJobSourceIndex(texts){
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
+  // The operator's own answer for this client wins over every rule below.
+  const custom = customAnswerFor(qText, pr);
+  if (custom) return custom;
+
   const smart = getSmartIntentAnswer(q, pr);
   if (smart) return smart;
 
@@ -3892,7 +3941,11 @@ function decideAnswer(qText, optTexts, pr) {
   // convicted of a felony?" produced a false confession.
   if (CRIMINAL_HISTORY_RE.test(q)) {
     const v = yesNoOrNull(pr.criminalHistory || pr.convicted || pr.felony || pr.criminalRecord);
-    if (v) return v;
+    // "I certify that I have NEVER been convicted": Yes there means "no
+    // record", the opposite of the fact the profile records - so it flips.
+    // Without this, a client with a conviction was certified as never
+    // convicted.
+    if (v) return assertsAbsence(q, "criminal") ? (v === "Yes" ? "No" : "Yes") : v;
     return "__UNCERTAIN__";
   }
   if (BACKGROUND_CONSENT_RE.test(q) || /\bbackground\b/.test(q))
@@ -3902,10 +3955,28 @@ function decideAnswer(qText, optTexts, pr) {
   // a statement of fact.
   if (DRUG_USE_RE.test(q)) {
     const v = yesNoOrNull(pr.drugUse || pr.usesDrugs);
-    if (v) return v;
+    // Same flip for "I do not use illegal drugs".
+    if (v) return assertsAbsence(q, "drug") ? (v === "Yes" ? "No" : "Yes") : v;
     return "__UNCERTAIN__";
   }
   if (DRUG_CONSENT_RE.test(q) || /\bdrug\b/.test(q))
+    return "Yes";
+
+  // Foster care / state conservatorship (Texas gives former foster youth a
+  // hiring preference). A fact about the applicant's history that no profile
+  // field records. "No" claims no preference; guessing "Yes" - which the AI
+  // did in a real run - claims a status the applicant may not have.
+  if (/\b(foster care|foster youth|conservatorship|family and protective services|dfps|ward of the state)\b/.test(q))
+    return tri(pr.fosterCare, "No");
+
+  // "I have confirmed to the best of my knowledge that I am eligible for this
+  // job." / "I certify the information above is true and complete." These
+  // affirm the APPLICATION, they are not admissions about the applicant. Went
+  // to the AI, whose "no evidence -> No" rule answered No - telling the
+  // employer the applicant is NOT eligible. Criminal, drug and background
+  // questions are all matched above, so none of those can reach this.
+  if (/\b(i (have )?(confirm\w*|certif\w*|attest\w*|affirm\w*|verif\w*)|i hereby)\b/.test(q) &&
+      /\b(eligib\w*|true|accurate|complete|correct|read|understand|qualif\w*|knowledge)\b/.test(q))
     return "Yes";
 
   // Education. Answer only from the profile or the resume; claiming a degree
@@ -4060,7 +4131,10 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("gender") || q.includes("sex"))
     return pr.gender || "decline";
 
-  if (q.includes("ethnicity") || q.includes("race") || q.includes("hispanic") || q.includes("latino"))
+  // Whole words, and "racial": "Please select the racial category or
+  // categories with which you most closely identify" contains no "race", fell
+  // through to the AI, and the AI answered ASIAN in a real run.
+  if (/\b(ethnicity|ethnic|race|racial|hispanic|latin[oax])\b/.test(q))
     return pr.ethnicity || "decline";
 
   if (q.includes("veteran") || q.includes("military"))
@@ -4187,6 +4261,16 @@ function pickCountryCodeIndex(texts, pr){
 function pickOptionIndex(label, texts, profile){
   const lt = String(label || "").toLowerCase();
   const t = texts.map(x => String(x || ""));
+
+  // The operator's own answer for this client, matched against the options.
+  const custom = customAnswerFor(label, profile);
+  if (custom) {
+    const want = custom.toLowerCase().trim();
+    let k = t.findIndex(x => x.toLowerCase().trim() === want);
+    if (k < 0) k = t.findIndex(x => x.toLowerCase().trim().startsWith(want));
+    if (k < 0) k = t.findIndex(x => x.toLowerCase().includes(want));
+    if (k >= 0) return k;
+  }
   const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
   const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
   let i = -1;
@@ -4685,7 +4769,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     const firstName = parts[0] || pName;
     const lastName = parts.slice(1).join(" ") || pName;
 
-    if (ctx.includes("middle")) continue;
+    const custom = customAnswerFor(inp.label || inp.placeholder || "", profile);
+    if (custom) val = custom;
+    else if (ctx.includes("middle")) continue;
     // Someone - or something - else's name: a reference, a supervisor, an
     // emergency contact, a school, an employer. These used to fall into the
     // name rule below and receive the APPLICANT's own name.

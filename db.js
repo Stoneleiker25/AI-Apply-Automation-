@@ -364,6 +364,33 @@ export function deleteClient(user, name) {
   } catch (e) { console.error("[db] deleteClient: " + e.message); return false; }
 }
 
+/**
+ * Everything one client has been through: counts by status, the most recent
+ * applications, and their recent runs. Matched case-insensitively, because the
+ * same person is often typed "Stone Leiker" one day and "Stone leiker" the next.
+ */
+export function clientResults(user, name, recent = 15) {
+  if (!init() || !user || !name) return null;
+  const n = String(name).trim().toLowerCase();
+  try {
+    const byStatus = db.prepare(
+      "SELECT status, COUNT(*) AS n FROM applications WHERE user = ? AND lower(client) = ? GROUP BY status"
+    ).all(user, n);
+    const apps = db.prepare(
+      "SELECT job_title, company, job_url, source, status, last_error, updated_at FROM applications " +
+      "WHERE user = ? AND lower(client) = ? ORDER BY updated_at DESC LIMIT ?"
+    ).all(user, n, recent);
+    const runs = db.prepare(`
+      SELECT r.run_id, r.started_at, r.finished_at, r.status,
+             (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id) AS total,
+             (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
+                AND a.status IN ('submitted','reached_submit_dryrun')) AS submitted
+        FROM runs r WHERE r.user = ? AND lower(r.client) = ?
+       ORDER BY r.started_at DESC LIMIT 5`).all(user, n);
+    return { byStatus, recent: apps, runs };
+  } catch (e) { console.error("[db] clientResults: " + e.message); return null; }
+}
+
 /** One-time import of the legacy results_<user>_<ts>.json files. */
 export function importLegacyFiles(user, dir = process.cwd()) {
   if (!init()) return { runs: 0, applications: 0 };
