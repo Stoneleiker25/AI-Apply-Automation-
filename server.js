@@ -1208,7 +1208,7 @@ app.get("/", (req, res) => {
       </div>
       <div class="form-row">
         <div class="form-group"><label>Disability Status</label><select id="disability">
-          <option value="decline" selected>Prefer not to answer</option><option value="yes">Yes, I have a disability</option><option value="no">No</option>
+          <option value="decline">Prefer not to answer</option><option value="yes" selected>Yes, I have a disability</option><option value="no">No</option>
         </select></div>
         <div class="form-group"><label>Referred by an Employee</label><select id="referred">
           <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
@@ -1267,6 +1267,33 @@ app.get("/", (req, res) => {
         <div class="form-group"><label>Available All Days / Shifts</label><select id="availabilityAllDays">
           <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
         </select></div>
+      </div>
+      <style>
+        .avail-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
+        .form-group .avail-chips label.avchip{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;margin:0;border:1px solid #2a3a5a;border-radius:22px;background:#0a0f1a;color:#dfe6f3;font-size:14px;font-weight:600;text-transform:none;letter-spacing:0;cursor:pointer;user-select:none}
+        .form-group .avail-chips label.avchip input{width:16px;height:16px;margin:0;accent-color:#4f8fff;cursor:pointer}
+        .form-group .avail-chips label.avchip:has(input:checked){background:#132544;border-color:#4f8fff;color:#fff}
+        .avail-hint{font-size:12px;color:#7d8aa5;text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
+      </style>
+      <div class="form-group"><label>Shifts this client can work <span class="avail-hint">tick all that apply - none ticked means any shift</span></label>
+        <div class="avail-chips">
+          <label class="avchip"><input type="checkbox" id="shiftMorning"> Morning</label>
+          <label class="avchip"><input type="checkbox" id="shiftAfternoon"> Afternoon</label>
+          <label class="avchip"><input type="checkbox" id="shiftNight"> Night</label>
+          <label class="avchip"><input type="checkbox" id="shiftOvernight"> Overnight</label>
+          <label class="avchip"><input type="checkbox" id="shiftAny"> Any shift (flexible)</label>
+        </div>
+      </div>
+      <div class="form-group"><label>Days this client can work <span class="avail-hint">none ticked means any day</span></label>
+        <div class="avail-chips">
+          <label class="avchip"><input type="checkbox" id="dayMon"> Mon</label>
+          <label class="avchip"><input type="checkbox" id="dayTue"> Tue</label>
+          <label class="avchip"><input type="checkbox" id="dayWed"> Wed</label>
+          <label class="avchip"><input type="checkbox" id="dayThu"> Thu</label>
+          <label class="avchip"><input type="checkbox" id="dayFri"> Fri</label>
+          <label class="avchip"><input type="checkbox" id="daySat"> Sat</label>
+          <label class="avchip"><input type="checkbox" id="daySun"> Sun</label>
+        </div>
       </div>
       <div class="form-row">
         <div class="form-group"><label>Driver's License</label><select id="driversLicense"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
@@ -1437,6 +1464,10 @@ app.get("/", (req, res) => {
       const st = f('state'), ctry = f('country'), proLic = f('professionalLicense'), lics = f('licenses');
       const crim = f('criminalHistory'), drug = f('drugUse'), disab = f('disability'), refd = f('referred');
       const lift = f('canLift'), allDays = f('availabilityAllDays');
+      // The ticked shifts and days, as the comma lists the engine reads.
+      const ticked = pairs => pairs.filter(p => { const e = document.getElementById(p[0]); return e && e.checked; }).map(p => p[1]).join(', ');
+      const shiftsAvail = ticked([['shiftMorning', 'Morning'], ['shiftAfternoon', 'Afternoon'], ['shiftNight', 'Night'], ['shiftOvernight', 'Overnight'], ['shiftAny', 'Any shift']]);
+      const daysAvail = ticked([['dayMon', 'Monday'], ['dayTue', 'Tuesday'], ['dayWed', 'Wednesday'], ['dayThu', 'Thursday'], ['dayFri', 'Friday'], ['daySat', 'Saturday'], ['daySun', 'Sunday']]);
       const sk = f('skills'), langs = f('languages'), sw = f('software'), inds = f('industries');
       const jcat = f('jobCategories'), wloc = f('workLocations');
       const empHist = f('employmentHistory'), eduHist = f('educationHistory'), refs = f('references'), covLtr = f('coverLetterPath');
@@ -1515,6 +1546,10 @@ app.get("/", (req, res) => {
               referred: refd,
               canLift: lift,
               availabilityAllDays: allDays,
+              // Which shifts and days, for "select all shifts you can work"
+              // questions. Blank means not restricted.
+              availableShifts: shiftsAvail,
+              availableDays: daysAvail,
               // Multi-select answers, comma separated.
               skills: sk,
               languages: langs,

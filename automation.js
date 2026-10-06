@@ -14,7 +14,7 @@ let _ai, _rt, _rp, _pr, _cn, _speed, _candidateProfile = null;
 // selector instead of just the exception. Reset per job by apply().
 let _lastAction = { step: null, selector: null };
 function noteAction(step, selector){ _lastAction = { step: step || null, selector: selector || null }; }
-function resetAction(){ _lastAction = { step: null, selector: null }; }
+function resetAction(){ _lastAction = { step: null, selector: null }; if (typeof _blankLogged !== "undefined") _blankLogged.clear(); }
 // Answer context: the resume is parsed once per run (_resumeCtx) and the job
 // posting once per job (_jobCtx). Both feed the EXISTING OpenAI calls so
 // answers cite real resume evidence for the actual posting.
@@ -106,7 +106,15 @@ const captchaSolver = process.env.TWOCAPTCHA_API_KEY
   ? new TwoCaptcha.Solver(process.env.TWOCAPTCHA_API_KEY)
   : null;
 
-function esc(id){ return String(id).replace(/([^a-zA-Z0-9_-])/g, "\\$1"); }
+// A CSS identifier may not START with a digit (or "-digit"); that character has
+// to be a hex escape. Indeed's ATS ids routinely do ("6d5c67...:atsm:..."), so
+// '#' + esc(id) was an invalid selector, threw inside the dropdown filler, and
+// left that dropdown unanswered in a real run.
+function esc(id){
+  return String(id)
+    .replace(/([^a-zA-Z0-9_-])/g, "\\$1")
+    .replace(/^(-?)(\d)/, (m, dash, d) => dash + "\\3" + d + " ");
+}
 
 function cleanPhone(raw){
   if(!raw) return "";
@@ -642,7 +650,8 @@ export const __testables = {
   get HIGH_STAKES_RE(){ return { WORK_AUTH_RE, SPONSORSHIP_RE, CRIMINAL_HISTORY_RE, BACKGROUND_CONSENT_RE, DRUG_USE_RE, DRUG_CONSENT_RE, EMPLOYMENT_STATUS_RE, JOB_SOURCE_Q_RE, JOB_SOURCE_NEVER_RE }; },
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
-  removeIncompleteResumeItems,
+  removeIncompleteResumeItems, classifyTextarea, fillLeftoverTextareas,
+  availabilityTerms, availabilityChoice, availabilityWants, esc,
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -859,6 +868,87 @@ function looksLikeQuestion(s){
   const t = String(s || "").trim();
   if (t.length < 12) return false;
   return /\?/.test(t) || /^(describe|why|how|what|tell|explain|share|do you|are you|have you|please)\b/i.test(t) || t.split(/\s+/).length >= 6;
+}
+
+// What a free-text box is asking for, from its label.
+//   "skip"     - names of other people, other names used, "if yes/if
+//                applicable" follow-ups: never a place for a cover letter,
+//                and blank is the honest answer when nothing applies
+//   "cover"    - an actual cover letter / message-to-employer / anything-else box
+//   "question" - a real question, answered from the resume
+//   "unknown"  - no usable label
+function classifyTextarea(label){
+  const q = String(label || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!q) return "unknown";
+  if (/\b(referr\w*|who sent you|other names?|names? used|maiden name|alias|middle name)\b/.test(q)) return "skip";
+  if (/\bcover\s*letter\b|\bmessage to (the )?(employer|hiring|recruiter|team)\b|\badditional (information|comments|details|notes)\b|\banything else\b/.test(q)) return "cover";
+  if (/\bif (applicable|yes|so)\b/.test(q)) return "skip";
+  if (looksLikeQuestion(label)) return "question";
+  return "unknown";
+}
+
+// Free-text boxes still empty after fillForm. fillForm answers the REQUIRED
+// essay boxes itself; this pass used to paste the generic cover message into
+// every box left over - so "who referred you?", "other names used" and any
+// optional essay question all received the same cover letter. A real run
+// logged "+ Cover message" four times on one page. Each box is now handled by
+// what it actually asks.
+const _blankLogged = new Set();
+async function fillLeftoverTextareas(wt, msg, log){
+  const boxes = await wt.evaluate(() => {
+    const vis = el => { const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
+    const labelOf = ta => {
+      if (ta.id) {
+        try { const l = document.querySelector('label[for="' + CSS.escape(ta.id) + '"]'); if (l && l.textContent.trim()) return l.textContent; } catch {}
+      }
+      const al = ta.getAttribute("aria-label"); if (al && al.trim()) return al;
+      const alb = ta.getAttribute("aria-labelledby");
+      if (alb) { const t = alb.split(/\s+/).map(i => (document.getElementById(i) || {}).textContent || "").join(" "); if (t.trim()) return t; }
+      // Nearest container whose text is more than this box's own value.
+      let p = ta.parentElement;
+      for (let i = 0; i < 5 && p; i++) {
+        const t = (p.textContent || "").replace((ta.value || ""), "").trim();
+        if (t.length > 3 && t.length < 400) return t;
+        p = p.parentElement;
+      }
+      return ta.getAttribute("placeholder") || "";
+    };
+    return Array.from(document.querySelectorAll("textarea")).map((ta, i) => ({
+      i, visible: vis(ta), value: ta.value || "",
+      label: labelOf(ta).replace(/\s+/g, " ").trim().slice(0, 300),
+      required: ta.required || ta.getAttribute("aria-required") === "true"
+    }));
+  }).catch(() => []);
+
+  const tas = wt.locator("textarea");
+  let filled = 0;
+  for (const b of boxes) {
+    if (!b.visible) continue;
+    if (b.value && b.value.trim() && b.value.trim() !== "N/A") continue;
+    const what = classifyTextarea(b.label);
+    let text = "";
+    if (what === "cover") text = msg;
+    else if (what === "question") text = (await aiFreeTextAnswer(b.label, { maxWords: 90 }).catch(() => "")) || (b.required ? msg : "");
+    else if (what === "unknown") text = b.required ? msg : "";
+    // "skip" stays blank - and only a REQUIRED skip box is a problem worth
+    // reporting, since the form will refuse to continue without it.
+    if (!text) {
+      const key = what + "|" + b.label.slice(0, 60);
+      if (!_blankLogged.has(key)) {
+        _blankLogged.add(key);
+        log('  - Left ' + (b.required ? "REQUIRED" : "optional") + ' box blank (' + what + '): "' + (b.label.slice(0, 60) || "no label") + '"');
+      }
+      continue;
+    }
+    try {
+      await tas.nth(b.i).fill(text);
+      filled++;
+      log(what === "cover" ? "  + Cover message" : '  + Answered: "' + b.label.slice(0, 60) + '"');
+      await wt.waitForTimeout(300);
+    } catch {}
+  }
+  return filled;
 }
 
 async function coverMsg(name, role, title, co){
@@ -1970,6 +2060,71 @@ const MS_LIST_FIELDS = ["skills", "languages", "software", "industries",
                         "certifications", "licenses", "jobCategories", "workLocations"];
 
 // Which profile list a multi-select is asking about.
+// ---- Availability: which shifts and days the client can work -------------
+// Employers word the same shift a dozen ways - "1st Shift (6:00am-2:30pm)",
+// "Days", "Swing", "Graveyard", "Overnight" - so text is read for MEANING: a
+// named time of day, a shift number, or failing both the start time printed
+// on it. The Dashboard offers Morning / Afternoon / Night / Overnight / Any
+// shift and the seven days.
+const DAY_KEYS = {
+  mon: /\bmon(day)?s?\b/, tue: /\btues?(day)?s?\b/, wed: /\bwed(nesday)?s?\b/,
+  thu: /\bthu(rs?|rsday)?s?\b/, fri: /\bfri(day)?s?\b/, sat: /\bsat(urday)?s?\b/, sun: /\bsun(day)?s?\b/
+};
+const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri"], WEEKEND_KEYS = ["sat", "sun"];
+
+function availabilityTerms(text){
+  const t = String(text || "").toLowerCase();
+  const shifts = new Set();
+  if (/\b(flexible|any shift|any time|anytime|all shifts|open availability)\b/.test(t)) shifts.add("any");
+  if (/\b(overnights?|graveyard|3rd|third shift)\b/.test(t)) shifts.add("overnight");
+  if (/\b(nights?|evenings?|closing)\b/.test(t)) shifts.add("night");
+  if (/\b(afternoons?|swing|mid ?shift|2nd|second shift)\b/.test(t)) shifts.add("afternoon");
+  // Not "early": "early evenings" is an evening.
+  if (/\b(mornings?|day ?shift|daytime|1st|first shift|opening)\b/.test(t) || /^\s*days?\s*$/.test(t)) shifts.add("morning");
+  // No named shift: read the start time printed on it, "6:00 AM - 2:30 PM".
+  if (![...shifts].some(x => x !== "any")) {
+    const m = t.match(/\b(\d{1,2})(?::\d{2})?\s*([ap])\.?\s?m\b/);
+    if (m) {
+      let h = Number(m[1]) % 12; if (m[2] === "p") h += 12;
+      shifts.add(h >= 4 && h < 12 ? "morning" : h >= 12 && h < 17 ? "afternoon" : h >= 17 && h < 21 ? "night" : "overnight");
+    }
+  }
+  const days = new Set(Object.keys(DAY_KEYS).filter(k => DAY_KEYS[k].test(t)));
+  // "Monday - Friday", "Mon-Fri", "weekdays": every day in the range.
+  if (/\bmon(day)?\s*(-|–|to|through|thru)\s*fri(day)?\b/.test(t) || /\bweekdays?\b/.test(t)) WEEKDAY_KEYS.forEach(d => days.add(d));
+  if (/\bweekends?\b/.test(t)) WEEKEND_KEYS.forEach(d => days.add(d));
+  return { shifts, days: [...days] };
+}
+
+// What the Dashboard says this client can work, or null when nothing is ticked
+// - in which case the long-standing "available unless told otherwise" default
+// still applies.
+function availabilityChoice(pr){
+  const read = f => String((pr || {})[f] || "").split(/[,;\n|]/).map(x => x.trim()).filter(Boolean);
+  const sh = read("availableShifts"), dy = read("availableDays");
+  if (!sh.length && !dy.length) return null;
+  const shifts = new Set(), days = new Set();
+  for (const x of sh) for (const v of availabilityTerms(x).shifts) shifts.add(v);
+  for (const x of dy) for (const v of availabilityTerms(x).days) days.add(v);
+  return { shifts, days };
+}
+
+// Can this client work what the text describes? true / false, or null when the
+// text names no shift and no day at all.
+function availabilityWants(text, ch){
+  const { shifts, days } = availabilityTerms(text);
+  const named = [...shifts].filter(x => x !== "any");
+  if (!named.length && !days.length && !shifts.has("any")) return null;
+  // A "Flexible / any shift" option is ticked only when the client is flexible.
+  if (shifts.has("any") && !named.length && !days.length) return ch.shifts.has("any");
+  // No shift ticked on the Dashboard means the shift is not restricted.
+  const anyShift = ch.shifts.has("any") || ![...ch.shifts].some(x => x !== "any");
+  if (!anyShift && named.some(x => !ch.shifts.has(x))) return false;
+  // Likewise no day ticked means the day is not restricted.
+  if (ch.days.size && days.length && !days.some(d => ch.days.has(d))) return false;
+  return true;
+}
+
 function multiSelectProfileList(label, pr){
   const q = String(label || "").toLowerCase();
   const read = f => String((pr || {})[f] || "").split(/[,;\n|]/).map(s => s.trim()).filter(Boolean);
@@ -2076,6 +2231,35 @@ async function fillMultiSelects(t, profile, log){
         wanted = texts.filter(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify|yes)\b/i.test(x) &&
                                    !/\b(do not|don'?t|decline|disagree|refuse)\b/i.test(x));
         if (!wanted.length && texts.length === 1) wanted = [texts[0]];   // single "Yes" tick
+      }
+
+      // "How did you hear about our job opening?" as a CHECKBOX group. The
+      // dropdown form of this question already answers the job board; the
+      // checkbox form had no rule and was left blank, which blocked Continue in
+      // a real run. Tick the job board - never a referral, which would claim a
+      // person sent the applicant.
+      if (!wanted.length && /\b(hear about|heard about|how did you (find|learn|hear)|where did you (see|find|hear))\b/i.test(g.label)) {
+        const board = texts.filter(x => /\b(indeed|simply ?hired)\b/i.test(x));
+        const generic = texts.filter(x => /\b(job (board|site|search|posting)|online|internet|website)\b/i.test(x) &&
+                                          !/\b(referr\w*|employee|friend|family|recruiter)\b/i.test(x));
+        const pick = board.find(x => /indeed/i.test(x)) || board[0] || generic[0];
+        if (pick) wanted = [pick];
+      }
+
+      // Shifts / days / hours the applicant can work, when the Dashboard does
+      // not list them. Availability is the applicant's own choice and they are
+      // applying, so - exactly as the yes/no availability questions already
+      // answer - every real shift is ticked unless the Dashboard says "No".
+      // Left blank in a real run, which blocked Continue. An option meaning
+      // "none" is never ticked.
+      if (!wanted.length && /\b(shifts?|days?|hours|schedule|availab\w*|weekends?|weekdays?)\b/i.test(g.label)) {
+        const ch = availabilityChoice(profile);
+        if (ch) {
+          // Exactly what the Dashboard ticks for this client.
+          wanted = texts.filter(x => availabilityWants(x, ch) === true);
+        } else if (String((profile && profile.availabilityAllDays) || "").toLowerCase() !== "no") {
+          wanted = texts.filter(x => !/\b(none|not available|unavailable|no preference|other)\b|\bn\/a\b/i.test(x));
+        }
       }
 
       if (!wanted.length) {
@@ -3473,7 +3657,11 @@ const WORK_AUTH_RE = new RegExp([
   "\\blegal\\w*\\s+authoris?z?\\w*",                  // legal authorization
   "\\b(eligible|eligibility|elligible)\\s+for\\s+employment\\b",
   "\\blegally\\s+(eligible|able|entitled|permitted|allowed)\\b",
-  "\\b(eligible|eligibility|right|permitted|entitled|able|allowed|cleared)\\s+to\\s+work\\b",
+  "\\b(eligible|eligibility|right|permitted|entitled|allowed|cleared)\\s+to\\s+work\\b",
+  // "able to work" alone is NOT authorisation: it matched "Are you able to work
+  // weekends / evenings / overtime?" and answered those from citizenship. It
+  // counts only when it is about a country.
+  "\\bable\\s+to\\s+(legally\\s+)?work\\s+(in|within)\\s+(the\\s+)?(u\\.?\\s?s\\.?a?\\.?|united\\s+states|america|this\\s+country|canada)\\b",
   "\\bwork\\s+permit\\b",
   "\\blawfully\\s+(employed|authoriz)"
 ].join("|"), "i");
@@ -3484,6 +3672,14 @@ const BACKGROUND_CONSENT_RE = /\b(background|reference|credit|criminal)\s+(check
 // a years box, so the field stays invalid and the form will not advance - and
 // unlike a years count, a ZIP cannot honestly be defaulted to anything.
 const POSTAL_CODE_RE = /\b(zip|postal)\s*(code)?\b/i;
+
+// A "name" field asking for someone or something other than the applicant.
+const OTHER_NAME_RE = /\b(reference|referr\w*|supervisor|manager|emergency|school|university|college|institution|employer|company|business|organi[sz]ation|spouse|parent|guardian|father|mother|recruiter|user ?name|project|team)\b/;
+
+// Desired pay. Whole words only: the old substring test matched "rate" inside
+// "corporate", "accurate", "separate" and "moderate", and "pay" inside
+// "PayPal", and typed a salary into every one of those boxes.
+const SALARY_Q_RE = /\b(salary|salaries|compensation|wages?|desired pay|expected pay|pay (rate|range|requirements?|expectations?)|rate of pay|hourly rate|desired rate|expected rate|per hour)\b/i;
 
 // "How many years of X experience do you have?" and friends. These boxes take
 // an integer, so they can never be answered with "N/A" or left blank.
@@ -3828,6 +4024,18 @@ function decideAnswer(qText, optTexts, pr) {
   // Availability / shift questions - standard employment prerequisites.
   if (q.includes("full time") || q.includes("full-time") || q.includes("40 hours"))
     return "Yes";
+
+  // When the Dashboard ticks which shifts and days this client can work,
+  // availability questions are answered from that rather than a blanket Yes:
+  // "Are you available to work weekends?" is No for a weekdays-only client.
+  {
+    const ch = availabilityChoice(pr);
+    if (ch && (/\b(available|availability|able to work|willing to work|work (on |the )?(weekends?|nights?|evenings?|mornings?|afternoons?|overnights?))\b/.test(q) ||
+               /^\s*(mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(q.trim()))) {
+      const w = availabilityWants(q, ch);
+      if (w !== null) return w ? "Yes" : "No";
+    }
+  }
 
   if (q.includes("weekend") || q.includes("evening") || q.includes("night shift") || q.includes("overtime") || q.includes("shift work"))
     return "Yes";
@@ -4478,6 +4686,10 @@ async function fillForm(t, clientName, profile, log, opts) {
     const lastName = parts.slice(1).join(" ") || pName;
 
     if (ctx.includes("middle")) continue;
+    // Someone - or something - else's name: a reference, a supervisor, an
+    // emergency contact, a school, an employer. These used to fall into the
+    // name rule below and receive the APPLICANT's own name.
+    else if (/\bname\b/.test(ctx) && OTHER_NAME_RE.test(ctx)) val = "";
     else if (FIRST_NAME.test(ctx)) val = firstName;
     else if (LAST_NAME.test(ctx)) val = lastName;
     else if (FULL_NAME.test(ctx) || (ctx.includes("name") && !ctx.includes("company") && !ctx.includes("user"))) val = pName;
@@ -4501,7 +4713,9 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!profile.portfolio && !profile.portfolioUrl && !profile.website) continue;
       val = (profile.portfolio || profile.portfolioUrl || profile.website || "").trim();
     }
-    else if (ctx.includes("website") || ctx.includes("personal site") || ctx.includes("url")) {
+    // Whole words: "hourly" contains "url", so every hourly-rate question was
+    // routed here and left empty.
+    else if (/\b(website|web site|personal site|url)\b/.test(ctx)) {
       if (!profile.website && !profile.url) continue;
       val = (profile.website || profile.url || "").trim();
     }
@@ -4517,8 +4731,28 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!profile.desiredTitle && !profile.targetTitle) continue;
       val = (profile.desiredTitle || profile.targetTitle || "").trim();
     }
-    else if (ctx.includes("salary") || ctx.includes("pay") || ctx.includes("rate") || ctx.includes("wage") || ctx.includes("compensation"))
-      val = profile.expectedSalary || profile.salary || "20";
+    else if (SALARY_Q_RE.test(ctx)) {
+      // From the Dashboard's Desired Salary / Desired Hourly Rate. This used to
+      // read expectedSalary / salary - names the Dashboard never sends - and
+      // fall back to a hardcoded "20", so a real run typed "20" as the desired
+      // salary for a data-analyst job, whatever the Dashboard said.
+      const hourly = /\b(hourly|per hour|an hour|rate of pay|pay rate)\b/.test(ctx);
+      const sal = String(profile.desiredSalary || profile.expectedSalary || profile.salary || "").trim();
+      const hr = String(profile.desiredHourlyRate || profile.hourlyRate || profile.expectedHourlyRate || "").trim();
+      val = hourly ? hr : sal;
+      if (!val) {
+        if (!inp.required) continue;
+        if (inp.type === "number") {
+          // A number box cannot honestly be filled when no figure was given.
+          const qt = (inp.label || inp.placeholder || "salary").replace(/\s+/g, " ").trim();
+          log("  ! " + (hourly ? "Desired Hourly Rate" : "Desired Salary") + " is not set on the Dashboard - leaving this number box blank: " + qt.slice(0, 60));
+          if (!_uncertain.includes(qt)) _uncertain.push(qt);
+          continue;
+        }
+        // Nothing stated anywhere: say so, rather than invent a figure.
+        val = "Negotiable";
+      }
+    }
     else if (ctx.includes("zip") || ctx.includes("postal")) {
       if (!profile.zip && !inp.required) continue;
       val = (profile.zip || "").trim();
@@ -4527,11 +4761,13 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!profile.address && !inp.required) continue;
       val = (profile.address || "").trim();
     }
-    else if (ctx.includes("city") || ctx.includes("town")) {
+    // Whole words: "ethnicity" contains "city".
+    else if (/\b(city|town|hometown)\b/.test(ctx)) {
       if (!profile.location && !inp.required) continue;
       val = (profile.location || "").split(",")[0].trim();
     }
-    else if (ctx.includes("state") || ctx.includes("province")) {
+    // Whole words: "personal statement" contains "state".
+    else if (/\b(state|province)\b/.test(ctx)) {
       if (!profile.location && !inp.required) continue;
       val = ((profile.location || "").split(",")[1] || profile.location || "").trim();
     }
@@ -5819,12 +6055,13 @@ export async function runAutomation(cl, cfg, onLog){
   try {
     log(isFirst ? "New profile for " + properName(cl.name) : "Saved session for " + properName(cl.name));
 
-    // Indeed's own search and apply flow need a live session up front. A
-    // SimplyHired-only run does not: its search is public, and the session is
-    // only required once a Quick Apply hands off to smartapply.indeed.com. So
-    // defer the check to that moment - apply() signs in there and resumes the
-    // very same Quick Apply. Saves a needless Indeed visit before searching.
-    if (src.includes("indeed")) {
+    // Establish the Indeed session up front for SimplyHired runs too. It used
+    // to be deferred until the first Quick Apply needed it, to save one visit
+    // before searching - but in a real run that first Quick Apply then sat for
+    // 45s with the page never moving, before the session was checked and the
+    // job retried. One visit here is cheaper than that, every run. apply()
+    // still keeps its in-flight check as a safety net.
+    if (src.includes("indeed") || src.includes("simplyhired")) {
       // Open My Jobs and let any saved session in the persistent profile load
       // naturally. Never visit secure.indeed.com directly on startup; if the
       // session is invalid, Indeed itself redirects to its sign-in flow and
@@ -6384,18 +6621,7 @@ async function apply(mp, job, cl, log){
         break;
       }
 
-      try {
-        const tas = wt.locator("textarea");
-        for (let i = 0; i < await tas.count(); i++) {
-          const ta = tas.nth(i);
-          const v = await ta.inputValue().catch(() => "");
-          if (!v || !v.trim() || v === "N/A") {
-            await ta.fill(msg);
-            log("  + Cover message");
-            await wt.waitForTimeout(300);
-          }
-        }
-      } catch {}
+      try { await fillLeftoverTextareas(wt, msg, log); } catch {}
 
       await scrollAll(wt);
 
