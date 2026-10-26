@@ -9,7 +9,7 @@ import dotenv from "dotenv";
 import { WebSocketServer } from "ws";
 // The engine itself now runs inside worker.js child processes; the API server
 // only needs the profile helpers.
-import { listProfiles, deleteProfile } from "./automation.js"; // Pointing exactly to core engine file name
+import { listProfiles, deleteProfile, contactFromResume, extractPdfLinks } from "./automation.js"; // Pointing exactly to core engine file name
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 // Durable run/application store. Every function is a no-op when SQLite is
 // unavailable, so the JSON-file paths below stay as the fallback.
@@ -1118,6 +1118,7 @@ app.get("/", (req, res) => {
           <button type="button" class="cm-btn cm-load" onclick="loadPickedClient()">Load client</button>
           <button type="button" class="cm-btn cm-save" onclick="saveClientDetails()">Save details</button>
           <button type="button" class="cm-btn cm-new" onclick="newClient()">New client</button>
+          <button type="button" class="cm-btn cm-load" onclick="checkAgainstResume()">Check against resume</button>
         </div>
         <div class="cm-status" id="savedHint"></div>
         <div id="clientResults"></div>
@@ -2111,6 +2112,42 @@ are you a veteran | No"></textarea>
       if (n) renderClientResults(n);
     }
 
+    // Fill empty or junk contact fields from the client's resume, and point out
+    // any field where the Dashboard and the resume disagree - never silently
+    // overwriting a real value.
+    async function checkAgainstResume() {
+      const name = document.getElementById('clientName').value.trim();
+      if (!name) { setStatus('Type or load the client first.', 'warn'); return; }
+      let d;
+      try { d = await (await fetch('/api/clients/' + encodeURIComponent(name) + '/resume-check')).json(); } catch { setStatus('Could not reach the server.', 'err'); return; }
+      if (!d.found) { setStatus('No resume uploaded for ' + name + ' yet - upload it in the Resume section first.', 'warn'); return; }
+      const looks = {
+        phone: v => String(v).replace(/[^0-9]/g, '').length >= 10,
+        email: v => /^[^@ ]+@[^@ ]+[.][a-z]{2,}$/i.test(String(v).trim()),
+        linkedin: v => /linkedin[.]com[/]/i.test(v), github: v => /github[.]com[/]/i.test(v),
+        portfolio: v => /^(https?:[/][/])?[^ ]+[.][a-z]{2,}/i.test(String(v).trim()), website: v => /^(https?:[/][/])?[^ ]+[.][a-z]{2,}/i.test(String(v).trim())
+      };
+      const label = { phone: 'Phone', email: 'Email', linkedin: 'LinkedIn', github: 'GitHub', portfolio: 'Portfolio', website: 'Website' };
+      const norm = (k, v) => k === 'phone' ? String(v).replace(/[^0-9]/g, '').slice(-10) : String(v).trim().toLowerCase().replace(/^https?:[/][/](www[.])?/, '').replace(/[/]$/, '');
+      const filled = [], fixed = [], differ = [];
+      for (const k of Object.keys(label)) {
+        const el = document.getElementById(k);
+        const fromResume = (d.contact || {})[k];
+        if (!el || !fromResume) continue;
+        const cur = el.value.trim();
+        if (!cur) { el.value = fromResume; filled.push(label[k]); }
+        else if (!looks[k](cur)) { el.value = fromResume; fixed.push(label[k] + ' ("' + cur + '")'); }
+        else if (norm(k, cur) !== norm(k, fromResume)) differ.push(label[k] + ': Dashboard ' + cur + ' vs resume ' + fromResume);
+      }
+      const parts = [];
+      if (filled.length) parts.push('Filled from resume: ' + filled.join(', ') + '.');
+      if (fixed.length) parts.push('Replaced invalid: ' + fixed.join(', ') + '.');
+      if (differ.length) parts.push('Check these - they differ: ' + differ.join('; ') + '.');
+      if (!parts.length) parts.push('Contact details match ' + d.file + '.');
+      if (filled.length || fixed.length) parts.push('Press SAVE DETAILS to keep the changes.');
+      setStatus(parts.join(' '), differ.length ? 'warn' : '');
+    }
+
     function loadPickedClient() {
       const pick = document.getElementById('savedClientPicker');
       const name = pick ? pick.value : '';
@@ -2471,6 +2508,18 @@ app.get("/api/clients/:name", (req, res) => {
 
 // One client's results - shown when the client is pulled up, so their score is
 // there whether this is a new run or an old one, and survives a restart.
+// What this client's uploaded resume says about their contact details, so the
+// Dashboard can be checked against it.
+app.get("/api/clients/:name/resume-check", (req, res) => {
+  const S = sess(req.user);
+  const key = clientKey(String(req.params.name || ""));
+  const info = (S.clientResumes || {})[key];
+  if (!info || !info.path) return res.json({ found: false });
+  let links = [];
+  try { links = extractPdfLinks(info.path); } catch {}
+  res.json({ found: true, file: path.basename(info.originalName || info.path), contact: contactFromResume(info.text || "", links) });
+});
+
 app.get("/api/clients/:name/results", (req, res) => {
   if (!db.available()) return res.json({ available: false });
   const r = db.clientResults(req.user.user, req.params.name);

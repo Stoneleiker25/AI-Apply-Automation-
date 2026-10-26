@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import OpenAI from "openai";
 import fs from "fs";
 import path from "path";
+import zlib from "zlib";
 import { config } from "dotenv";
 import TwoCaptcha from "@2captcha/captcha-solver";
 import { logMemory, resetPeakRss } from "./memlog.js";
@@ -651,7 +652,8 @@ export const __testables = {
   requiredAgeFrom, applicantAgeLowerBound, isCountryCodeLabel, pickCountryCodeIndex, preferredPhoneCountry,
   handleResumeDetailsPage, clickSolePrimaryButton, submitScreenPresent,
   removeIncompleteResumeItems, classifyTextarea, fillLeftoverTextareas,
-  availabilityTerms, availabilityChoice, availabilityWants, esc, customAnswerFor,
+  availabilityTerms, availabilityChoice, availabilityWants, esc, customAnswerFor, resumeEvidences,
+  extractPdfLinks, contactDetails, __setResumeLinks: l => { _resumeLinks = Array.isArray(l) ? l : []; },
   // getter: these consts are declared later in the module, so reading them
   // eagerly here would hit the temporal dead zone at import time.
   get AI_LIMITS(){ return { AI_MAX_TRIES, AI_MAX_FAILURES }; },
@@ -858,6 +860,18 @@ ${TRUTH_RULES}
     });
     return (r.choices[0].message.content || "").trim();
   }, opts.log);
+  // A refusal is not an answer. Asked for a phone number, email or link it
+  // could not see, the model wrote things like "I am unable to provide my
+  // phone number" - which then went into the application. Return nothing
+  // instead, so the box is handled like any other unanswerable one.
+  if (out && out.length < 260 &&
+      /^\s*(i('m| am)? (do not|don't|cannot|can't|could not|couldn't|unable|am unable|not able|am not able|have no|don't have)|unfortunately|sorry|n\/a\b|not (available|provided|applicable))/i.test(out) &&
+      /\b(provide|share|give|disclose|access to|link|url|phone|number|email|address|profile|information)\b/i.test(out) &&
+      // "I don't have experience with X, but I have used Y" is an honest answer.
+      !/\b(but|however|experience)\b/i.test(out)) {
+    console.log('[aiFreeText] refusal discarded for: "' + String(question).slice(0, 70) + '"');
+    return "";
+  }
   if (out) console.log('[aiFreeText] Q: "' + String(question).slice(0, 70) + '" -> ' + out.slice(0, 90));
   return out || "";
 }
@@ -2156,6 +2170,116 @@ function customAnswerFor(question, pr){
   return best;
 }
 
+// ---- "Which of the following have you worked with?" ---------------------
+// A list of technologies or practices, answered from the resume and the
+// Dashboard's skill lists: an option is ticked only when the resume actually
+// mentions it. Every significant word in the option has to be evidenced, so
+// "Data warehousing concepts" needs warehousing, not just "data".
+const RESUME_LIST_Q_RE = /\b(worked with|work(ed)? on|have you used|used any|experience (with|in|using)|familiar(ity)? with|proficien\w*|exposure to|knowledge of|hands-on)\b/i;
+const NONE_OPT_RE = /\b(none of (the|these)( above)?|not applicable|no experience)\b|^\s*none\s*$|\bn\/a\b/i;
+const GENERIC_OPT_WORDS = new Set(["data", "concept", "concepts", "process", "processes", "system", "systems", "tool", "tools",
+  "experience", "knowledge", "basic", "basics", "advanced", "understanding", "working", "using", "with", "and", "the", "of",
+  "for", "in", "on", "a", "an", "or", "use", "general", "skills", "skill", "related", "technologies", "technology",
+  "platform", "platforms", "solution", "solutions", "work", "methods", "techniques", "practices", "principles", "fundamentals"]);
+// Evidence a resume can carry without the option's own words.
+const OPT_SYNONYMS = {
+  etl: ["extract transform load", "extract, transform", "elt"],
+  warehous: ["snowflake", "redshift", "bigquery", "synapse", "data warehouse"],
+  pipelin: ["airflow", "dbt", "data flow"],
+  visualiz: ["tableau", "power bi", "looker", "qlik"],
+  dashboard: ["tableau", "power bi", "looker"]
+};
+function resumeEvidences(option, pr){
+  const hay = " " + [_rt, (pr || {}).skills, (pr || {}).software, (pr || {}).licenses, (pr || {}).certifications]
+    .filter(Boolean).join(" ").toLowerCase().replace(/[^a-z0-9+#.]+/g, " ") + " ";
+  const words = String(option || "").toLowerCase().replace(/\([^)]*\)/g, " ")
+    .split(/[^a-z0-9+#.]+/).filter(w => w && !GENERIC_OPT_WORDS.has(w));
+  if (!words.length) return false;
+  const reEsc = x => x.replace(/[.*+?^$()|[\]{}\\#]/g, m => "\\" + m);
+  return words.every(w => {
+    const st = w.replace(/(ings|ing|ies|es|s|ed)$/, "");
+    // The stem plus an ordinary ending - "excel" must not match "excellent".
+    if (st.length >= 3 && new RegExp("\\b" + reEsc(st) + "(e|s|es|ed|er|ers|ing|ings|ies)?\\b").test(hay)) return true;
+    if (hay.includes(" " + w + " ")) return true;                    // short terms: sql, etl, r, c#
+    const syn = OPT_SYNONYMS[st] || OPT_SYNONYMS[w];
+    return !!(syn && syn.some(x => hay.includes(x)));
+  });
+}
+
+// ---- Contact details: the Dashboard first, then the resume ---------------
+// A client whose Dashboard Phone / Email / LinkedIn were blank had those
+// fields skipped - or answered by the AI with a refusal - although the resume
+// carries every one of them. Most resumes keep LinkedIn / GitHub / portfolio as
+// HYPERLINKS behind a word ("LinkedIn"), so the visible text has no URL; the
+// link targets are read out of the PDF itself.
+let _resumeLinks = [];
+
+// Every hyperlink target in a PDF, including those inside compressed streams.
+function extractPdfLinks(file){
+  const found = new Set();
+  try {
+    const buf = fs.readFileSync(file);
+    const scan = t => { for (const m of t.matchAll(/\/URI\s*\(([^)]{4,300})\)/g)) found.add(m[1].trim()); };
+    const str = buf.toString("latin1");
+    scan(str);
+    let i = 0;
+    while ((i = str.indexOf("stream", i)) >= 0) {
+      let a = i + 6;
+      if (str[a] === "\r") a++;
+      if (str[a] === "\n") a++;
+      const e = str.indexOf("endstream", a);
+      if (e < 0) break;
+      try { scan(zlib.inflateSync(buf.subarray(a, e)).toString("latin1")); } catch {}
+      i = e + 9;
+    }
+  } catch {}
+  return [...found];
+}
+
+// What a value has to look like to be used: "DSF" is not a LinkedIn link.
+const URLISH_RE = /^(https?:\/\/)?(www\.)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i;
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
+const PHONE_RE = /(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/;
+const BIG_PLATFORMS_RE = /(linkedin|github|google|facebook|twitter|x\.com|instagram|youtube|indeed|mailto:)/i;
+
+// What the resume alone says - for the Dashboard's "Check against resume".
+export function contactFromResume(text, links){
+  const saveRt = _rt, saveLinks = _resumeLinks;
+  try { _rt = String(text || ""); _resumeLinks = Array.isArray(links) ? links : [];
+        const c = contactDetails({}); delete c.fromDashboard; return c; }
+  finally { _rt = saveRt; _resumeLinks = saveLinks; }
+}
+export { extractPdfLinks };
+
+function contactDetails(pr){
+  pr = pr || {};
+  const rt = String(_rt || "");
+  const links = (_resumeLinks || []).concat((rt.match(/https?:\/\/[^\s)]+|(?:www\.)?linkedin\.com\/[^\s)]+|github\.com\/[^\s)]+/gi) || []));
+  const firstLink = re => { const l = links.find(x => re.test(x)); return l ? l.replace(/\?.*$/, "") : ""; };
+  const valid = (v, re) => { v = String(v || "").trim(); return v && re.test(v) ? v : ""; };
+  const digits = v => String(v || "").replace(/\D/g, "");
+  const dashPhone = String(pr.phone || "").trim();
+  const resumePhone = (rt.match(PHONE_RE) || [])[0] || "";
+  const resumeEmail = ((rt.match(EMAIL_RE) || [])[0]) || ((links.find(x => /^mailto:/i.test(x)) || "").replace(/^mailto:/i, ""));
+  const personal = links.find(x => /^https?:\/\//i.test(x) && !BIG_PLATFORMS_RE.test(x)) || "";
+  const out = {
+    phone:     digits(dashPhone).length >= 10 ? dashPhone : resumePhone,
+    email:     valid(pr.email, EMAIL_RE) || resumeEmail,
+    linkedin:  valid(pr.linkedin || pr.linkedinUrl || pr.linkedin_url || pr.linkedinProfile, /linkedin\.com\//i) || firstLink(/linkedin\.com\//i),
+    github:    valid(pr.github || pr.githubUrl || pr.github_url, /github\.com\//i) || firstLink(/github\.com\//i),
+    portfolio: valid(pr.portfolio || pr.portfolioUrl || pr.portfolio_url, URLISH_RE) || firstLink(/portfolio/i) || personal,
+    website:   valid(pr.website || pr.url || pr.websiteUrl || pr.website_url, URLISH_RE) || personal
+  };
+  // Which ones came from the Dashboard - those may overwrite a pre-filled box;
+  // resume values only ever fill an EMPTY one.
+  out.fromDashboard = {
+    phone: digits(dashPhone).length >= 10, email: !!valid(pr.email, EMAIL_RE),
+    linkedin: !!valid(pr.linkedin || pr.linkedinUrl, /linkedin\.com\//i), github: !!valid(pr.github || pr.githubUrl, /github\.com\//i),
+    portfolio: !!valid(pr.portfolio || pr.portfolioUrl, URLISH_RE), website: !!valid(pr.website || pr.url, URLISH_RE)
+  };
+  return out;
+}
+
 function multiSelectProfileList(label, pr){
   const q = String(label || "").toLowerCase();
   const read = f => String((pr || {})[f] || "").split(/[,;\n|]/).map(s => s.trim()).filter(Boolean);
@@ -2291,6 +2415,16 @@ async function fillMultiSelects(t, profile, log){
         } else if (String((profile && profile.availabilityAllDays) || "").toLowerCase() !== "no") {
           wanted = texts.filter(x => !/\b(none|not available|unavailable|no preference|other)\b|\bn\/a\b/i.test(x));
         }
+      }
+
+      // "Which of the following have you worked with? Select all that apply."
+      // Ticked from the resume. Left blank in a real run, which blocked
+      // Continue. When the resume supports none of them, "None of the above"
+      // is the truthful answer - better than an invented skill or a blank.
+      if (!wanted.length && RESUME_LIST_Q_RE.test(g.label)) {
+        const noneOpt = texts.find(x => NONE_OPT_RE.test(x));
+        wanted = texts.filter(x => !NONE_OPT_RE.test(x) && !/^\s*other\b/i.test(x) && resumeEvidences(x, profile));
+        if (!wanted.length && noneOpt) wanted = [noneOpt];
       }
 
       if (!wanted.length) {
@@ -4578,7 +4712,10 @@ async function fillForm(t, clientName, profile, log, opts) {
       // and "Certification Expiration" do not, so an optional one was dropped
       // here before any date rule could see it. The format mask counts too,
       // since a box labelled only "MM/DD/YYYY" is still a date box.
-      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience/.test(ctx)
+      // LinkedIn / GitHub / portfolio / website: optional boxes the engine has
+      // an answer for. They were dropped here, so even a LinkedIn link set on
+      // the Dashboard never reached an optional LinkedIn box.
+      const isKnown = /zip|postal|city|state|street|address|signature|date|salary|wage|compensation|year|experience|linkedin|github|portfolio|website/.test(ctx)
         || /expir|graduat|birth|\bdob\b|available|mm\s*\/\s*dd|dd\s*\/\s*mm|yyyy/.test(ctx);
       const hasValue = !!(inp.value && inp.value.trim());
       const req = inp.getAttribute("required") !== null || inp.getAttribute("aria-required") === "true";
@@ -4779,31 +4916,41 @@ async function fillForm(t, clientName, profile, log, opts) {
     else if (FIRST_NAME.test(ctx)) val = firstName;
     else if (LAST_NAME.test(ctx)) val = lastName;
     else if (FULL_NAME.test(ctx) || (ctx.includes("name") && !ctx.includes("company") && !ctx.includes("user"))) val = pName;
+    // Contact details: the Dashboard first, then the resume. A value from
+    // the resume only ever fills an EMPTY box, so something Indeed pre-filled
+    // from the account is never replaced by it. Nothing found: leave the box
+    // alone - never a refusal, never junk like "DSF".
     else if (ctx.includes("phone") || ctx.includes("mobile") || ctx.includes("telephone") || inp.type === "tel") {
-      if (!profile.phone) continue;
-      val = cleanPhone(profile.phone);
+      const cd = contactDetails(profile);
+      if (!cd.phone || (!cd.fromDashboard.phone && inp.current && inp.current.trim())) continue;
+      val = cleanPhone(cd.phone);
     }
     else if (ctx.includes("email") || inp.type === "email") {
-      if (!profile.email) continue;
-      val = profile.email.trim();
+      const cd = contactDetails(profile);
+      if (!cd.email || (!cd.fromDashboard.email && inp.current && inp.current.trim())) continue;
+      val = cd.email.trim();
     }
     else if (ctx.includes("linkedin") || ctx.includes("linked in")) {
-      if (!profile.linkedin && !profile.linkedinUrl) continue;
-      val = (profile.linkedin || profile.linkedinUrl || profile.linkedin_url || profile.linkedinProfile || "").trim();
+      const cd = contactDetails(profile);
+      if (!cd.linkedin || (!cd.fromDashboard.linkedin && inp.current && inp.current.trim())) continue;
+      val = cd.linkedin;
     }
     else if (ctx.includes("github") || ctx.includes("git hub")) {
-      if (!profile.github && !profile.githubUrl) continue;
-      val = (profile.github || profile.githubUrl || profile.github_url || "").trim();
+      const cd = contactDetails(profile);
+      if (!cd.github || (!cd.fromDashboard.github && inp.current && inp.current.trim())) continue;
+      val = cd.github;
     }
     else if (ctx.includes("portfolio") || ctx.includes("portfolio url") || ctx.includes("portfolio website") || ctx.includes("work samples")) {
-      if (!profile.portfolio && !profile.portfolioUrl && !profile.website) continue;
-      val = (profile.portfolio || profile.portfolioUrl || profile.website || "").trim();
+      const cd = contactDetails(profile);
+      if (!cd.portfolio || (!cd.fromDashboard.portfolio && inp.current && inp.current.trim())) continue;
+      val = cd.portfolio;
     }
     // Whole words: "hourly" contains "url", so every hourly-rate question was
     // routed here and left empty.
     else if (/\b(website|web site|personal site|url)\b/.test(ctx)) {
-      if (!profile.website && !profile.url) continue;
-      val = (profile.website || profile.url || "").trim();
+      const cd = contactDetails(profile);
+      if (!cd.website || (!cd.fromDashboard.website && inp.current && inp.current.trim())) continue;
+      val = cd.website;
     }
     else if (ctx.includes("notice") || ctx.includes("notice period") || ctx.includes("availability") || ctx.includes("start date")) {
       if (!profile.noticePeriod && !profile.availability) continue;
@@ -6049,6 +6196,12 @@ async function cleanup(mp){ try { for (const p of mp.context().pages()) if (p !=
 export async function runAutomation(cl, cfg, onLog){
   const log = m => { console.log(m); if (onLog) onLog(m); };
   _ai = new OpenAI({ apiKey: cfg.apiKey }); _rt = cl.resumeText || ""; _rp = cl.resumePath || null; _pr = cl.profile || {}; _cn = cl.name || "";
+  _resumeLinks = _rp ? extractPdfLinks(_rp) : [];
+  {
+    const cd = contactDetails(_pr), src = k => cd[k] ? (cd.fromDashboard[k] ? "Dashboard" : "resume") : "none";
+    log("Contact details: phone " + (cd.phone || "-") + " (" + src("phone") + "), email " + (cd.email || "-") + " (" + src("email") +
+        "), LinkedIn " + (cd.linkedin || "-") + " (" + src("linkedin") + ")");
+  }
   _control = cfg.control || NOOP_CONTROL;
   if (!_pr.location) _pr.location = cl.location || "";
   cl.profile = _pr;
