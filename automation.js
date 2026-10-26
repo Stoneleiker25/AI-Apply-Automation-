@@ -225,29 +225,44 @@ async function humanMouseTo(pageObj, x, y){
   } catch {}
 }
 
-// Human-ish scrolling: variable wheel deltas with the occasional pause and a
-// small correction, instead of three identical jumps. The END STATE is
-// unchanged - the page still finishes scrolled to the bottom, which is what
-// button detection depends on.
+// One smooth scroll to the bottom, and nothing at all when the page is
+// already there. It used to make three to five jittery wheel passes with random
+// pauses on EVERY call - and one application page calls it five or six times
+// (each fill pass, before Submit, inside every button search) - which is the
+// "struggling, scrolling down five or six times" seen on every Indeed and
+// SimplyHired page. The end state is unchanged: the page finishes at the
+// bottom, which is what button detection depends on. The old End key press is
+// gone too: with a native <select> focused, End picks its LAST option.
 async function scrollAll(t){
+  let left = 0;
   try {
-    const pageObj = t.mouse ? t : (typeof t.page === "function" ? t.page() : null);
-    if (pageObj && pageObj.mouse) {
-      const passes = 3 + Math.floor(Math.random() * 3);
-      for (let i = 0; i < passes; i++) {
-        await pageObj.mouse.wheel(0, 320 + Math.floor(Math.random() * 380));
-        await t.waitForTimeout(60 + Math.floor(Math.random() * 130));
-        if (Math.random() < 0.25) await t.waitForTimeout(140 + Math.floor(Math.random() * 220)); // read pause
-        if (Math.random() < 0.18) {                                                              // small correction
-          await pageObj.mouse.wheel(0, -(60 + Math.floor(Math.random() * 110)));
-          await t.waitForTimeout(70 + Math.floor(Math.random() * 90));
-        }
-      }
-    }
+    left = await t.evaluate(() => {
+      const se = document.scrollingElement || document.documentElement;
+      return Math.max(0, se.scrollHeight - (window.scrollY + window.innerHeight));
+    });
   } catch {}
-  // Guarantee the bottom is reached regardless of wheel support / virtual lists.
-  try { await t.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await t.waitForTimeout(60); } catch {}
-  try { await t.keyboard.press("End"); } catch {}
+  if (left > 4) {
+    try {
+      const pageObj = t.mouse ? t : (typeof t.page === "function" ? t.page() : null);
+      if (pageObj && pageObj.mouse) {
+        await pageObj.mouse.wheel(0, Math.min(left + 200, 8000));   // one real wheel motion
+        await t.waitForTimeout(160);
+      }
+    } catch {}
+  }
+  // Guarantee the bottom, including a page that scrolls an inner panel instead
+  // of the window. Lists, text boxes and selects are left where they are.
+  try {
+    await t.evaluate(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+      for (const el of document.querySelectorAll("main, [role=main], form, div, section")) {
+        if (el.clientHeight < 200 || el.scrollHeight <= el.clientHeight + 20) continue;
+        if (el.closest('[role=listbox], [role=dialog] [role=listbox], select, textarea')) continue;
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === "auto" || oy === "scroll") el.scrollTop = el.scrollHeight;
+      }
+    });
+  } catch {}
 }
 
 const NAV_SEL = 'header,nav,footer,[role="navigation"],[role="banner"],[role="contentinfo"],#gnav,#gnav-main-container,[data-gnav-element-name],[id^="gnav"],[class*="gnav"]';
@@ -635,6 +650,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -4423,22 +4439,17 @@ function pickOptionIndex(label, texts, profile){
   // generic "first real option" fallback below could pick exactly that.
   if (JOB_SOURCE_Q_RE.test(lt)) return pickJobSourceIndex(t);
 
-  if (lt.includes("country")) i = find(/united states|usa|u\.s\.|^us$/i);
-
-  if (i < 0 && lt.includes("state")) {
-    const prefer = ((profile.location || "").split(",")[1] || profile.state || "").trim();
-    if (prefer) {
-      // A profile stores "TX" but a combobox lists "Texas", and "texas" does
-      // not contain "tx" - so match the abbreviation against the full name too.
-      // Native <select> got away with this by matching option.value; custom
-      // comboboxes have no values, only text.
-      const pl = prefer.toLowerCase();
-      const full = (US_STATES[prefer.toUpperCase()] || "").toLowerCase();
-      for (let k = 0; k < t.length; k++) {
-        if (!real(k)) continue;
-        const ot = t[k].toLowerCase();
-        if (ot === pl || (full && ot === full) || (full && ot.includes(full)) || (pl.length > 3 && ot.includes(pl))) { i = k; break; }
-      }
+  // Country / State: matched by meaning, exactly as the native <select> loop
+  // in fillForm does. A plain Country or State field with no matching option
+  // is left alone rather than set to the first entry on the list.
+  {
+    const geoLt = lt.replace(/united states( of america)?/g, " ");
+    const kind = /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
+    if (kind) {
+      const want = desiredDropdownValue(kind, profile || {});
+      i = want ? pickDropdownOption(t, want) : -1;
+      const questionLike = /\?|\b(are|do|will|have|can|would|is)\s+(you|your)\b/.test(lt);
+      if (i < 0 && (!questionLike || t.length > 8)) return -1;
     }
   }
   if (i < 0 && (lt.includes("authorized") || lt.includes("work authorization") || lt.includes("eligible to work")))
@@ -4462,7 +4473,10 @@ async function fillForm(t, clientName, profile, log, opts) {
   const onlyNew = !!(opts && opts.onlyNew);
   const pName = properName(clientName);
 
-  await scrollAll(t); await t.waitForTimeout(500); await scrollAll(t);
+  // Scroll once so lazily rendered fields exist; the second call only moves
+  // if that revealed more page. A rescan pass (onlyNew) fills fields that just
+  // appeared next to the ones already filled - no scrolling needed.
+  if (!onlyNew) { await scrollAll(t); await t.waitForTimeout(200); await scrollAll(t); }
 
   const isResumePage = await t.evaluate(() => {
     const text = document.body.textContent.toLowerCase();
@@ -5308,8 +5322,25 @@ async function fillForm(t, clientName, profile, log, opts) {
       }
     }
 
-    if (!countryCode && lt.includes("country")) {
-      targetVal = opts.find(o => /united states|usa|u\.s\.|us\b/i.test(o.t))?.v;
+    // Country and State / Province lists, matched by MEANING with the scorer
+    // the searchable dropdowns use. The old country rule matched /us\b/ -
+    // "Belarus" ends in "us" and sorts before United States, so an applicant in
+    // Austin, TX was sent as living in Belarus. The old state rule compared the
+    // untrimmed " TX" and fell back to the first state on the list. A plain
+    // Country / State field with no match is now left alone, never guessed.
+    // "United States" inside a question ("authorized to work in the United
+    // States?") does not make it a state question.
+    const geoLt = lt.replace(/united states( of america)?/g, " ");
+    const geoKind = countryCode ? "" : /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
+    let geoField = false;
+    if (geoKind) {
+      const want = desiredDropdownValue(geoKind, profile || {});
+      const k = want ? pickDropdownOption(opts.map(o => o.t), want) : -1;
+      if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+      const questionLike = /\?|\b(are|do|will|have|can|would|is)\s+(you|your)\b/.test(lt);
+      geoField = !questionLike || opts.length > 8;
+      if (k < 0 && geoField) logValidationFailure(log, profile.company || '', 'Form fill',
+        'No ' + geoKind + ' option matched the applicant - left unset rather than guessed', dd.label || ('select#' + dd.idx));
     }
 
     // Job source: prefer Indeed, then LinkedIn, then a neutral web/board
@@ -5321,12 +5352,6 @@ async function fillForm(t, clientName, profile, log, opts) {
       else logValidationFailure(log, profile.company || '', 'Form fill',
         'Job-source list offered only referral options - left unset rather than claiming a referral',
         dd.label || ('select#' + dd.idx));
-    }
-
-    if (!targetVal && lt.includes("state")) {
-      const prefer = (profile.location || "").split(",")[1] || profile.state || "";
-      if (prefer) targetVal = opts.find(o => o.t.toLowerCase().includes(prefer.toLowerCase()) || o.v === prefer)?.v;
-      if (!targetVal) targetVal = opts.find(o => /select/i.test(o.t) === false && o.v)?.v;
     }
 
     if (!targetVal && (lt.includes("authorized") || lt.includes("work authorization") || lt.includes("eligible to work"))) {
@@ -5348,7 +5373,7 @@ async function fillForm(t, clientName, profile, log, opts) {
     // Last resort so a required dropdown is not left empty - but never for a
     // country code, where "the first option that isn't the placeholder" is a
     // meaningless answer rather than a harmless one.
-    if (!targetVal && !countryCode && !jobSource) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    if (!targetVal && !countryCode && !jobSource && !geoField) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
@@ -5497,7 +5522,13 @@ async function getSH(p, st, loc, mx, log){
     await p.goto("https://www.simplyhired.com/", { timeout: T, waitUntil: "domcontentloaded" });
     await p.waitForTimeout(1200);
   } catch {}
-  for (let pg = 1; pg <= Math.ceil(mx / 15) + 1 && all.length < mx; pg++) {
+  // Keep paging until there are enough QUICK APPLY postings, not just enough
+  // postings. Most of a results page is "Apply Now" jobs that send the
+  // applicant to the employer's own site, which this engine cannot complete -
+  // one 20-job run spent 11 of its 18 slots on them.
+  const maxPages = Math.min(10, Math.ceil(mx / 5) + 2);
+  let qaTotal = 0;
+  for (let pg = 1; pg <= maxPages && qaTotal < mx; pg++) {
     try {
       await p.goto("https://www.simplyhired.com/search?q=" + q + "&l=" + l + "&pn=" + pg, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
       // Read whole cards, not just links: the old primary selector
@@ -5516,7 +5547,8 @@ async function getSH(p, st, loc, mx, log){
               title: (a.innerText || "").trim(),
               company: ((c.querySelector('[data-testid="companyName"]') || {}).innerText || "").trim(),
               url: href.startsWith("http") ? href : "https://www.simplyhired.com" + href,
-              quickApply: !!c.querySelector('[data-testid="searchSerpJobQuickApply"]') || /\bQuick Apply\b/.test(txt)
+              quickApply: !!c.querySelector('[data-testid="searchSerpJobQuickApply"]') || /\bQuick Apply\b/.test(txt),
+              badgeKnown: true      // this card markup shows the badge when there is one
             };
           }).filter(j => j && j.title.length > 3));
           if (r.length) return r;
@@ -5531,7 +5563,7 @@ async function getSH(p, st, loc, mx, log){
         }
         return [];
       })();
-      if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply) qa++; } log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
+      if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply) qa++; } qaTotal += qa; log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
     } catch { break; }
   }
   return all;
@@ -6116,6 +6148,50 @@ async function hasApplicationControls(obj){
   } catch { return false; }
 }
 
+// What the page shows right now, so a wait after Continue can end the moment
+// the next page appears instead of sleeping a flat three seconds.
+async function pageSignature(t){
+  try {
+    return await t.evaluate(() => {
+      const m = document.querySelector('main, [role="main"]') || document.body;
+      return location.href + "|" + document.querySelectorAll("input,select,textarea").length + "|" +
+             ((m && m.innerText) || "").replace(/\s+/g, " ").slice(0, 600);
+    });
+  } catch { return ""; }
+}
+
+// Returns true as soon as the page changed (or the surface went away), false
+// after maxMs with nothing new - e.g. a validation error kept it in place.
+async function waitForAdvance(t, beforeSig, maxMs){
+  const deadline = Date.now() + (maxMs || 3000);
+  while (Date.now() < deadline) {
+    try { await t.waitForTimeout(150); } catch { return true; }
+    const now = await pageSignature(t);
+    if (!now || (beforeSig && now !== beforeSig)) {
+      try { await t.waitForTimeout(450); } catch {}      // let the new page settle
+      return true;
+    }
+  }
+  return false;
+}
+
+// SmartApply's "You've already applied to this job" page. The Indeed account
+// applied to this posting before - often through the other board, since
+// SimplyHired's Quick Apply uses the same Indeed account. There is nothing to
+// fill and no Continue button, so the engine used to wait out the surface
+// check and report it as leaving the flow.
+const ALREADY_APPLIED_RE = /\byou(?:'|’)?ve already applied\b|\byou have already applied\b|\balready applied (?:to|for) this (?:job|position|role)\b/i;
+async function alreadyAppliedPage(o){
+  if (!o) return false;
+  try {
+    const txt = await o.evaluate(() => {
+      const m = document.querySelector('main, [role="main"]') || document.body;
+      return ((m && m.innerText) || "").slice(0, 3000);
+    });
+    return ALREADY_APPLIED_RE.test(txt);
+  } catch { return false; }
+}
+
 async function isApplicationSurface(obj){
   return isApplyUrl(urlOfSurface(obj)) && await hasApplicationControls(obj);
 }
@@ -6359,6 +6435,14 @@ export async function runAutomation(cl, cfg, onLog){
       // postings in the list rather than on whatever happened to come first in
       // page order. Array.prototype.sort is stable, so within each group the
       // original ordering is untouched.
+      // A SimplyHired posting without Quick Apply opens the employer's own
+      // site: every one is skipped as "External application" after costing a
+      // slot. Leave them out up front (only when the card's badge was readable).
+      {
+        const before = jobs.length;
+        jobs = jobs.filter(j => !(j.source === "SH" && j.badgeKnown && !j.quickApply));
+        if (jobs.length < before) log("  Leaving out " + (before - jobs.length) + " SimplyHired posting(s) without Quick Apply (they apply on the company's own site).");
+      }
       const appliable = j => (j.easyApply || j.quickApply) ? 0 : 1;
       jobs.sort((a, b) => appliable(a) - appliable(b));
       const badged = jobs.filter(j => !appliable(j)).length;
@@ -6600,6 +6684,22 @@ async function apply(mp, job, cl, log){
       // Indeed can render the Apply control as a "loading" stub that accepts a
       // click before the flow exists. Later steps only need to cover a normal
       // page transition.
+      // "You've already applied to this job": press Return to job search and
+      // move on. Recorded as already_applied, so it is never tried again.
+      {
+        let doneHere = null;
+        for (const o of [wt, at, mp]) {
+          if (o && isApplyUrl(urlOfSurface(o)) && await alreadyAppliedPage(o)) { doneHere = o; break; }
+        }
+        if (doneHere) {
+          log("  = Already applied to this job (same Indeed account) - returning to job search");
+          await btn(doneHere, ["Return to job search"]).catch(() => {});
+          r.status = "already_applied";
+          r.reason = "ALREADY_APPLIED";
+          break;
+        }
+      }
+
       const re = await resolveApplySurface(mp, at, wt, step === 0 ? 25000 : 8000);
       if (re.changed) {
         at = re.at; wt = re.wt;
@@ -6894,11 +6994,14 @@ async function apply(mp, job, cl, log){
         break;
       }
 
+      // What the page looked like before the click, so the wait after it ends
+      // the moment the next page shows - it used to sleep 3 seconds per page.
+      const beforeSig = await pageSignature(wt);
       const rev = await btn(wt, ["Review your application", "Review details", "Review", "Continue to review", "Preview"], { fallbackPrimary: true });
       if (rev) {
         log("  -> " + rev);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
-        await wt.waitForTimeout(1500);
+        await waitForAdvance(wt, beforeSig, 3000);
         const afterUrl = wt.url ? (wt.url() || "") : "";
         if (beforeUrl === afterUrl) {
           const errs = await detectValidationErrorsOnPage(wt);
@@ -6906,7 +7009,6 @@ async function apply(mp, job, cl, log){
             logValidationFailure(log, r.company || job.company || '', 'Review', 'Navigation did not advance after Review click', errs.map(e=>e.snippet).join(' | '));
           }
         }
-        await wt.waitForTimeout(1500);
         continue;
       }
 
@@ -6914,7 +7016,7 @@ async function apply(mp, job, cl, log){
       if (cont) {
         log("  -> " + cont);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
-        await wt.waitForTimeout(1500);
+        await waitForAdvance(wt, beforeSig, 3000);
         const afterUrl = wt.url ? (wt.url() || "") : "";
         if (beforeUrl === afterUrl) {
           const errs = await detectValidationErrorsOnPage(wt);
@@ -6922,7 +7024,6 @@ async function apply(mp, job, cl, log){
             logValidationFailure(log, r.company || job.company || '', 'Continue', 'Navigation did not advance after Continue click', errs.map(e=>e.snippet).join(' | '));
           }
         }
-        await wt.waitForTimeout(1500);
         continue;
       }
 

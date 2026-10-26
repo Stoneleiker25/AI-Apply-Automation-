@@ -160,8 +160,11 @@ function ingestLog(S, m) {
     if (S.jobProgress) S.recentSubmitted = [S.jobProgress.title, ...S.recentSubmitted].slice(0, 5);
   } else if (m.trim().startsWith("! Stuck")) {
     S.stuckCount++;
-  } else if (m.startsWith("  x ")) {
-    S.skippedCount++;
+  } else if (m.startsWith("  x ") || m.startsWith("  = Already applied")) {
+    // Once per JOB: a skipped job logs its reason on two or three "x" lines,
+    // so 11 skipped jobs used to show as 25.
+    const k = S.jobProgress ? S.jobProgress.current : null;
+    if (k == null || S.skippedJob !== k) { S.skippedCount++; S.skippedJob = k; }
   }
   timelineTap(S, m);
 }
@@ -213,6 +216,7 @@ function resetRunState(S, name) {
   S.submittedCount = 0;
   S.stuckCount = 0;
   S.skippedCount = 0;
+  S.skippedJob = null;
   S.recentSubmitted = [];
   S.logs = [];
   S.timeline = [{ t: Date.now(), event: "Run started (" + name + ")" }];
@@ -1873,7 +1877,7 @@ are you a veteran | No"></textarea>
     function showResults(r) {
       document.getElementById('resSubmitted').textContent = r.filter(x => x.status === 'submitted').length;
       document.getElementById('resStuck').textContent = r.filter(x => x.status === 'stuck_in_form' || x.status === 'incomplete').length;
-      document.getElementById('resSkipped').textContent = r.filter(x => x.status === 'no_apply_button' || x.status === 'error' || x.status === 'not_easy_apply' || x.status === 'captcha' || x.status === 'left_apply_flow').length;
+      document.getElementById('resSkipped').textContent = r.filter(x => x.status === 'no_apply_button' || x.status === 'error' || x.status === 'not_easy_apply' || x.status === 'captcha' || x.status === 'left_apply_flow' || x.status === 'already_applied').length;
       document.getElementById('resultsGrid').style.display = 'grid';
     }
 
@@ -2026,7 +2030,8 @@ are you a veteran | No"></textarea>
     const RESULT_KIND = {
       submitted: 'sent', reached_submit_dryrun: 'sent',
       validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
-      not_easy_apply: 'skipped', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped'
+      not_easy_apply: 'skipped', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
+      already_applied: 'skipped'
     };
     const KIND_LOOK = {
       sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },
