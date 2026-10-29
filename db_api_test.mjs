@@ -71,7 +71,10 @@ try {
 
   const hist = await get("/api/history");
   check("history now comes from the store, not files", hist.body.source === "db", hist.body.source);
-  check("history shows the run with its counts", hist.body.runs?.[0]?.total === 3 && hist.body.runs?.[0]?.submitted === 1, hist.body.runs?.[0]);
+  // The company-site posting (not_easy_apply) was passed over, not applied
+  // to: it is reported on its own and kept out of the total.
+  check("history shows the run with its counts", hist.body.runs?.[0]?.total === 2 && hist.body.runs?.[0]?.submitted === 1, hist.body.runs?.[0]);
+  check("history reports the company-site posting separately", hist.body.runs?.[0]?.companySite === 1, hist.body.runs?.[0]?.companySite);
 
   const ev = await get("/api/applications/" + bad.id + "/events");
   check("events route answers for an owned application", ev.code === 200, ev.code);

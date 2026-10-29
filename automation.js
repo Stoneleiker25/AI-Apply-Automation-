@@ -5455,9 +5455,14 @@ async function getIndeed(p, st, loc, mx, log){
   const all = [], seen = new Set(); if (!(await doSearch(p, st, loc, log))) return all;
   const p1 = await scrape(p); for (const j of p1) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); }
   log("  p1: +" + p1.length + " (" + all.length + ", " + p1.filter(j => j.easyApply).length + " Easily apply)"); const base = p.url();
-  for (let pg = 1; all.length < mx; pg++) {
+  // Keep paging until there are enough "Easily apply" postings, not just
+  // enough postings: company-site postings no longer use a run's slots, so
+  // they cannot be what fills the list either.
+  const maxPages = Math.min(10, Math.ceil(mx / 5) + 2);
+  let eaTotal = all.filter(j => j.easyApply).length;
+  for (let pg = 1; pg < maxPages && eaTotal < mx; pg++) {
     let u = base; if (u.includes("start=")) u = u.replace(/start=\d+/, "start=" + (pg * 10)); else u += "&start=" + (pg * 10);
-    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url) && all.length < mx) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply) ea++; } log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
+    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply) ea++; } eaTotal += ea; log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
   }
   return all;
 }
@@ -5601,7 +5606,7 @@ async function openSimplyHiredApply(mp, log){
 
   const label = (((await el.innerText().catch(() => "")) || "")).trim();
   if (!/quick apply/i.test(label)) {
-    log('  x External application ("' + label + '") - skipping like a company-site job');
+    log('  ~ Company site ("' + label + '") - passed over, not counted');
     return { ok: false, status: "not_easy_apply", reason: "External application: " + label };
   }
 
@@ -5630,7 +5635,7 @@ async function openSimplyHiredApply(mp, log){
     let u = popup.url();
     for (let i = 0; i < 10 && u === "about:blank"; i++) { await new Promise(r => setTimeout(r, 400)); u = popup.url(); }
     const h = hostOf(u);
-    log("  x Opened an external ATS/career site (" + h + ") - skipping" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
+    log("  ~ Company site: opened " + h + " - passed over, not counted" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
     await popup.close().catch(() => {});
     return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
   }
@@ -5647,7 +5652,7 @@ async function openSimplyHiredApply(mp, log){
       return { ok: false, status: "login_required", reason: "Indeed sign-in required before Quick Apply" };
     if (u !== before && !/(^|\.)simplyhired\.com/.test(hostOf(u))) {
       const h = hostOf(u);
-      log("  x Redirected to an external ATS/career site (" + h + ") - skipping" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
+      log("  ~ Company site: redirected to " + h + " - passed over, not counted" + (ATS_HOSTS.test(h) ? " [known ATS]" : ""));
       return { ok: false, status: "not_easy_apply", reason: "External ATS: " + h };
     }
     if (Date.now() >= deadline) {
@@ -6448,20 +6453,28 @@ export async function runAutomation(cl, cfg, onLog){
       const badged = jobs.filter(j => !appliable(j)).length;
       log("  " + badged + " of " + jobs.length + " postings carry an Easy Apply / Quick Apply badge - applying to those first.");
 
-      jobs = jobs.slice(0, mx);
+      // The run's budget is mx REAL attempts. A posting that turns out to be a
+      // company-site application ("Apply Now" / "Apply on company site") is not
+      // the engine's to complete and not its failure: it is passed over without
+      // using a slot or counting as skipped, and the next posting takes its
+      // place. Up to mx reserves are kept for that, so a list of mostly
+      // company-site postings cannot run on indefinitely.
+      jobs = jobs.slice(0, mx * 2);
       if (!jobs.length) {
         log("No jobs found.");
         return res;
       }
-      log("Got " + jobs.length + " jobs - GO!");
+      const goal = Math.min(mx, jobs.length);
+      log("Got " + goal + " jobs - GO!" + (jobs.length > goal ? " (" + (jobs.length - goal) + " more in reserve to replace company-site postings)" : ""));
 
-      for (let i = 0; i < jobs.length; i++) {
+      let counted = 0, passedOver = 0;
+      for (let i = 0; i < jobs.length && counted < goal; i++) {
         await _control.pauseGate(log);
         if (browserDead) {
           try { await relaunchBrowser(); }
           catch (e) { log("x Browser relaunch failed: " + e.message + " - ending run."); break; }
         }
-        log(""); log("[" + (i + 1) + "/" + jobs.length + "] " + jobs[i].title);
+        log(""); log("[" + (counted + 1) + "/" + goal + "] " + jobs[i].title);
         const _t0 = Date.now();
         const _r = await apply(pg, jobs[i], cl, log);
         _r.durationMs = Date.now() - _t0;      // how long this application took
@@ -6470,9 +6483,14 @@ export async function runAutomation(cl, cfg, onLog){
         // that is interrupted must not lose everything it already did.
         if (_onResult) await _onResult(_r).catch(() => {});
         await cleanup(pg);
+        const companySite = _r.status === "not_easy_apply";
+        if (companySite) passedOver++; else counted++;
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
-        if (i < jobs.length - 1) {
-          const d = _speed.jobMin + Math.floor(Math.random() * (_speed.jobMax - _speed.jobMin));
+        if (counted < goal && i < jobs.length - 1) {
+          // A passed-over posting only needs a short pause, not the full gap
+          // between two applications.
+          const d = companySite ? 1500 + Math.floor(Math.random() * 1500)
+                                : _speed.jobMin + Math.floor(Math.random() * (_speed.jobMax - _speed.jobMin));
           log("  ...waiting " + (d / 1000).toFixed(1) + "s");
           // Sleep in 1s slices with no Playwright calls, so Take Control /
           // Stop engage within ~1s instead of after the full gap.
@@ -6483,6 +6501,7 @@ export async function runAutomation(cl, cfg, onLog){
           }
         }
       }
+      if (passedOver) log("  Company-site postings passed over (not counted): " + passedOver);
     } catch (e) { log("Error: " + e.message); }
 
     return res;
@@ -6605,7 +6624,7 @@ async function apply(mp, job, cl, log){
     const co = await getCo(mp); r.company = co; log("  at " + co);
 
     const isSH = (job.source || "") === "SH";
-    if (!isSH && !(await isEasy(mp))) { r.status = "not_easy_apply"; log("  x Not Easy Apply"); return r; }
+    if (!isSH && !(await isEasy(mp))) { r.status = "not_easy_apply"; log("  ~ Company site (not Easy Apply) - passed over, not counted"); return r; }
 
     // Capture this posting once, for answer context only (no flow change).
     _jobCtx = buildJobContext(await captureJobDescription(mp), job.title, co);
@@ -6646,7 +6665,9 @@ async function apply(mp, job, cl, log){
           log("  x Sign-in not completed - skipping this job.");
         }
       }
-      if (!sh.ok) { r.status = sh.status; log("  x " + sh.reason); return r; }
+      // A company-site posting already said so above; anything else is a
+      // real skip and is reported as one.
+      if (!sh.ok) { r.status = sh.status; if (sh.status !== "not_easy_apply") log("  x " + sh.reason); return r; }
       _indeedSessionOk = true; // reaching SmartApply proves the session is live
       log("  + Handing off to the Indeed Easy Apply engine (" + hostOf(sh.url) + ")");
     } else {

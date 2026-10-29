@@ -160,10 +160,16 @@ function ingestLog(S, m) {
     if (S.jobProgress) S.recentSubmitted = [S.jobProgress.title, ...S.recentSubmitted].slice(0, 5);
   } else if (m.trim().startsWith("! Stuck")) {
     S.stuckCount++;
+  } else if (m.startsWith("  ~ Company site")) {
+    // A company-site posting the run passed over: not the engine's to
+    // complete, so neither skipped nor failed - counted on its own.
+    const k = S.jobProgress ? S.jobProgress.current + "|" + S.jobProgress.title : null;
+    if (k == null || S.externalJob !== k) { S.externalCount++; S.externalJob = k; }
   } else if (m.startsWith("  x ") || m.startsWith("  = Already applied")) {
     // Once per JOB: a skipped job logs its reason on two or three "x" lines,
-    // so 11 skipped jobs used to show as 25.
-    const k = S.jobProgress ? S.jobProgress.current : null;
+    // so 11 skipped jobs used to show as 25. Keyed on the title too, because a
+    // passed-over company-site posting hands its number to the next posting.
+    const k = S.jobProgress ? S.jobProgress.current + "|" + S.jobProgress.title : null;
     if (k == null || S.skippedJob !== k) { S.skippedCount++; S.skippedJob = k; }
   }
   timelineTap(S, m);
@@ -188,6 +194,7 @@ const TIMELINE_MARKERS = [
   [/Browser relaunched/, () => "Browser relaunched"],
   [/^Fatal error/, () => "Fatal error"],
   [/=== STOPPED ===/, () => "Stopped"],
+  [/^  ~ Company site/, () => "Company site - passed over, not counted"],
   [/=== DONE ===/, () => "Run finished"]
 ];
 function timelineTap(S, m) {
@@ -217,6 +224,8 @@ function resetRunState(S, name) {
   S.stuckCount = 0;
   S.skippedCount = 0;
   S.skippedJob = null;
+  S.externalCount = 0;
+  S.externalJob = null;
   S.recentSubmitted = [];
   S.logs = [];
   S.timeline = [{ t: Date.now(), event: "Run started (" + name + ")" }];
@@ -233,7 +242,11 @@ function finishRun(S, results) {
   if (Array.isArray(results)) {
     S.logs.push("");
     S.logs.push("=== DONE ===");
-    S.logs.push("Total: " + results.length + " | Submitted: " + results.filter(r => r.status === "submitted").length);
+    // Company-site postings were passed over, not applied to.
+    const counted = results.filter(r => r.status !== "not_easy_apply");
+    const passedOver = results.length - counted.length;
+    S.logs.push("Total: " + counted.length + " | Submitted: " + results.filter(r => r.status === "submitted").length +
+                (passedOver ? " | Company-site postings passed over (not counted): " + passedOver : ""));
     try { fs.writeFileSync("results_" + S.user + "_" + Date.now() + ".json", JSON.stringify(results, null, 2)); } catch (e) { console.error("results write failed:", e.message); }
     S.lastResults = results;
     // Durable copy. Results already streamed in one-by-one via "result_one"
@@ -241,7 +254,7 @@ function finishRun(S, results) {
     // makes this a safe backstop for anything that never streamed.
     db.recordResults(S.user, S.runDbId, results);
     db.finishRun(S.runDbId, {
-      total: results.length,
+      total: counted.length,
       submitted: results.filter(r => r.status === "submitted").length,
       status: "done"
     });
@@ -1374,6 +1387,7 @@ are you a veteran | No"></textarea>
         <div class="result-card"><div class="result-number" id="stRuntime" style="color:#8a5cf5">0:00</div><div class="result-label">Runtime</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#4f8fff">-</div><div class="result-label">Memory</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#4f8fff">-</div><div class="result-label">CPU</div></div>
+        <div class="result-card" title="Postings that apply on the employer's own website. Passed over - they do not use a job slot and are not counted as skipped."><div class="result-number stat-small" id="stExternal" style="color:#8b93a7">0</div><div class="result-label">Company site - not counted</div></div>
       </div>
       <div class="cur-job" id="curJob"></div>
       <div id="recentSub" style="font-size:12px;color:#4caf50;line-height:1.7"></div>
@@ -1417,6 +1431,7 @@ are you a veteran | No"></textarea>
       <div class="result-card"><div class="result-number green" id="resSubmitted">0</div><div class="result-label">Submitted</div></div>
       <div class="result-card"><div class="result-number yellow" id="resStuck">0</div><div class="result-label">Stuck</div></div>
       <div class="result-card"><div class="result-number red" id="resSkipped">0</div><div class="result-label">Skipped</div></div>
+      <div class="result-card"><div class="result-number" id="resExternal" style="color:#8b93a7">0</div><div class="result-label">Company site - not counted</div></div>
     </div>
   </div>
   <script>
@@ -1762,6 +1777,7 @@ are you a veteran | No"></textarea>
       document.getElementById('stSubmitted').textContent = d.submitted || 0;
       document.getElementById('stStuck').textContent = d.stuck || 0;
       document.getElementById('stSkipped').textContent = d.skipped || 0;
+      document.getElementById('stExternal').textContent = d.external || 0;
       if (typeof d.runtimeSec === 'number') {
         const mns = Math.floor(d.runtimeSec / 60), s = d.runtimeSec % 60;
         document.getElementById('stRuntime').textContent = mns + ':' + String(s).padStart(2, '0');
@@ -1877,7 +1893,8 @@ are you a veteran | No"></textarea>
     function showResults(r) {
       document.getElementById('resSubmitted').textContent = r.filter(x => x.status === 'submitted').length;
       document.getElementById('resStuck').textContent = r.filter(x => x.status === 'stuck_in_form' || x.status === 'incomplete').length;
-      document.getElementById('resSkipped').textContent = r.filter(x => x.status === 'no_apply_button' || x.status === 'error' || x.status === 'not_easy_apply' || x.status === 'captcha' || x.status === 'left_apply_flow' || x.status === 'already_applied').length;
+      document.getElementById('resSkipped').textContent = r.filter(x => x.status === 'no_apply_button' || x.status === 'error' || x.status === 'captcha' || x.status === 'left_apply_flow' || x.status === 'already_applied').length;
+      document.getElementById('resExternal').textContent = r.filter(x => x.status === 'not_easy_apply').length;
       document.getElementById('resultsGrid').style.display = 'grid';
     }
 
@@ -2030,14 +2047,15 @@ are you a veteran | No"></textarea>
     const RESULT_KIND = {
       submitted: 'sent', reached_submit_dryrun: 'sent',
       validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
-      not_easy_apply: 'skipped', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
+      not_easy_apply: 'external', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
       already_applied: 'skipped'
     };
     const KIND_LOOK = {
       sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },
       saved:   { label: 'Saved - finish by hand', colour: '#8fb4ff', bg: '#132544' },
       skipped: { label: 'Skipped',                colour: '#e0b85a', bg: '#2e2610' },
-      problem: { label: 'Did not go through',     colour: '#ff8a8a', bg: '#2a1418' }
+      problem: { label: 'Did not go through',     colour: '#ff8a8a', bg: '#2a1418' },
+      external: { label: 'Company site - not counted', colour: '#8b93a7', bg: '#1c2029' }
     };
     const kindOf = st => RESULT_KIND[st] || 'problem';
 
@@ -2049,9 +2067,24 @@ are you a veteran | No"></textarea>
       let d;
       try { d = await (await fetch('/api/clients/' + encodeURIComponent(name) + '/results')).json(); } catch { return; }
       if (!d || !d.available) { box.innerHTML = ''; return; }
-      const totals = { sent: 0, saved: 0, skipped: 0, problem: 0 };
-      let all = 0;
-      for (const r of (d.byStatus || [])) { totals[kindOf(r.status)] += r.n; all += r.n; }
+      // Company-site postings were passed over, not applied to: they are shown
+      // on their own and never enter the totals or the success rate. Nor does
+      // a job the Indeed account had already applied to.
+      const totals = { sent: 0, saved: 0, skipped: 0, problem: 0, external: 0 };
+      let all = 0, already = 0;
+      for (const r of (d.byStatus || [])) {
+        const k = kindOf(r.status);
+        totals[k] += r.n;
+        if (k !== 'external') all += r.n;
+        if (r.status === 'already_applied') already += r.n;
+      }
+      const companyNote = () => {
+        const n = document.createElement('div');
+        n.className = 'cr-co';
+        n.style.marginBottom = '8px';
+        n.textContent = totals.external + ' company-site posting(s) passed over - not counted. They apply on the employer' + "'" + 's own website, which the automation does not do.';
+        return n;
+      };
       box.innerHTML = '';
       const wrap = document.createElement('div');
       wrap.className = 'cr-wrap';
@@ -2059,7 +2092,7 @@ are you a veteran | No"></textarea>
       title.className = 'cr-title';
       title.textContent = 'Results for ' + name + (all ? '' : ' - no applications yet');
       wrap.appendChild(title);
-      if (!all) { box.appendChild(wrap); return; }
+      if (!all) { if (totals.external) wrap.appendChild(companyNote()); box.appendChild(wrap); return; }
 
       const tiles = document.createElement('div');
       tiles.className = 'cr-tiles';
@@ -2074,7 +2107,12 @@ are you a veteran | No"></textarea>
       tiles.appendChild(tile(totals.skipped, 'Skipped', KIND_LOOK.skipped.colour));
       tiles.appendChild(tile(totals.problem, 'Did not go through', KIND_LOOK.problem.colour));
       tiles.appendChild(tile(all, 'All applications', '#cfd6e4'));
+      const tried = all - already;
+      const rateTile = tile(tried > 0 ? Math.round(100 * totals.sent / tried) + '%' : '-', 'Success rate', KIND_LOOK.sent.colour);
+      rateTile.title = 'Submitted out of applications tried. Company-site postings and jobs already applied to are not counted.';
+      tiles.appendChild(rateTile);
       wrap.appendChild(tiles);
+      if (totals.external) wrap.appendChild(companyNote());
 
       const last = (d.runs || [])[0];
       if (last) {
@@ -2462,6 +2500,7 @@ app.get("/api/history", (req, res) => {
         submitted: r.submitted,
         stuck: r.stuck,
         skipped: Math.max(0, r.total - r.submitted - r.stuck),
+        companySite: r.company_site || 0,
         status: r.status,
       }));
       if (runs.length) return res.json({ runs, source: "db" });
@@ -2483,10 +2522,11 @@ app.get("/api/history", (req, res) => {
           when: new Date(ts).toLocaleString(),
           ts,
           client: rows[0]?.client || "?",
-          total: rows.length,
+          total: rows.length - count("not_easy_apply"),
           submitted: count("submitted"),
           stuck: count("stuck_in_form") + count("incomplete"),
-          skipped: rows.length - count("submitted") - count("stuck_in_form") - count("incomplete"),
+          skipped: rows.length - count("not_easy_apply") - count("submitted") - count("stuck_in_form") - count("incomplete"),
+          companySite: count("not_easy_apply"),
         };
       } catch { return null; }
     }).filter(Boolean).sort((a,b) => b.ts - a.ts).slice(0, 20);
@@ -2750,6 +2790,7 @@ app.get("/api/status", (req, res) => {
     submitted: S.submittedCount,
     stuck: S.stuckCount,
     skipped: S.skippedCount,
+    external: S.externalCount || 0,
     recentSubmitted: S.recentSubmitted,
     runtimeSec: S.runStartedAt ? Math.floor(((S.runEndedAt || Date.now()) - S.runStartedAt) / 1000) : null,
     metrics: (S.desktopRun && S.agentMetrics) ? S.agentMetrics : sampleMetrics(),
