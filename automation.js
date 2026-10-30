@@ -650,7 +650,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -2072,6 +2072,8 @@ async function selectRadioOption(t, name, targetIdx, log){
 // pickOptionIndex() the native <select> path uses - no duplicated rules.
 const COMBO_SEL = [
   '[role="combobox"]',
+  // A button that opens a list - Indeed's newer "Select an option" control.
+  '[aria-haspopup="listbox"]',
   '.react-select__control', '[class*="react-select__control"]',
   '.MuiAutocomplete-root', '.ant-select', '.select2-container'
 ].join(",");
@@ -3320,7 +3322,9 @@ async function fillComboboxes(t, profile, log){
         if (el.closest("select")) return;                 // native handled elsewhere
         if (already(el)) return;                          // already answered
         el.setAttribute("data-auto-combo", String(i));
-        out.push({ key: String(i), label: labelOf(el).slice(0, 120) });
+        const lab = labelOf(el).slice(0, 120);
+        out.push({ key: String(i), label: lab,
+                   required: el.getAttribute("aria-required") === "true" || el.hasAttribute("required") || /\*/.test(lab) });
       });
       return out;
     }, COMBO_SEL);
@@ -3333,13 +3337,28 @@ async function fillComboboxes(t, profile, log){
     try {
       // 1. What should this control contain? Profile first; if the engine has
       //    no view, leave the control alone rather than picking something.
-      const want = desiredDropdownValue(box.label, profile || {});
-      if (!want) continue;
+      let want = desiredDropdownValue(box.label, profile || {});
+      // No fixed rule (Citizenship Status, Race/Ethnicity, ...): a REQUIRED
+      // control is opened, its list read and decided below. These used to be
+      // skipped without a word, and a required one blocked Continue.
+      const fromList = !want;
+      if (fromList && !box.required) continue;
 
       // 2. Open it.
       await root.scrollIntoViewIfNeeded().catch(() => {});
       await root.click({ timeout: 4000 }).catch(() => {});
       await waitForOptionsSettle(t, box.key, 2500);
+
+      if (fromList) {
+        const list = await readDropdownOptions(t, box.key);
+        const k = list.length ? await chooseFromList(box.label, list, profile || {}) : -1;
+        if (k < 0 || !list[k]) {
+          await t.keyboard.press("Escape").catch(() => {});
+          log("  ! left blank - no truthful option" + (list.length ? "" : " (no options showed)") + ": " + name);
+          continue;
+        }
+        want = { query: list[k], exact: [normalizeOptionText(list[k])], syn: [], iso: [] };
+      }
 
       // 3. Find the search input. It is often NOT inside the control - Ant
       //    Design and several others put it in the portalled popup.
@@ -3726,7 +3745,7 @@ async function ensureRadiosAnswered(t, profile, log){
     if (answer === "decline") {
       const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
                         "not to disclose", "choose not", "rather not", "opt out", "not to answer",
-                        "not to self", "no answer", "unspecified"];
+                        "not to self", "no answer", "unspecified", "not declared", "undeclared"];
       idx = g.options.findIndex(o => variants.some(v => o.toLowerCase().includes(v)));
       if (idx < 0) {
         log("  ! No 'prefer not to say' option - leaving this voluntary question blank: " +
@@ -4045,12 +4064,159 @@ function clearanceOptionIndex(question, options, pr){
   return -2;
 }
 
+// ---- Arithmetic checks ("Solve the math problem, five plus seven") ---------
+// A human-verification question, not an essay. It went to the AI writer and got
+// a paragraph, which the form rejected: "Answer must be a valid number".
+// Returns the answer as a string, or null when the text is not such a question.
+const NUM_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70,
+  eighty: 80, ninety: 90, hundred: 100 };
+function solveMathQuestion(text){
+  let t = String(text || "").toLowerCase().replace(/[−–]/g, "-").replace(/[×]/g, " times ").replace(/[÷]/g, " divided by ");
+  // An explicit cue, so "3-5 years" or "one of the following" is never maths.
+  if (!/\b(math|maths|solve|calculate|compute|arithmetic|sum of|product of|difference (between|of)|plus|minus|times|multiplied|divided)\b|\bwhat\s+is\s+(-?\d|[a-z]+\s+(plus|minus|times|multiplied|divided))|\d\s*[-+*\/x]\s*\d+\s*(=|\?)/.test(t)) return null;
+  t = t.replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/g,
+                (m, a, b) => String(NUM_WORDS[a] + NUM_WORDS[b]));
+  t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/g,
+                w => String(NUM_WORDS[w]));
+  const N = "(-?\\d+(?:\\.\\d+)?)";
+  const calc = (a, op, b) => {
+    a = parseFloat(a); b = parseFloat(b);
+    const r = op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : (b === 0 ? NaN : a / b);
+    if (!isFinite(r)) return null;
+    return Number.isInteger(r) ? String(r) : String(Math.round(r * 100) / 100);
+  };
+  let m;
+  if ((m = t.match(new RegExp("\\bsum of " + N + " and " + N)))) return calc(m[1], "+", m[2]);
+  if ((m = t.match(new RegExp("\\badd " + N + " (?:and|to|plus) " + N)))) return calc(m[1], "+", m[2]);
+  if ((m = t.match(new RegExp("\\bproduct of " + N + " and " + N)))) return calc(m[1], "*", m[2]);
+  if ((m = t.match(new RegExp("\\bdifference (?:between|of) " + N + " and " + N)))) return calc(m[1], "-", m[2]);
+  if ((m = t.match(new RegExp("\\bsubtract " + N + " from " + N)))) return calc(m[2], "-", m[1]);
+  m = t.match(new RegExp(N + "\\s*(plus|\\+|minus|-|times|multiplied by|x|\\*|divided by|over|\\/)\\s*" + N));
+  if (!m) return null;
+  const op = { plus: "+", "+": "+", minus: "-", "-": "-", times: "*", "multiplied by": "*", x: "*", "*": "*",
+               "divided by": "/", over: "/", "/": "/" }[m[2]];
+  return op ? calc(m[1], op, m[3]) : null;
+}
+
+// ---- Voluntary self-identification: gender, race / ethnicity, veteran -------
+// Answered ONLY from what the Dashboard states, and matched by MEANING. Matching
+// the Dashboard's words against the options by prefix went wrong both ways:
+// "No" (not a veteran) found "I DO NOT WISH TO SELF-IDENTIFY" because "do not"
+// contains "no", and "Hispanic or Latino" matched neither Yes nor No on "Are
+// you Hispanic or Latino?", so the first option - Yes - was taken whatever the
+// client's ethnicity.
+// Returns the option index; -1 when it is not such a question; -2 when the
+// Dashboard declines or no option tells the truth (the caller then takes the
+// "decline" option, or leaves it blank).
+const DECLINE_OPT_RE = /\b(do not wish|don'?t wish|do not want|don'?t want|prefer not|decline|choose not|rather not|not to (disclose|answer|say|self[- ]identify|identify|specify)|opt out|not declared|undeclared|no answer|unspecified|wish not)\b/i;
+const RACE_CATS = [
+  ["pacific", /\bnative hawaiian\b|\bpacific islander\b/],
+  ["native", /\bamerican indian\b|\balaska(n)? native\b|\bnative american\b/],
+  ["white", /\bwhite\b|\bcaucasian\b/],
+  ["black", /\bblack\b|\bafrican american\b/],
+  ["asian", /\basian\b/],
+  ["multi", /\btwo or more\b|\bmulti-?racial\b|\bmore than one race\b/]
+];
+// "White (Not Hispanic or Latino)" is White; "Not Hispanic or Latino" alone is
+// the ethnicity answer; "Hispanic or Latino" is Hispanic.
+function raceCategory(s){
+  s = String(s || "").toLowerCase();
+  for (const [k, re] of RACE_CATS) if (re.test(s)) return k;
+  if (/\b(not|non-?)\s*hispanic\b/.test(s)) return "nothispanic";
+  if (/\bhispanic\b|\blatin[oax]\b/.test(s)) return "hispanic";
+  return "";
+}
+function selfIdOptionIndex(question, options, pr){
+  const q = String(question || "").toLowerCase();
+  const o = (options || []).map(x => String(x || "").toLowerCase().replace(/\s+/g, " ").trim());
+  const real = i => o[i] && !/^(select|choose|please select|-{2,})/.test(o[i]);
+  const idx = f => o.findIndex((x, i) => real(i) && f(x));
+  const yesIdx = idx(x => /^\W*yes\b/.test(x));
+  const noIdx = idx(x => /^\W*no\b/.test(x) && !DECLINE_OPT_RE.test(x));
+  pr = pr || {};
+  const val = v => String(v == null ? "" : v).trim().toLowerCase();
+  const declined = v => !v || /^(decline|prefer not|do not wish|n\/a)/.test(v);
+
+  if (/\bveteran\b/.test(q)) {
+    const v = val(pr.veteran);
+    if (v === "no") {
+      const k = idx(x => !DECLINE_OPT_RE.test(x) && !/\bidentify as (a |an )?veteran\b/.test(x) &&
+        /\b(i am|i'm) not (a |an )?(protected )?veteran\b|\bnon-?veteran\b|^\W*not a (protected )?veteran\b|\bi do not identify as (a |an |one )?.{0,40}veteran\b/.test(x));
+      if (k >= 0) return k;
+      return noIdx >= 0 ? noIdx : -2;
+    }
+    if (v === "yes") {
+      const notVet = x => /\b(i am|i'm) not\b|\bnon-?veteran\b|\bdo not identify\b|^\W*not a\b/.test(x);
+      const claims = o.map((x, i) => (real(i) && /veteran/.test(x) && !DECLINE_OPT_RE.test(x) && !notVet(x)) ? i : -1).filter(i => i >= 0);
+      if (claims.length === 1) return claims[0];
+      if (!claims.length && yesIdx >= 0) return yesIdx;
+      return -2;                       // several kinds of veteran on offer: not guessed
+    }
+    return -2;
+  }
+
+  if (/\b(gender|sex)\b/.test(q) && !/\b(orientation|offenders?|harass\w*)\b/.test(q)) {
+    const g = val(pr.gender);
+    if (declined(g)) return -2;
+    const re = /^m/.test(g) ? /\b(male|man)\b/ : /^f/.test(g) ? /\b(female|woman)\b/ : null;
+    const k = re ? idx(x => re.test(x) && !DECLINE_OPT_RE.test(x)) : idx(x => x === g);
+    return k >= 0 ? k : -2;
+  }
+
+  if (/\b(ethnicity|ethnic|race|racial|hispanic|latin[oax])\b/.test(q)) {
+    const e = val(pr.ethnicity);
+    if (declined(e)) return -2;
+    const mine = raceCategory(e);
+    // "Are you Hispanic or Latino?" Yes / No.
+    if (yesIdx >= 0 && noIdx >= 0) {
+      if (/\bhispanic\b|\blatin[oax]\b/.test(q) && mine) return mine === "hispanic" ? yesIdx : noIdx;
+      return -2;
+    }
+    const k = mine ? idx(x => !DECLINE_OPT_RE.test(x) && raceCategory(x) === mine) : -1;
+    if (k >= 0) return k;
+    // An ethnicity-only list (Hispanic / Not Hispanic): a stated race is "not".
+    if (mine && mine !== "hispanic") { const n = idx(x => raceCategory(x) === "nothispanic"); if (n >= 0) return n; }
+    return -2;
+  }
+  return -1;
+}
+
+// A list control with no fixed rule (Citizenship Status, Race/Ethnicity, ...):
+// the options are read first and answered the way radio questions are - the
+// Dashboard's facts, then the shared rules, then the AI - never "the first
+// option". -1 means leave it blank.
+async function chooseFromList(label, list, profile){
+  const si = selfIdOptionIndex(label, list, profile);
+  if (si >= 0) return si;
+  if (si === -2) return list.findIndex(x => DECLINE_OPT_RE.test(String(x)));
+  const k = pickOptionIndex(label, list, profile, { noFallback: true });
+  if (k >= 0) return k;
+  let ans = "";
+  try { ans = decideAnswer(label, list, profile); } catch {}
+  if (ans === "__UNCERTAIN__") return -1;
+  if (ans && !/^__/.test(ans) && ans !== "decline") {
+    const a = String(ans).toLowerCase();
+    const j = list.findIndex(x => String(x).toLowerCase().startsWith(a));
+    if (j >= 0) return j;
+  }
+  if (_ai) { try { return await aiPickOption(label, list); } catch {} }
+  return -1;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
   // The operator's own answer for this client wins over every rule below.
   const custom = customAnswerFor(qText, pr);
   if (custom) return custom;
+
+  // An arithmetic check offered as options.
+  {
+    const m = solveMathQuestion(qText);
+    if (m != null) { const k = optTexts.findIndex(o => String(o).trim() === m); if (k >= 0) return optTexts[k]; }
+  }
 
   // Security clearance: from the Dashboard, never guessed.
   {
@@ -4319,6 +4485,13 @@ function decideAnswer(qText, optTexts, pr) {
   if (q.includes("lift") && /\d+\s*(lb|lbs|pound|kg)/.test(q))
     return tri(pr.canLift, "Yes");
 
+  // Gender / race / ethnicity / veteran, by meaning (see selfIdOptionIndex).
+  {
+    const si = selfIdOptionIndex(qText, optTexts, pr);
+    if (si >= 0) return optTexts[si];
+    if (si === -2) return "decline";
+  }
+
   if (q.includes("gender") || q.includes("sex"))
     return pr.gender || "decline";
 
@@ -4449,7 +4622,7 @@ function pickCountryCodeIndex(texts, pr){
   return -1;
 }
 
-function pickOptionIndex(label, texts, profile){
+function pickOptionIndex(label, texts, profile, opts){
   const lt = String(label || "").toLowerCase();
   const t = texts.map(x => String(x || ""));
 
@@ -4466,6 +4639,12 @@ function pickOptionIndex(label, texts, profile){
   const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
   let i = -1;
 
+  // An arithmetic check offered as a list.
+  {
+    const m = solveMathQuestion(label);
+    if (m != null) { const k = t.findIndex(o => String(o).trim() === m); if (k >= 0) return k; }
+  }
+
   // Security clearance: from the Dashboard, never the first option.
   {
     const ci = clearanceOptionIndex(label, t, profile || {});
@@ -4476,6 +4655,25 @@ function pickOptionIndex(label, texts, profile){
   // Relocation: always Yes. Without this a custom dropdown fell through to its
   // first option, which is often "No".
   if (/\brelocat/.test(lt)) { const y = find(/^\s*yes\b/i); if (y >= 0) return y; }
+
+  // Gender / race / ethnicity / veteran: by meaning, else the decline option.
+  {
+    const si = selfIdOptionIndex(label, t, profile || {});
+    if (si >= 0) return si;
+    if (si === -2) return t.findIndex(x => DECLINE_OPT_RE.test(x));
+  }
+
+  // Citizenship status lists - "(a) U.S. Citizen (b) Permanent Resident ...".
+  // From the Dashboard's US Citizen answer; never "Non-U.S. Citizen".
+  if (/\bcitizenship\b|\bcitizen status\b|\bimmigration status\b/.test(lt) &&
+      String((profile || {}).usCitizen).toLowerCase() !== "no") {
+    for (let k = 0; k < t.length; k++) {
+      if (!real(k)) continue;
+      const x = t[k].toLowerCase();
+      if (/\bnon[- ]?(u\.?\s?s\.?|us|citizen)|\bnot a\b/.test(x)) continue;
+      if (/\b(u\.?\s?s\.?a?\.?|united states|american)\s+citizen\b|\bcitizen of the (u\.?\s?s\.?a?\.?|united states)\b/.test(x)) return k;
+    }
+  }
 
   // Country CODE lists are country lists with a dialling code attached, so they
   // must be matched before the plain country rule and must never fall through
@@ -4514,8 +4712,8 @@ function pickOptionIndex(label, texts, profile){
     i = find(/immediate|immediately|2 weeks|one week|1 week|30 days|soon|two weeks/i);
 
   // Nothing matched: take the first real option rather than leaving a required
-  // control empty.
-  if (i < 0) { for (let k = 0; k < t.length; k++) if (real(k)) { i = k; break; } }
+  // control empty - unless the caller asked for no guess (it decides itself).
+  if (i < 0 && !(opts && opts.noFallback)) { for (let k = 0; k < t.length; k++) if (real(k)) { i = k; break; } }
   return i;
 }
 
@@ -4914,7 +5112,8 @@ async function fillForm(t, clientName, profile, log, opts) {
     } else if (answer === "decline") {
       const variants = ["do not wish", "don't wish", "do not want", "don't want", "prefer not", "decline",
                         "not to disclose", "choose not", "rather not", "opt out", "not to answer",
-                        "not to self", "no answer", "unspecified", "i do not wish to self-identify"];
+                        "not to self", "no answer", "unspecified", "i do not wish to self-identify",
+                        "not declared", "undeclared"];
       for (let i = 0; i < group.options.length && targetIdx === -1; i++) {
         const o = group.options[i].toLowerCase();
         if (variants.some(v => o.includes(v))) targetIdx = i;
@@ -4973,7 +5172,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     const lastName = parts.slice(1).join(" ") || pName;
 
     const custom = customAnswerFor(inp.label || inp.placeholder || "", profile);
+    const mathAns = custom ? null : solveMathQuestion(inp.label || inp.placeholder || "");
     if (custom) val = custom;
+    else if (mathAns != null) val = mathAns;           // "five plus seven" -> 12
     else if (ctx.includes("middle")) continue;
     // Someone - or something - else's name: a reference, a supervisor, an
     // emergency contact, a school, an employer. These used to fall into the
@@ -5437,6 +5638,22 @@ async function fillForm(t, clientName, profile, log, opts) {
     if (!targetVal && /\brelocat/.test(lt)) {
       const y = opts.findIndex(o => /^\s*yes\b/i.test(o.t));
       if (y >= 0) { targetIdx = y; targetVal = opts[y].v || opts[y].t; }
+    }
+
+    // Gender / race / ethnicity / veteran: what the Dashboard states, by
+    // meaning; otherwise the decline option; never the first option.
+    if (!targetVal && !countryCode) {
+      const si = selfIdOptionIndex(dd.label, opts.map(o => o.t), profile || {});
+      if (si !== -1) {
+        const k = si >= 0 ? si : opts.findIndex(o => DECLINE_OPT_RE.test(o.t));
+        if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+        else noGuess = true;
+      }
+    }
+    // Citizenship status.
+    if (!targetVal && !countryCode && /\bcitizenship\b|\bcitizen status\b|\bimmigration status\b/.test(lt)) {
+      const k = pickOptionIndex(dd.label, opts.map(o => o.t), profile || {}, { noFallback: true });
+      if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
     }
 
     if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
@@ -6315,6 +6532,34 @@ async function alreadyAppliedPage(o){
   } catch { return false; }
 }
 
+// What the controls Indeed flagged ("Choose an option to continue") actually
+// are, so a control type the engine does not know yet shows up in the log
+// instead of only as "Navigation did not advance".
+async function describeFlaggedControls(t){
+  try {
+    return await t.evaluate(() => {
+      const flagged = new Set();
+      document.querySelectorAll('[aria-invalid="true"]').forEach(e => flagged.add(e));
+      for (const n of document.querySelectorAll("div,span,p")) {
+        if (n.children.length > 2) continue;
+        if (!/choose an option to continue|this field is required|answer this question|please make a selection/i.test(n.textContent || "")) continue;
+        if (n.id) document.querySelectorAll('[aria-describedby~="' + n.id + '"]').forEach(e => flagged.add(e));
+        for (let box = n.parentElement, h = 0; box && h < 4; box = box.parentElement, h++) {
+          const c = box.querySelector('select, input:not([type=hidden]), textarea, [role="combobox"], [aria-haspopup], button');
+          if (c) { flagged.add(c); break; }
+        }
+      }
+      return [...flagged].slice(0, 4).map(c => {
+        const a = ["role", "aria-haspopup", "aria-expanded", "aria-controls", "type", "name"]
+          .map(k => c.getAttribute(k) ? k + "=" + c.getAttribute(k) : "").filter(Boolean).join(" ");
+        const cls = typeof c.className === "string" ? c.className.slice(0, 40) : "";
+        return "<" + c.tagName.toLowerCase() + (a ? " " + a : "") + (cls ? ' class="' + cls + '"' : "") + "> " +
+               (c.innerText || c.value || "").replace(/\s+/g, " ").slice(0, 40);
+      });
+    });
+  } catch { return []; }
+}
+
 async function isApplicationSurface(obj){
   return isApplyUrl(urlOfSurface(obj)) && await hasApplicationControls(obj);
 }
@@ -7176,6 +7421,7 @@ async function apply(mp, job, cl, log){
           const errs = await detectValidationErrorsOnPage(wt);
           if (errs && errs.length) {
             logValidationFailure(log, r.company || job.company || '', 'Review', 'Navigation did not advance after Review click', errs.map(e=>e.snippet).join(' | '));
+            for (const d of await describeFlaggedControls(wt)) log("    flagged control: " + d);
           }
         }
         continue;
@@ -7191,6 +7437,7 @@ async function apply(mp, job, cl, log){
           const errs = await detectValidationErrorsOnPage(wt);
           if (errs && errs.length) {
             logValidationFailure(log, r.company || job.company || '', 'Continue', 'Navigation did not advance after Continue click', errs.map(e=>e.snippet).join(' | '));
+            for (const d of await describeFlaggedControls(wt)) log("    flagged control: " + d);
           }
         }
         continue;
