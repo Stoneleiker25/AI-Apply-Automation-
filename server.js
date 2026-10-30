@@ -1144,6 +1144,10 @@ app.get("/", (req, res) => {
       <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords *</label><input type="text" id="searchQuery" placeholder="e.g. warehouse"></div></div>
       <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX"></div></div>
       <div class="form-row">
+        <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
+        <div class="form-group"><label>Skip job titles containing <span class="avail-hint">comma separated</span></label><input type="text" id="skipTitles" placeholder="e.g. AI Trainer, Behavior Analyst, Tutor"></div>
+      </div>
+      <div class="form-row">
         <div class="form-group"><label>Phone Number</label><input type="text" id="phone" placeholder="e.g. 512-368-8090"></div>
         <div class="form-group"><label>Email</label><input type="text" id="email" placeholder="e.g. name@gmail.com"></div>
       </div>
@@ -1229,6 +1233,11 @@ app.get("/", (req, res) => {
           <option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
         </select></div>
         <div class="form-group"><label>Licenses / Certifications</label><input type="text" id="licenses" placeholder="e.g. Forklift, OSHA 10" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Security clearance</label><select id="securityClearance">
+          <option value="none" selected>No clearance</option><option value="public trust">Public Trust</option><option value="confidential">Confidential</option><option value="secret">Secret</option><option value="top secret">Top Secret</option><option value="ts/sci">TS/SCI</option>
+        </select></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label>Felony / criminal conviction?</label><select id="criminalHistory">
@@ -1592,6 +1601,11 @@ are you a veteran | No"></textarea>
               availableShifts: shiftsAvail,
               // The operator's own per-client answers, checked before any rule.
               customAnswers: customAns,
+              // Postings never to apply to, by employer or by title words.
+              skipCompanies: f('skipCompanies'),
+              // Clearance held, for "Do you have an active security clearance?"
+              securityClearance: f('securityClearance'),
+              skipTitles: f('skipTitles'),
               availableDays: daysAvail,
               // Multi-select answers, comma separated.
               skills: sk,

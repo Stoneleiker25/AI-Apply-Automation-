@@ -650,7 +650,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, scrape, clearanceOptionIndex,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -4012,12 +4012,50 @@ function pickJobSourceIndex(texts){
   return -1;
 }
 
+// ---- Security clearance -----------------------------------------------------
+// A fact about the applicant, so it comes from the Dashboard ("No clearance"
+// unless the operator sets a level) - never from the AI, which was guessing.
+// Only questions about HOLDING one: "able / willing / eligible to obtain" is a
+// different question and stays with the rules that already handle it.
+const CLEARANCE_Q_RE = /\bsecurity clearance\b|\bclearance level\b|\b(active|current|existing|secret|top secret|sci|dod|government|federal)\b[^.?]{0,30}\bclearance\b/;
+const CLEARANCE_OBTAIN_RE = /\b(obtain\w*|eligib\w*|able to (get|be granted|receive)|willing|apply for|be granted|sponsor\w*|investigation)\b/;
+// The option index for a clearance question; -1 when it is not one; -2 when
+// it is one but no option tells the truth (left for a person).
+function clearanceOptionIndex(question, options, pr){
+  const q = String(question || "").toLowerCase();
+  if (!CLEARANCE_Q_RE.test(q) || CLEARANCE_OBTAIN_RE.test(q)) return -1;
+  const o = (options || []).map(x => String(x || "").toLowerCase().replace(/\s+/g, " ").trim());
+  const lvl = String((pr && pr.securityClearance) || "").toLowerCase().replace(/[^a-z]/g, "");
+  const holds = lvl && lvl !== "none" && lvl !== "no";
+  const yes = o.findIndex(x => /^\W*yes\b/.test(x));
+  const no = o.findIndex(x => /^\W*(no|none)\b|\bno (active |current )?clearance\b|\bnot (currently )?(hold|have)\b|^n\/a$/.test(x));
+  if (!holds) return no >= 0 ? no : -2;
+  const want = {
+    tssci: x => /\bts ?\/? ?sci\b|\btop secret ?\/? ?(with )?sci\b/.test(x),
+    topsecret: x => /\btop secret\b/.test(x) && !/\bsci\b/.test(x),
+    secret: x => /\bsecret\b/.test(x) && !/\btop secret\b/.test(x),
+    confidential: x => /\bconfidential\b/.test(x),
+    publictrust: x => /\bpublic trust\b/.test(x)
+  }[lvl];
+  const k = want ? o.findIndex(want) : -1;
+  if (k >= 0) return k;
+  if (yes >= 0) return yes;
+  return -2;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
 
   // The operator's own answer for this client wins over every rule below.
   const custom = customAnswerFor(qText, pr);
   if (custom) return custom;
+
+  // Security clearance: from the Dashboard, never guessed.
+  {
+    const ci = clearanceOptionIndex(qText, optTexts, pr);
+    if (ci >= 0) return optTexts[ci];
+    if (ci === -2) return "__UNCERTAIN__";
+  }
 
   const smart = getSmartIntentAnswer(q, pr);
   if (smart) return smart;
@@ -4424,6 +4462,13 @@ function pickOptionIndex(label, texts, profile){
   const real = i => t[i] && !/^\s*(select|choose|please select|-{2,})/i.test(t[i]);
   const find = re => { for (let i = 0; i < t.length; i++) if (real(i) && re.test(t[i])) return i; return -1; };
   let i = -1;
+
+  // Security clearance: from the Dashboard, never the first option.
+  {
+    const ci = clearanceOptionIndex(label, t, profile || {});
+    if (ci >= 0) return ci;
+    if (ci === -2) return -1;
+  }
 
   // Country CODE lists are country lists with a dialling code attached, so they
   // must be matched before the plain country rule and must never fall through
@@ -5373,7 +5418,15 @@ async function fillForm(t, clientName, profile, log, opts) {
     // Last resort so a required dropdown is not left empty - but never for a
     // country code, where "the first option that isn't the placeholder" is a
     // meaningless answer rather than a harmless one.
-    if (!targetVal && !countryCode && !jobSource && !geoField) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    // Security clearance: from the Dashboard, never the first option.
+    let noGuess = false;
+    if (!targetVal && !countryCode) {
+      const ci = clearanceOptionIndex(dd.label, opts.map(o => o.t), profile || {});
+      if (ci >= 0) { targetIdx = ci; targetVal = opts[ci].v || opts[ci].t; }
+      else if (ci === -2) noGuess = true;
+    }
+
+    if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
@@ -5451,7 +5504,41 @@ async function doSearch(p, st, loc, log){
   return await hasJobs(p);
 }
 
-async function getIndeed(p, st, loc, mx, log){
+// ---- Postings the operator never wants: by company or by title -----------
+// DataAnnotation fills the top of nearly every Indeed and SimplyHired search
+// with "AI Trainer" postings that are no use to the clients. The Dashboard's
+// Skip companies list (DataAnnotation unless the operator changes it) and Skip
+// job titles list take such postings out before the run spends anything on
+// them. Passed over, never counted.
+const DEFAULT_SKIP_COMPANIES = "DataAnnotation";
+function skipList(v){
+  return String(v || "").split(/[,;\n]+/).map(x => x.trim()).filter(x => x.length > 1);
+}
+// Letters and digits only, so "Data Annotation", "DataAnnotation.tech" and
+// "dataannotation" are one company.
+const squashName = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const wordsOf = s => " " + String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+function skipReason(job, pr){
+  pr = pr || {};
+  job = job || {};
+  const companies = skipList(pr.skipCompanies == null ? DEFAULT_SKIP_COMPANIES : pr.skipCompanies);
+  const co = squashName(job.company), card = squashName(job.cardText);
+  for (const c of companies) {
+    const k = squashName(c);
+    if (k.length < 3) continue;
+    if (co ? co.includes(k) : card.includes(k)) return "company " + c;
+  }
+  // Whole words: "AI Trainer" skips "Software Engineer - AI Trainer", and
+  // "Tutor" does not skip "Tutorial Writer".
+  const title = wordsOf(job.title);
+  for (const t of skipList(pr.skipTitles)) {
+    const w = wordsOf(t);
+    if (w.trim() && title.includes(w)) return 'title "' + t + '"';
+  }
+  return "";
+}
+
+async function getIndeed(p, st, loc, mx, log, keep){
   const all = [], seen = new Set(); if (!(await doSearch(p, st, loc, log))) return all;
   const p1 = await scrape(p); for (const j of p1) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); }
   log("  p1: +" + p1.length + " (" + all.length + ", " + p1.filter(j => j.easyApply).length + " Easily apply)"); const base = p.url();
@@ -5459,10 +5546,11 @@ async function getIndeed(p, st, loc, mx, log){
   // enough postings: company-site postings no longer use a run's slots, so
   // they cannot be what fills the list either.
   const maxPages = Math.min(10, Math.ceil(mx / 5) + 2);
-  let eaTotal = all.filter(j => j.easyApply).length;
+  keep = keep || (() => true);
+  let eaTotal = all.filter(j => j.easyApply && keep(j)).length;
   for (let pg = 1; pg < maxPages && eaTotal < mx; pg++) {
     let u = base; if (u.includes("start=")) u = u.replace(/start=\d+/, "start=" + (pg * 10)); else u += "&start=" + (pg * 10);
-    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply) ea++; } eaTotal += ea; log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
+    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply && keep(j)) ea++; } eaTotal += ea; log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
   }
   return all;
 }
@@ -5507,6 +5595,9 @@ async function scrape(p){
         out.push({
           title: (l.innerText || "").trim(),
           url,
+          // Who posted it, so the skip list can act before the job is opened.
+          company: String(((card && card.querySelector('[data-testid="company-name"], .companyName, [class*="companyName"]')) || {}).innerText || "").trim(),
+          cardText: txt.slice(0, 300),
           // The blue badge on the card. Knowing this up front is what stops a
           // run burning its budget on "Apply on company site" postings that can
           // never be submitted.
@@ -5518,7 +5609,8 @@ async function scrape(p){
   } catch { return []; }
 }
 
-async function getSH(p, st, loc, mx, log){
+async function getSH(p, st, loc, mx, log, keep){
+  keep = keep || (() => true);
   const all = [], seen = new Set(), q = encodeURIComponent(st), l = encodeURIComponent(loc); log("  SimplyHired...");
   // Start on the SimplyHired home page and search from there. The run stays
   // entirely on SimplyHired until a Quick Apply hands off to SmartApply, and
@@ -5551,6 +5643,7 @@ async function getSH(p, st, loc, mx, log){
             return {
               title: (a.innerText || "").trim(),
               company: ((c.querySelector('[data-testid="companyName"]') || {}).innerText || "").trim(),
+              cardText: txt.replace(/\s+/g, " ").slice(0, 300),
               url: href.startsWith("http") ? href : "https://www.simplyhired.com" + href,
               quickApply: !!c.querySelector('[data-testid="searchSerpJobQuickApply"]') || /\bQuick Apply\b/.test(txt),
               badgeKnown: true      // this card markup shows the badge when there is one
@@ -5568,7 +5661,7 @@ async function getSH(p, st, loc, mx, log){
         }
         return [];
       })();
-      if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply) qa++; } qaTotal += qa; log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
+      if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply && keep(j)) qa++; } qaTotal += qa; log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
     } catch { break; }
   }
   return all;
@@ -6159,25 +6252,31 @@ async function pageSignature(t){
   try {
     return await t.evaluate(() => {
       const m = document.querySelector('main, [role="main"]') || document.body;
-      return location.href + "|" + document.querySelectorAll("input,select,textarea").length + "|" +
-             ((m && m.innerText) || "").replace(/\s+/g, " ").slice(0, 600);
+      // Address and visible text only. Counting inputs made a reCAPTCHA's
+      // hidden textarea look like "the next page arrived".
+      return location.href + "|" + ((m && m.innerText) || "").replace(/\s+/g, " ").slice(0, 600);
     });
   } catch { return ""; }
 }
 
-// Returns true as soon as the page changed (or the surface went away), false
-// after maxMs with nothing new - e.g. a validation error kept it in place.
+// Returns true once the page changed (or the surface went away), false after
+// maxMs with nothing new - e.g. a validation error kept it in place. Never
+// returns sooner than MIN_MS after the click: Indeed checks a CAPTCHA and
+// re-renders the step in that window, and acting inside it is what turned
+// easy pages into "Stuck" and a saved draft.
 async function waitForAdvance(t, beforeSig, maxMs){
-  const deadline = Date.now() + (maxMs || 3000);
+  const MIN_MS = 1500;
+  const start = Date.now(), deadline = start + (maxMs || 4000);
+  let moved = false;
   while (Date.now() < deadline) {
     try { await t.waitForTimeout(150); } catch { return true; }
     const now = await pageSignature(t);
-    if (!now || (beforeSig && now !== beforeSig)) {
-      try { await t.waitForTimeout(450); } catch {}      // let the new page settle
-      return true;
-    }
+    if (!now || (beforeSig && now !== beforeSig)) { moved = true; break; }
   }
-  return false;
+  // At least MIN_MS in all, plus a settle once the next page has shown.
+  const rest = Math.max(0, MIN_MS - (Date.now() - start)) + (moved ? 600 : 0);
+  try { await t.waitForTimeout(rest); } catch {}
+  return moved;
 }
 
 // SmartApply's "You've already applied to this job" page. The Indeed account
@@ -6419,8 +6518,17 @@ export async function runAutomation(cl, cfg, onLog){
     const mx = cfg.maxJobs || 50;
     try {
       let jobs = [];
-      if (src.includes("indeed")) jobs.push(...await getIndeed(pg, st, cl.location, mx, log));
-      if (src.includes("simplyhired")) jobs.push(...await getSH(pg, st, cl.location, mx, log));
+      const keepJob = j => !skipReason(j, cl.profile);
+      if (src.includes("indeed")) jobs.push(...await getIndeed(pg, st, cl.location, mx, log, keepJob));
+      if (src.includes("simplyhired")) jobs.push(...await getSH(pg, st, cl.location, mx, log, keepJob));
+      // The client's skip lists (DataAnnotation by default): left out before
+      // the run spends a slot on them.
+      {
+        const why = {};
+        jobs = jobs.filter(j => { const w = skipReason(j, cl.profile); if (w) why[w] = (why[w] || 0) + 1; return !w; });
+        const n = Object.values(why).reduce((a, b) => a + b, 0);
+        if (n) log("  Leaving out " + n + " posting(s) on the skip list: " + Object.keys(why).map(k => k + " (" + why[k] + ")").join(", "));
+      }
       const seen = new Set(); jobs = jobs.filter(j => { if (seen.has(j.url)) return false; seen.add(j.url); return true; });
       // Cross-run de-duplication. The in-run filter above only stops the same
       // posting appearing twice in ONE search; without this, running the same
@@ -6478,12 +6586,16 @@ export async function runAutomation(cl, cfg, onLog){
         const _t0 = Date.now();
         const _r = await apply(pg, jobs[i], cl, log);
         _r.durationMs = Date.now() - _t0;      // how long this application took
-        res.push(_r);
-        // Verification only: hand each result over as it completes. A long run
-        // that is interrupted must not lose everything it already did.
-        if (_onResult) await _onResult(_r).catch(() => {});
+        // A skip-list posting is the operator's choice, not an application:
+        // nothing is recorded for it.
+        if (_r.status !== "excluded") {
+          res.push(_r);
+          // Verification only: hand each result over as it completes. A long run
+          // that is interrupted must not lose everything it already did.
+          if (_onResult) await _onResult(_r).catch(() => {});
+        }
         await cleanup(pg);
-        const companySite = _r.status === "not_easy_apply";
+        const companySite = _r.status === "not_easy_apply" || _r.status === "excluded";
         if (companySite) passedOver++; else counted++;
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (counted < goal && i < jobs.length - 1) {
@@ -6622,6 +6734,10 @@ async function apply(mp, job, cl, log){
     await mp.goto(job.url, { timeout: T, waitUntil: "domcontentloaded" }); await mp.waitForTimeout(1000);
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
+    {
+      const why = skipReason({ company: co === "this company" ? "" : co, title: job.title }, cl.profile);
+      if (why) { r.status = "excluded"; log("  ~ Skip list (" + why + ") - passed over, not counted"); return r; }
+    }
 
     const isSH = (job.source || "") === "SH";
     if (!isSH && !(await isEasy(mp))) { r.status = "not_easy_apply"; log("  ~ Company site (not Easy Apply) - passed over, not counted"); return r; }
@@ -7022,7 +7138,7 @@ async function apply(mp, job, cl, log){
       if (rev) {
         log("  -> " + rev);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
-        await waitForAdvance(wt, beforeSig, 3000);
+        await waitForAdvance(wt, beforeSig, 4000);
         const afterUrl = wt.url ? (wt.url() || "") : "";
         if (beforeUrl === afterUrl) {
           const errs = await detectValidationErrorsOnPage(wt);
@@ -7037,7 +7153,7 @@ async function apply(mp, job, cl, log){
       if (cont) {
         log("  -> " + cont);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
-        await waitForAdvance(wt, beforeSig, 3000);
+        await waitForAdvance(wt, beforeSig, 4000);
         const afterUrl = wt.url ? (wt.url() || "") : "";
         if (beforeUrl === afterUrl) {
           const errs = await detectValidationErrorsOnPage(wt);
@@ -7065,6 +7181,35 @@ async function apply(mp, job, cl, log){
           await mp.waitForTimeout(1500);
           continue;
         }
+      }
+
+      // No Continue / Review / Submit button. A page still settling - right
+      // after a CAPTCHA, or while Indeed re-renders the step - shows none for
+      // a moment, and saving the draft at that instant gave up on applications
+      // a person would simply have finished. Give it time first: wait, solve
+      // any CAPTCHA, answer anything new, and look again.
+      {
+        let late = null;
+        for (let tries = 1; tries <= 3 && !late; tries++) {
+          log("  ... no Continue button yet - giving the page time (" + tries + "/3)");
+          try { await wt.waitForTimeout(2500); } catch { break; }
+          if (captchaSolver) {
+            try { if (await solveCaptchaIfPresent(at || mp, log)) await mp.waitForTimeout(3000); } catch {}
+          }
+          // The submit screen and the already-applied page are handled at the
+          // top of the next step, by the paths built for them.
+          if (await submitScreenPresent(wt).catch(() => false) || await alreadyAppliedPage(wt)) { late = "next-step"; break; }
+          try {
+            await fillFormWithRescan(wt, cl.name, cl.profile || {}, log);
+            await ensureRadiosAnswered(wt, cl.profile || {}, log);
+          } catch {}
+          late = await btn(wt, ["Continue", "Next", "Review your application", "Save and continue"], { fallbackPrimary: true });
+          if (late) {
+            log("  -> " + late);
+            await waitForAdvance(wt, beforeSig, 4000);
+          }
+        }
+        if (late) continue;
       }
 
       if (_diagnose) await _diagnose(wt, { job, result: r, where: "step-limit" }).catch(() => {});

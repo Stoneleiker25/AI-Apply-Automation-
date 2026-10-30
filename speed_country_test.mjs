@@ -79,7 +79,9 @@ try {
   let sig = await E.pageSignature(page);
   await page.click("#c");
   t0 = Date.now(); const moved = await E.waitForAdvance(page, sig, 3000); const took = Date.now() - t0;
-  check("the next page is noticed as soon as it shows", moved && took < 1500, took + "ms (was a flat 3000ms)");
+  // Never sooner than 1.5s after a click (Indeed re-renders and checks a
+  // CAPTCHA in that window), but no flat 3s either.
+  check("the next page is noticed, after giving it at least 1.5s", moved && took >= 1400 && took < 2800, took + "ms (was a flat 3000ms)");
   sig = await E.pageSignature(page);
   t0 = Date.now(); const stayed = await E.waitForAdvance(page, sig, 1000);
   check("a page that does not move is reported as not advanced", stayed === false && Date.now() - t0 >= 900);
