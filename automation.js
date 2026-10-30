@@ -650,7 +650,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, scrape, clearanceOptionIndex,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -5638,9 +5638,13 @@ async function getSH(p, st, loc, mx, log, keep){
   // one 20-job run spent 11 of its 18 slots on them.
   const maxPages = Math.min(10, Math.ceil(mx / 5) + 2);
   let qaTotal = 0;
-  for (let pg = 1; pg <= maxPages && qaTotal < mx; pg++) {
+  // Page 1 is the search itself; every later page is the address in that
+  // page's own "Next page" link (SimplyHired pages by a signed cursor - the
+  // old "&pn=2" quietly served page 1 again).
+  let nextUrl = "https://www.simplyhired.com/search?q=" + q + "&l=" + l;
+  for (let pg = 1; pg <= maxPages && qaTotal < mx && nextUrl; pg++) {
     try {
-      await p.goto("https://www.simplyhired.com/search?q=" + q + "&l=" + l + "&pn=" + pg, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
+      await p.goto(nextUrl, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
       // Read whole cards, not just links: the old primary selector
       // a[data-testid="searchSerpJob"] matches NOTHING today (searchSerpJob is
       // a div now), so discovery was silently running on its last fallback and
@@ -5675,6 +5679,8 @@ async function getSH(p, st, loc, mx, log, keep){
         return [];
       })();
       if (!js.length) break; let a = 0, qa = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "SH"; all.push(j); a++; if (j.quickApply && keep(j)) qa++; } qaTotal += qa; log("  SH p" + pg + ": +" + a + " (" + all.length + ", " + qa + " Quick Apply)");
+      if (!a) break;                                   // nothing new: the list has run out
+      nextUrl = await p.$eval('a[data-testid="pageNumberBlockNext"], a[aria-label="Next page"]', x => x.href).catch(() => "");
     } catch { break; }
   }
   return all;
@@ -6868,6 +6874,19 @@ async function apply(mp, job, cl, log){
         break;
       }
       // Verification-only: report which surface this step is being driven on.
+      // Last skip-list check, on the application itself: its header names the
+      // employer ("DataAnnotation - Cedar Creek, TX") even if the search card
+      // and the job page did not.
+      if (step === 0) {
+        const head = await wt.evaluate(() => (document.body.innerText || "").slice(0, 400)).catch(() => "");
+        const why = skipReason({ company: "", cardText: head, title: job.title }, cl.profile);
+        if (why) {
+          log("  ~ Skip list (" + why + ") - passed over, not counted");
+          r.status = "excluded";
+          break;
+        }
+      }
+
       if (_onStep) await _onStep({ job, result: r, step, url: urlOfSurface(wt),
                                    surface: at ? "tab" : (wt === mp ? "main page" : "iframe") }).catch(() => {});
 
