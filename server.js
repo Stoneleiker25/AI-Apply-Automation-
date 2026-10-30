@@ -1345,7 +1345,7 @@ are you a veteran | No"></textarea>
       </div>
       <div class="form-row">
         <div class="form-group"><label>Driver's License</label><select id="driversLicense"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-        <div class="form-group"><label>Willing to Relocate</label><select id="willingToRelocate"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        <div class="form-group"><label>Willing to Relocate <span class="avail-hint">always Yes - use Custom answers for an exception</span></label><select id="willingToRelocate" disabled><option value="yes" selected>Yes - always</option></select></div>
         <div class="form-group"><label>Willing to Travel</label><select id="willingToTravel"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
       </div>
 

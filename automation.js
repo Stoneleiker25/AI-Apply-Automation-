@@ -1911,8 +1911,10 @@ function getSmartProfileValue(pr, intent){
     // option and left required questions blank.
     case 'driversLicense':
       return yesNoOrNull(raw(pr.driversLicense) || raw(pr.driverLicense));
+    // Always Yes, for every client (operator's decision). Custom answers are
+    // checked before this and can still override it for one client.
     case 'willingToRelocate':
-      return yesNoOrNull(raw(pr.willingToRelocate) || raw(pr.relocate) || raw(pr.relocation));
+      return "Yes";
     case 'willingToTravel':
       return yesNoOrNull(raw(pr.willingToTravel) || raw(pr.travel) || raw(pr.traveling));
     case 'linkedin':
@@ -4274,8 +4276,9 @@ function decideAnswer(qText, optTexts, pr) {
       /\b(commission|performance[- ]based|performance based|quota|sales|cold[- ]call\w*|door[- ]to[- ]door|direct[- ]to[- ]consumer|d2c|incentive|target|base plus)\b/.test(q))
     return "Yes";
 
+  // Relocation: always Yes, whatever the Dashboard field says.
   if (q.includes("relocat") || q.includes("moving"))
-    return tri(pr.willingToRelocate, "Yes");
+    return "Yes";
 
   if (q.includes("travel") || q.includes("traveling"))
     return tri(pr.willingToTravel, "Yes");
@@ -4469,6 +4472,10 @@ function pickOptionIndex(label, texts, profile){
     if (ci >= 0) return ci;
     if (ci === -2) return -1;
   }
+
+  // Relocation: always Yes. Without this a custom dropdown fell through to its
+  // first option, which is often "No".
+  if (/\brelocat/.test(lt)) { const y = find(/^\s*yes\b/i); if (y >= 0) return y; }
 
   // Country CODE lists are country lists with a dialling code attached, so they
   // must be matched before the plain country rule and must never fall through
@@ -5424,6 +5431,12 @@ async function fillForm(t, clientName, profile, log, opts) {
       const ci = clearanceOptionIndex(dd.label, opts.map(o => o.t), profile || {});
       if (ci >= 0) { targetIdx = ci; targetVal = opts[ci].v || opts[ci].t; }
       else if (ci === -2) noGuess = true;
+    }
+
+    // Relocation: always Yes - never the first option, which is often "No".
+    if (!targetVal && /\brelocat/.test(lt)) {
+      const y = opts.findIndex(o => /^\s*yes\b/i.test(o.t));
+      if (y >= 0) { targetIdx = y; targetVal = opts[y].v || opts[y].t; }
     }
 
     if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
