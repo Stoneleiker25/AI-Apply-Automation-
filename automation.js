@@ -117,13 +117,16 @@ function esc(id){
     .replace(/^(-?)(\d)/, (m, dash, d) => dash + "\\3" + d + " ");
 }
 
+// Digits only. "737-251-6007" was rejected by a phone box that "can only
+// contain numbers" (6 to 15 digits); every form that takes dashes also takes
+// plain digits, and an input mask formats them itself. The country code has
+// its own box, so a US number is its 10 digits.
 function cleanPhone(raw){
   if(!raw) return "";
   const first = String(raw).split(/[,;/]| or /i)[0];
   let d = first.replace(/\D/g, "");
   if (d.length === 11 && d.startsWith("1")) d = d.slice(1);
-  if (d.length !== 10) return first.trim();
-  return d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6);
+  return d || first.trim();
 }
 
 async function isLoggedIn(pg){
@@ -650,7 +653,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone,
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -3409,7 +3412,12 @@ async function fillComboboxes(t, profile, log){
 
       // 7. Select - exact, then synonym, then ISO, then a safe prefix. Never by
       //    position: an unmatched list is left alone.
-      const idx = pickDropdownOption(opts, want);
+      let idx = pickDropdownOption(opts, want);
+      // A list of US states under a "Country" label is the State box.
+      if (idx < 0 && looksLikeStateList(opts)) {
+        const sw = desiredDropdownValue("state", profile || {});
+        if (sw) { want = sw; idx = pickDropdownOption(opts, want); }
+      }
       if (idx < 0) {
         await t.keyboard.press("Escape").catch(() => {});
         log("  ! no option matched " + JSON.stringify(want.query) + " in " + name +
@@ -4582,6 +4590,19 @@ const US_STATES = {
   RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",
   VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"
 };
+const US_STATE_NAMES = new Set(Object.values(US_STATES).map(x => x.toLowerCase()));
+
+// A list made of US states is a State list, whatever its label says. Indeed
+// renders State as an unlabelled second dropdown under "Country", so the label
+// it inherits is "Country" - and it was left on its blank option.
+function looksLikeStateList(texts){
+  let n = 0;
+  for (const x of texts || []) {
+    const v = String(x || "").trim();
+    if (US_STATE_NAMES.has(v.toLowerCase()) || (/^[A-Z]{2}$/.test(v) && US_STATES[v])) n++;
+  }
+  return n >= 8;
+}
 
 // Is this control asking for a telephone country/dialling code?
 function isCountryCodeLabel(label){
@@ -4694,7 +4715,7 @@ function pickOptionIndex(label, texts, profile, opts){
   // is left alone rather than set to the first entry on the list.
   {
     const geoLt = lt.replace(/united states( of america)?/g, " ");
-    const kind = /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
+    const kind = looksLikeStateList(t) ? "state" : /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
     if (kind) {
       const want = desiredDropdownValue(kind, profile || {});
       i = want ? pickDropdownOption(t, want) : -1;
@@ -5189,8 +5210,12 @@ async function fillForm(t, clientName, profile, log, opts) {
     // alone - never a refusal, never junk like "DSF".
     else if (ctx.includes("phone") || ctx.includes("mobile") || ctx.includes("telephone") || inp.type === "tel") {
       const cd = contactDetails(profile);
-      if (!cd.phone || (!cd.fromDashboard.phone && inp.current && inp.current.trim())) continue;
-      val = cleanPhone(cd.phone);
+      const cur = String(inp.current || "").trim();
+      if (cd.phone && (cd.fromDashboard.phone || !cur)) val = cleanPhone(cd.phone);
+      // A number already in the box (Indeed fills it from the account) is kept
+      // - only its dashes, spaces and brackets go.
+      else if (cur && /[^\d]/.test(cur) && /^\+?[\d\s().-]{7,}$/.test(cur)) val = cleanPhone(cur);
+      else continue;
     }
     else if (ctx.includes("email") || inp.type === "email") {
       const cd = contactDetails(profile);
@@ -5584,7 +5609,8 @@ async function fillForm(t, clientName, profile, log, opts) {
     // "United States" inside a question ("authorized to work in the United
     // States?") does not make it a state question.
     const geoLt = lt.replace(/united states( of america)?/g, " ");
-    const geoKind = countryCode ? "" : /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
+    const geoKind = countryCode ? "" : looksLikeStateList(opts.map(o => o.t)) ? "state"
+      : /\bcountry\b/.test(lt) ? "country" : /\b(state|province)\b/.test(geoLt) ? "state" : "";
     let geoField = false;
     if (geoKind) {
       const want = desiredDropdownValue(geoKind, profile || {});
