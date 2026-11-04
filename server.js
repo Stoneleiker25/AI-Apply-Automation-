@@ -2062,7 +2062,7 @@ are you a veteran | No"></textarea>
       submitted: 'sent', reached_submit_dryrun: 'sent',
       validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
       not_easy_apply: 'external', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
-      already_applied: 'skipped'
+      already_applied: 'skipped', job_closed: 'skipped'
     };
     const KIND_LOOK = {
       sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },

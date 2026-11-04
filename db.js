@@ -30,7 +30,8 @@ let failReason = "";
 const DONE = new Set(["submitted", "reached_submit_dryrun", "already_applied"]);
 // Statuses that mean this posting is not applicable through the automation at
 // all. Re-visiting one wastes a slot on a job that will fail the same way.
-const DEAD = new Set(["not_easy_apply", "no_apply_button"]);
+// job_closed: Indeed said the posting no longer takes applications.
+const DEAD = new Set(["not_easy_apply", "no_apply_button", "job_closed"]);
 
 export const MAX_RETRIES = Number(process.env.APPDB_MAX_RETRIES || 3);
 

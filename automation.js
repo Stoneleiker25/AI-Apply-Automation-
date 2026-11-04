@@ -282,7 +282,10 @@ async function isNav(el){
 // employer-site button gets clicked while the engine believes it pressed the
 // Indeed one, sending the applicant off Indeed entirely. No caller ever asks
 // for these by name, so denying them costs nothing and closes the hole.
-const BTN_DENY = /don['’]?t|do not|cancel|go back|report|delete|remove|withdraw|appl(?:y|ication)\s+(?:on|at|via|through)\b[^.]{0,30}\b(?:compan|employer|external|third|partner|their)|appl(?:y|ying)\s+external|(?:compan(?:y|ies)|employer)(?:'s|s')?\s+(?:web)?site/i;
+// "Return to job search" and friends leave the application. The sole-primary
+// fallback pressed it on Indeed's "you may not meet the requirements" screen and
+// abandoned the application; only a caller that names it may press it.
+const BTN_DENY = /don['’]?t|do not|cancel|go back|report|delete|remove|withdraw|return to (job )?search|back to (job )?search|search jobs|find (more )?jobs|appl(?:y|ication)\s+(?:on|at|via|through)\b[^.]{0,30}\b(?:compan|employer|external|third|partner|their)|appl(?:y|ying)\s+external|(?:compan(?:y|ies)|employer)(?:'s|s')?\s+(?:web)?site/i;
 function deniedMismatch(candidateText, wantedText){
   return BTN_DENY.test(candidateText || "") && !BTN_DENY.test(wantedText || "");
 }
@@ -653,7 +656,9 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone, endPageKind,
+  // Test-only: drive one whole application against fixture pages.
+  apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
   // Test-only: lets the dry-run interlocks be exercised without a full run.
   __setDryRun: v => { _dryRun = !!v; },
@@ -5747,16 +5752,19 @@ async function fillForm(t, clientName, profile, log, opts) {
 async function hasJobs(p){ for (const s of JSELS) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} } return false; }
 async function doSearch(p, st, loc, log){
   const q = encodeURIComponent(st), l = encodeURIComponent(loc); log("  Indeed: '" + st + "'...");
-  await p.goto("https://www.indeed.com/jobs?q=" + q + "&l=" + l + "&sort=date&sc=0kf%3Aattr(KWYQL)%3B", { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); await p.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
+  // No "Easily apply" filter in the address: the code it used (KWYQL) now
+  // narrows a search to a handful of results with no page 2 - a 20-job run
+  // found 6. Each card's Easily apply badge is read instead, and those jobs go
+  // first.
+  await p.goto("https://www.indeed.com/jobs?q=" + q + "&l=" + l + "&sort=date", { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); await p.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
   if (await hasJobs(p)) return true;
   await p.goto("https://www.indeed.com/jobs?q=" + q + "&l=" + l, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
-  if (await hasJobs(p)) { const u = p.url(); if (!u.includes("KWYQL")) await p.goto(u + "&sc=0kf%3Aattr(KWYQL)%3B", { timeout: T, waitUntil: "domcontentloaded" }); return true; }
+  if (await hasJobs(p)) return true;
   await p.goto("https://www.indeed.com", { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1000);
   for (const s of ['input#text-input-what', 'input[name="q"]']) { try { const i = p.locator(s).first(); if ((await i.count()) > 0) { await i.click(); await i.press("Control+a"); await i.type(st, { delay: 15 }); break; } } catch {} }
   for (const s of ['input#text-input-where', 'input[name="l"]']) { try { const i = p.locator(s).first(); if ((await i.count()) > 0) { await i.click(); await i.press("Control+a"); await i.type(loc, { delay: 15 }); break; } } catch {} }
   await btn(p, ["Search", "Find jobs"]); await p.waitForTimeout(2000);
   try { await p.locator('button[aria-label="close"]').first().click(); } catch {}
-  const u = p.url(); if (u.includes("/jobs") && !u.includes("KWYQL")) await p.goto(u + "&sc=0kf%3Aattr(KWYQL)%3B", { timeout: T, waitUntil: "domcontentloaded" });
   return await hasJobs(p);
 }
 
@@ -5805,8 +5813,17 @@ async function getIndeed(p, st, loc, mx, log, keep){
   keep = keep || (() => true);
   let eaTotal = all.filter(j => j.easyApply && keep(j)).length;
   for (let pg = 1; pg < maxPages && eaTotal < mx; pg++) {
-    let u = base; if (u.includes("start=")) u = u.replace(/start=\d+/, "start=" + (pg * 10)); else u += "&start=" + (pg * 10);
-    try { await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500); const js = await scrape(p); if (!js.length) break; let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply && keep(j)) ea++; } eaTotal += ea; log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)"); } catch { break; }
+    // Indeed's own Next link first; the start= address is the fallback.
+    let u = await p.$eval('a[data-testid="pagination-page-next"]', x => x.href).catch(() => "");
+    if (!u) { u = base; if (u.includes("start=")) u = u.replace(/start=\d+/, "start=" + (pg * 10)); else u += "&start=" + (pg * 10); }
+    try {
+      await p.goto(u, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
+      const js = await scrape(p);
+      if (!js.length) { log("  p" + (pg + 1) + ": no results - end of the list"); break; }
+      let a = 0, ea = 0; for (const j of js) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); a++; if (j.easyApply && keep(j)) ea++; } eaTotal += ea;
+      log("  p" + (pg + 1) + ": +" + a + " (" + all.length + ", " + ea + " Easily apply)");
+      if (!a) break;                                   // nothing new: the list has run out
+    } catch (e) { log("  p" + (pg + 1) + ": could not load (" + String((e && e.message) || e).slice(0, 60) + ")"); break; }
   }
   return all;
 }
@@ -5929,7 +5946,9 @@ async function getSH(p, st, loc, mx, log, keep){
   return all;
 }
 
-async function getCo(p){ for (const s of ["[data-company-name]", '[data-testid="inlineHeader-companyName"] a', ".jobsearch-InlineCompanyRating a", '[data-testid="viewJobCompanyName"]']) { try { const t = await p.$eval(s, e => e.innerText.trim()); if (t) return t; } catch {} } return "this company"; }
+// [data-testid="company-info-metadata"] is where Indeed puts it now ("Vestwell
+// · 3.3 · Austin, TX") - first line only.
+async function getCo(p){ for (const s of ["[data-company-name]", '[data-testid="inlineHeader-companyName"] a', ".jobsearch-InlineCompanyRating a", '[data-testid="viewJobCompanyName"]', '[data-testid="company-info-metadata"]']) { try { const t = await p.$eval(s, e => (e.innerText || "").split("\n").map(x => x.trim()).filter(x => x && x !== "·")[0] || ""); if (t) return t; } catch {} } return "this company"; }
 function getTab(ctx, mp){ for (const p of ctx.pages()) if (p !== mp && (p.url().includes("smartapply") || p.url().includes("indeedapply") || p.url().includes("apply"))) return p; return null; }
 async function getFrame(p){ for (const f of p.frames()) if (f !== p.mainFrame() && (f.url().includes("indeedapply") || f.url().includes("apply"))) return f; for (const s of ['iframe[title*="application"]', 'iframe[src*="indeedapply"]']) { try { const e = p.locator(s).first(); if ((await e.count()) > 0) { const f = await e.contentFrame(); if (f) return f; } } catch {} } return null; }
 // Indeed hydrates the apply widget client-side AFTER domcontentloaded, so a
@@ -6547,6 +6566,28 @@ async function waitForAdvance(t, beforeSig, maxMs){
 // fill and no Continue button, so the engine used to wait out the surface
 // check and report it as leaving the flow.
 const ALREADY_APPLIED_RE = /\byou(?:'|’)?ve already applied\b|\byou have already applied\b|\balready applied (?:to|for) this (?:job|position|role)\b/i;
+// Indeed's other end pages. Only a page with NO form fields counts, so an
+// intro line like "Thank you for applying to Acme - please answer..." on a
+// question page is never taken for a confirmation.
+const SUBMITTED_PAGE_RE = /\byour application (has been|was) (submitted|sent)\b|\bapplication submitted\b|\bthank(s| you) for applying\b|\bwe(?:'|’)?ve received your application\b|\bwe received your application\b/i;
+const CLOSED_PAGE_RE = /\bno longer (accepting applications|available)\b|\bthis job (has )?expired\b|\bjob (posting )?(has been )?(closed|removed)\b/i;
+async function endPageKind(o){
+  if (!o) return "";
+  try {
+    const p = await o.evaluate(() => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const m = document.querySelector('main, [role="main"]') || document.body;
+      const fields = [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter(vis).length;
+      return { txt: ((m && m.innerText) || "").slice(0, 3000), fields };
+    });
+    if (ALREADY_APPLIED_RE.test(p.txt)) return "already";
+    if (p.fields) return "";
+    if (SUBMITTED_PAGE_RE.test(p.txt)) return "submitted";
+    if (CLOSED_PAGE_RE.test(p.txt)) return "closed";
+  } catch {}
+  return "";
+}
+
 async function alreadyAppliedPage(o){
   if (!o) return false;
   try {
@@ -6808,7 +6849,11 @@ export async function runAutomation(cl, cfg, onLog){
     const mx = cfg.maxJobs || 50;
     try {
       let jobs = [];
-      const keepJob = j => !skipReason(j, cl.profile);
+      // Only postings this run can actually use count towards the paging goal:
+      // not on the skip list, and not already applied to. Counting the latter
+      // stopped a SimplyHired search at page 2 with 10 usable jobs out of 20.
+      const doneUrls = new Set(Array.isArray(cfg.skipUrls) ? cfg.skipUrls : []);
+      const keepJob = j => !skipReason(j, cl.profile) && !doneUrls.has(j.url);
       if (src.includes("indeed")) jobs.push(...await getIndeed(pg, st, cl.location, mx, log, keepJob));
       if (src.includes("simplyhired")) jobs.push(...await getSH(pg, st, cl.location, mx, log, keepJob));
       // The client's skip lists (DataAnnotation by default): left out before
@@ -7021,7 +7066,11 @@ async function apply(mp, job, cl, log){
   // application surface and press "Save and close" after a failure.
   let at = null, wt = null;
   try {
-    await mp.goto(job.url, { timeout: T, waitUntil: "domcontentloaded" }); await mp.waitForTimeout(1000);
+    // An Indeed result link (/rc/clk?jk=...) can land on the SEARCH page with
+    // the job in a side panel - filters and all. Open the job's own page.
+    const jk = (job.source === "Indeed" && String(job.url).match(/[?&](?:jk|vjk)=([0-9a-f]{8,})/i) || [])[1];
+    const openUrl = jk ? "https://www.indeed.com/viewjob?jk=" + jk : job.url;
+    await mp.goto(openUrl, { timeout: T, waitUntil: "domcontentloaded" }); await mp.waitForTimeout(1000);
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
     {
@@ -7078,7 +7127,22 @@ async function apply(mp, job, cl, log){
       log("  + Handing off to the Indeed Easy Apply engine (" + hostOf(sh.url) + ")");
     } else {
       await scrollAll(mp);
-      let ac = await btn(mp, ["Apply now", "Apply with Indeed", "Easily apply", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
+      // Indeed's real apply control first, by its fixed test id - a LINK, so a
+      // text search that tries buttons first found the search page's "Easily
+      // apply" FILTER button instead and left the application. "Easily apply"
+      // is a badge, never an apply label.
+      let ac = null;
+      for (const s of ['a[data-testid="viewjob-indeed-apply"]', '[data-testid="indeedApplyButton"]', '#indeedApplyButton', '.jobsearch-IndeedApplyButton']) {
+        try {
+          const b = mp.locator(s).first();
+          if ((await b.count()) > 0 && await b.isVisible().catch(() => false) && await clickWithRecovery(mp, b, "Apply with Indeed")) {
+            ac = ((await b.innerText().catch(() => "")) || "Apply with Indeed").trim();
+            log('  [Button] Clicked "' + ac + '"');
+            break;
+          }
+        } catch {}
+      }
+      if (!ac) ac = await btn(mp, ["Apply now", "Apply with Indeed", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
       if (!ac) { for (const s of ["#indeedApplyButton", ".jobsearch-IndeedApplyButton"]) { try { const b = mp.locator(s).first(); if ((await b.count()) > 0) { await b.click({ force: true }); ac = "Apply"; break; } } catch {} } }
       if (!ac) { r.status = "no_apply_button"; log("  x No button"); return r; }
       log("  + Apply");
@@ -7114,11 +7178,24 @@ async function apply(mp, job, cl, log){
       // "You've already applied to this job": press Return to job search and
       // move on. Recorded as already_applied, so it is never tried again.
       {
-        let doneHere = null;
+        let doneHere = null, endKind = "";
         for (const o of [wt, at, mp]) {
-          if (o && isApplyUrl(urlOfSurface(o)) && await alreadyAppliedPage(o)) { doneHere = o; break; }
+          if (o && isApplyUrl(urlOfSurface(o))) { endKind = await endPageKind(o); if (endKind) { doneHere = o; break; } }
         }
-        if (doneHere) {
+        // Indeed's own confirmation: it went through (sometimes the last
+        // button on a page is "Continue" and still submits).
+        if (endKind === "submitted") {
+          log("  +++ SUBMITTED +++");
+          log("    (Indeed's confirmation page)");
+          r.status = "submitted";
+          break;
+        }
+        if (endKind === "closed") {
+          log("  x Indeed says this job is no longer accepting applications - moving on");
+          r.status = "job_closed";
+          break;
+        }
+        if (endKind === "already") {
           log("  = Already applied to this job (same Indeed account) - returning to job search");
           await btn(doneHere, ["Return to job search"]).catch(() => {});
           r.status = "already_applied";
@@ -7453,7 +7530,10 @@ async function apply(mp, job, cl, log){
         continue;
       }
 
-      let cont = await btn(wt, ["Continue", "Next", "Save and continue"], { fallbackPrimary: true });
+      // "Apply anyway" / "Continue applying": Indeed's "you may not meet the
+      // employer's requirements" screen. The operator's rule is to apply anyway.
+      let cont = await btn(wt, ["Continue", "Next", "Save and continue", "Apply anyway", "Continue applying",
+                                "Continue anyway", "Continue to application", "Continue with application"], { fallbackPrimary: true });
       if (cont) {
         log("  -> " + cont);
         const beforeUrl = wt.url ? (wt.url() || "") : "";
@@ -7503,12 +7583,13 @@ async function apply(mp, job, cl, log){
           }
           // The submit screen and the already-applied page are handled at the
           // top of the next step, by the paths built for them.
-          if (await submitScreenPresent(wt).catch(() => false) || await alreadyAppliedPage(wt)) { late = "next-step"; break; }
+          if (await submitScreenPresent(wt).catch(() => false) || await endPageKind(wt)) { late = "next-step"; break; }
           try {
             await fillFormWithRescan(wt, cl.name, cl.profile || {}, log);
             await ensureRadiosAnswered(wt, cl.profile || {}, log);
           } catch {}
-          late = await btn(wt, ["Continue", "Next", "Review your application", "Save and continue"], { fallbackPrimary: true });
+          late = await btn(wt, ["Continue", "Next", "Review your application", "Save and continue", "Apply anyway",
+                                "Continue applying", "Continue anyway", "Continue to application"], { fallbackPrimary: true });
           if (late) {
             log("  -> " + late);
             await waitForAdvance(wt, beforeSig, 4000);
