@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone, endPageKind,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
@@ -1065,17 +1065,21 @@ function analyzeResumeEvidence(q, e) {
   let matchType = "no_evidence";
 
   // Common question patterns that benefit from intelligent analysis
+  // Whole words only. Substrings answered questions they had nothing to do
+  // with: "age" inside "language" made "Sign Language?" and "Do you speak a
+  // language other than English?" an age question - Yes, 95% - and "api"
+  // inside "capital", "service" inside "military service" did the same.
   const patterns = {
-    driver_license: /driver|license|driving|cdl|commercial|transportation/i,
-    reliable_transport: /transportation|commute|travel|vehicle|car|drive/i,
-    relocation: /relocate|relocat|willing|move|moving|relocation|location/i,
-    travel: /travel|traveling|willing.*travel|international|frequent.*travel/i,
-    background_check: /background|criminal|check|conviction|clear/i,
-    drug_test: /drug|test|substance|screening/i,
-    age_18_plus: /18|age|minor|adult|legal.*age/i,
-    technical_skills: /programming|coding|develop|software|c\+\+|java|python|javascript|react|angular|node|sql|database|api|aws|azure|cloud/i,
-    management: /manage|leadership|lead|team.*lead|supervisor|director|manager|oversee/i,
-    customer_service: /customer|client|service|support|communication|interpersonal/i
+    driver_license: /\b(driver'?s?|driving|cdl|commercial driver)\b|\bdriver'?s? licen[cs]e\b/i,
+    reliable_transport: /\b(transportation|commute|commuting|vehicle|car)\b|\breliably (get|travel)\b/i,
+    relocation: /\b(relocate|relocating|relocation|move|moving)\b/i,
+    travel: /\b(travel|traveling|travelling)\b/i,
+    background_check: /\b(background|criminal|conviction)\b/i,
+    drug_test: /\b(drug|substance|screening)\b|\bdrug test/i,
+    age_18_plus: /\b(18|eighteen)\b|\bage\b|\bminor\b|\badult\b|\blegal(ly)? (working )?age\b/i,
+    technical_skills: /\b(programming|coding|developer|software|java|python|javascript|react|angular|node|sql|database|api|aws|azure|cloud)\b|c\+\+/i,
+    management: /\b(manage|managing|management|leadership|lead|supervisor|supervise|director|manager|oversee)\b/i,
+    customer_service: /\b(customer|customers|client|clients|customer service|interpersonal)\b/i
   };
 
   // Analyze question against patterns
@@ -2404,14 +2408,18 @@ async function fillMultiSelects(t, profile, log){
       // Which options should end up ticked?
       let wanted = [];
       const consentish = AGREEMENT_Q_RE.test(g.label) || AGREEMENT_Q_RE.test(g.context) ||
-                         texts.some(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify)\b/i.test(x));
-      const list = multiSelectProfileList(g.label, profile);
+                         texts.some(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify|attest)\b/i.test(x));
+      // An agreement is decided as one BEFORE any profile list: "I certify that
+      // I have read ... the information on my application" matched the
+      // software list rule on the word "application" and was left blank.
+      const agreement = consentish && !SELF_ID_Q_RE.test(g.label);
+      const list = agreement ? null : multiSelectProfileList(g.label, profile);
 
       if (list) {
         wanted = texts.filter(x => multiSelectWants(x, list.values));
-      } else if (consentish && !SELF_ID_Q_RE.test(g.label)) {
+      } else if (agreement) {
         // An agreement: take the affirmative option(s), never a refusal.
-        wanted = texts.filter(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify|yes)\b/i.test(x) &&
+        wanted = texts.filter(x => /^\s*(i\s+)?(consent|agree|accept|acknowledge|certify|attest|confirm|understand|have read|yes)\b/i.test(x) &&
                                    !/\b(do not|don'?t|decline|disagree|refuse)\b/i.test(x));
         if (!wanted.length && texts.length === 1) wanted = [texts[0]];   // single "Yes" tick
       }
@@ -4077,6 +4085,36 @@ function clearanceOptionIndex(question, options, pr){
   return -2;
 }
 
+// ---- Languages, from the Dashboard ------------------------------------------
+// "Sign Language?", "Do you speak a language other than English?", "Do you
+// speak Spanish?" - Yes only when the Dashboard's Languages list says so.
+// Entries that are not a language name ("DFSA", left from a test) are ignored.
+const LANGUAGE_NAMES = ["english", "spanish", "french", "german", "italian", "portuguese", "chinese", "mandarin",
+  "cantonese", "japanese", "korean", "vietnamese", "tagalog", "filipino", "arabic", "hindi", "urdu", "bengali",
+  "punjabi", "russian", "ukrainian", "polish", "farsi", "persian", "hebrew", "greek", "turkish", "dutch", "swahili",
+  "somali", "haitian creole", "creole", "navajo", "thai", "lao", "hmong", "khmer", "amharic", "burmese", "nepali",
+  "gujarati", "tamil", "telugu", "marathi", "asl", "american sign language", "sign language"];
+function dashboardLanguages(pr){
+  return String((pr && pr.languages) || "").toLowerCase().split(/[,;\/\n]+|\band\b/)
+    .map(x => x.replace(/\(.*?\)/g, "").trim())
+    .filter(x => LANGUAGE_NAMES.includes(x) || /\bsign language\b/.test(x));
+}
+// "Yes" / "No", or null when the question is not about the applicant's languages.
+function languageAnswer(question, pr){
+  const q = String(question || "").toLowerCase();
+  if (!/\blanguages?\b|\bbilingual\b|\bmultilingual\b|\bsign language\b|\basl\b|\bspeak\b|\bfluent\b/.test(q)) return null;
+  const langs = dashboardLanguages(pr);
+  const signs = l => l === "asl" || /\bsign language\b/.test(l);
+  if (/\bsign language\b|\basl\b/.test(q)) return langs.some(signs) ? "Yes" : "No";
+  for (const n of LANGUAGE_NAMES) {
+    if (n === "english" || n === "asl" || /sign language/.test(n)) continue;
+    if (new RegExp("\\b" + n + "\\b").test(q)) return langs.includes(n) ? "Yes" : "No";
+  }
+  if (/\b(other than english|another language|second language|foreign language|additional language|bilingual|multilingual)\b/.test(q))
+    return langs.some(l => l !== "english") ? "Yes" : "No";
+  return null;
+}
+
 // ---- Arithmetic checks ("Solve the math problem, five plus seven") ---------
 // A human-verification question, not an essay. It went to the AI writer and got
 // a paragraph, which the form rejected: "Answer must be a valid number".
@@ -4229,6 +4267,12 @@ function decideAnswer(qText, optTexts, pr) {
   {
     const m = solveMathQuestion(qText);
     if (m != null) { const k = optTexts.findIndex(o => String(o).trim() === m); if (k >= 0) return optTexts[k]; }
+  }
+
+  // Languages: from the Dashboard's Languages list, never assumed.
+  if (optTexts.some(o => /^\s*yes\b/i.test(o)) && optTexts.some(o => /^\s*no\b/i.test(o))) {
+    const la = languageAnswer(qText, pr);
+    if (la) return la;
   }
 
   // Security clearance: from the Dashboard, never guessed.
@@ -5477,9 +5521,13 @@ async function fillForm(t, clientName, profile, log, opts) {
     } catch {}
   }
 
+  // A box whose OWN label refuses ("I do not agree", "I decline") is never
+  // ticked: next to "I agree" it shares the agreement wording around it, and
+  // both used to be ticked.
+  const REFUSAL_BOX_RE = /\b(do not|don'?t|disagree|decline|refuse|not agree|not accept|not consent)\b/i;
   for (const cb of formData.checkboxes) {
     const text = ((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")).toLowerCase();
-    const shouldCheck = looksLikeAgreementText(text);
+    const shouldCheck = looksLikeAgreementText(text) && !REFUSAL_BOX_RE.test(cb.label || cb.aria || "");
     if (!shouldCheck) continue;
 
     let el = null, done = false;
@@ -5551,7 +5599,8 @@ async function fillForm(t, clientName, profile, log, opts) {
   }
 
   for (const cb of formData.checkboxes) {
-    const shouldCheck = looksLikeAgreementText((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || ""));
+    const shouldCheck = looksLikeAgreementText((cb.label || "") + " " + (cb.aria || "") + " " + (cb.parent || "")) &&
+                        !REFUSAL_BOX_RE.test(cb.label || cb.aria || "");
     if (shouldCheck) {
       try {
         const el = cb.id ? t.locator('#' + esc(cb.id)) : null;
@@ -6930,7 +6979,9 @@ export async function runAutomation(cl, cfg, onLog){
           if (_onResult) await _onResult(_r).catch(() => {});
         }
         await cleanup(pg);
-        const companySite = _r.status === "not_easy_apply" || _r.status === "excluded";
+        // Passed over without using a slot: a company-site posting, a skip-list
+        // posting, or one the Indeed account had already applied to.
+        const companySite = _r.status === "not_easy_apply" || _r.status === "excluded" || _r.status === "already_applied";
         if (companySite) passedOver++; else counted++;
         if ((i + 1) % 25 === 0) logMemory("After " + (i + 1) + " applications");
         if (counted < goal && i < jobs.length - 1) {
@@ -6948,7 +6999,7 @@ export async function runAutomation(cl, cfg, onLog){
           }
         }
       }
-      if (passedOver) log("  Company-site postings passed over (not counted): " + passedOver);
+      if (passedOver) log("  Postings passed over - company site, skip list or already applied (not counted): " + passedOver);
     } catch (e) { log("Error: " + e.message); }
 
     return res;
@@ -7196,7 +7247,7 @@ async function apply(mp, job, cl, log){
           break;
         }
         if (endKind === "already") {
-          log("  = Already applied to this job (same Indeed account) - returning to job search");
+          log("  ~ Already applied to this job (same Indeed account) - passed over, not counted");
           await btn(doneHere, ["Return to job search"]).catch(() => {});
           r.status = "already_applied";
           r.reason = "ALREADY_APPLIED";

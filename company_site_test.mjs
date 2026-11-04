@@ -33,12 +33,12 @@ log("=== Live counters (the Dashboard tiles while a run is going) ===");
     "[3/7] Category Analyst", '  ~ Company site ("Apply Now") - passed over, not counted',
     "[3/7] Private Equity Senior Analyst", '  ~ Company site ("Apply Now") - passed over, not counted',
     "[3/7] Data Analyst", "  +++ SUBMITTED +++",
-    "[4/7] FinTech Product Analyst", "  = Already applied to this job (same Indeed account) - returning to job search",
+    "[4/7] FinTech Product Analyst", "  ~ Already applied to this job (same Indeed account) - passed over, not counted",
     "[5/7] Legal Analyst", "  ~ Company site (not Easy Apply) - passed over, not counted",
   ];
   for (const m of lines) ingestLog(S, m);
-  check("a skipped job counts once, not once per line", S.skippedCount === 2, S.skippedCount);
-  check("company-site postings are NOT counted as skipped", S.externalCount === 3, S.externalCount);
+  check("a skipped job counts once, not once per line", S.skippedCount === 1, S.skippedCount);
+  check("company-site and already-applied postings are NOT counted as skipped", S.externalCount === 4, S.externalCount);
   check("submitted still counted", S.submittedCount === 2, S.submittedCount);
 }
 
@@ -71,14 +71,14 @@ try {
   log("\n=== Run history ===");
   const h = await (await fetch(base + "/api/history")).json();
   const r0 = (h.runs || [])[0] || {};
-  check("total is the 7 jobs tried, not 18", r0.total === 7, r0.total);
-  check("skipped is 2, not 13 or 25", r0.skipped === 2, r0.skipped);
-  check("the 11 company-site postings are reported on their own", r0.companySite === 11, r0.companySite);
+  check("total is the 6 jobs tried, not 18 (already applied is not counted)", r0.total === 6, r0.total);
+  check("skipped is 1, not 13 or 25", r0.skipped === 1, r0.skipped);
+  check("the 12 passed-over postings (11 company site + 1 already applied) are reported on their own", r0.companySite === 12, r0.companySite);
 
   log("\n=== One client's results ===");
   const cr = await (await fetch(base + "/api/clients/" + encodeURIComponent(CLIENT) + "/results")).json();
-  check("the recent list holds real applications only", (cr.recent || []).length === 7 && !(cr.recent || []).some(a => a.status === "not_easy_apply"), (cr.recent || []).length);
-  check("the last run reads 5 of 7", cr.runs && cr.runs[0] && cr.runs[0].total === 7 && cr.runs[0].submitted === 5, cr.runs && cr.runs[0]);
+  check("the recent list holds real applications only", (cr.recent || []).length === 6 && !(cr.recent || []).some(a => a.status === "not_easy_apply" || a.status === "already_applied"), (cr.recent || []).length);
+  check("the last run reads 5 of 6", cr.runs && cr.runs[0] && cr.runs[0].total === 6 && cr.runs[0].submitted === 5, cr.runs && cr.runs[0]);
 
   log("\n=== The Dashboard ===");
   await page.goto(base, { waitUntil: "domcontentloaded" });
@@ -88,11 +88,11 @@ try {
   await page.waitForSelector("#clientResults .cr-tiles", { timeout: 5000 });
   const tiles = await page.$$eval("#clientResults .cr-tile", ts => Object.fromEntries(ts.map(t => [t.querySelector(".cr-lbl").textContent, t.querySelector(".cr-num").textContent])));
   log("  tiles: " + JSON.stringify(tiles));
-  check("All applications = 7", tiles["All applications"] === "7", tiles["All applications"]);
-  check("Skipped = 2", tiles["Skipped"] === "2", tiles["Skipped"]);
+  check("All applications = 6", tiles["All applications"] === "6", tiles["All applications"]);
+  check("Skipped = 1", tiles["Skipped"] === "1", tiles["Skipped"]);
   check("Success rate = 83% (5 of 6 tried; already-applied not counted)", tiles["Success rate"] === "83%", tiles["Success rate"]);
   const text = await page.textContent("#clientResults");
-  check("the 11 company-site postings are noted separately", /11 company-site posting\(s\) passed over - not counted/.test(text), text.slice(0, 200));
+  check("the 12 passed-over postings are noted separately", /12 posting\(s\) passed over - not counted/.test(text), text.slice(0, 200));
   check("no company-site rows in the recent list", !/Company-site job/.test(text));
   check("no script errors at any point", errs.length === 0, errs[0]);
 
