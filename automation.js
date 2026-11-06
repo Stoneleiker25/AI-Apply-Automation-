@@ -657,6 +657,7 @@ export const __testables = {
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
   scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
   get AF(){ return { SEEN: AF_SEEN, REF: AF_REF, MAX_DYNAMIC_PASSES }; },
@@ -6970,6 +6971,9 @@ export async function runAutomation(cl, cfg, onLog){
         const _t0 = Date.now();
         const _r = await apply(pg, jobs[i], cl, log);
         _r.durationMs = Date.now() - _t0;      // how long this application took
+        // Verification left undone: stop - every later job would hit the same
+        // wall. Nothing is recorded, so the job is tried again next run.
+        if (_r.status === "verification_required") break;
         // A skip-list posting is the operator's choice, not an application:
         // nothing is recorded for it.
         if (_r.status !== "excluded") {
@@ -7110,6 +7114,31 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
   }
 }
 
+// ---- Indeed's verification wall -------------------------------------------
+// "Additional Verification Required" / "Verify you are human" in place of the
+// job page. A person completes it in the browser; the engine only notices it,
+// waits, and never mistakes it for a job without an Indeed apply button.
+let VERIFY_WAIT_MS = 180000;
+async function verificationWall(p){
+  try {
+    return await p.evaluate(() => {
+      const t = (document.title + " " + ((document.body && document.body.innerText) || "").slice(0, 2000)).toLowerCase();
+      return /additional verification required|verify you are human|verifying you are human|just a moment\.\.\.|press (&|and) hold/.test(t) ||
+             !!document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-running, #cf-challenge-running');
+    });
+  } catch { return false; }
+}
+async function waitVerificationCleared(p, maxMs, log){
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    await _control.pauseGate(log);
+    if (_control.stopRequested()) return false;
+    try { await p.waitForTimeout(2000); } catch { return false; }
+    if (!(await verificationWall(p))) return true;
+  }
+  return false;
+}
+
 async function apply(mp, job, cl, log){
   const r = { client: cl.name, jobTitle: job.title, url: job.url, source: job.source || "", status: "unknown", timestamp: new Date().toISOString() };
   resetAction();
@@ -7122,6 +7151,16 @@ async function apply(mp, job, cl, log){
     const jk = (job.source === "Indeed" && String(job.url).match(/[?&](?:jk|vjk)=([0-9a-f]{8,})/i) || [])[1];
     const openUrl = jk ? "https://www.indeed.com/viewjob?jk=" + jk : job.url;
     await mp.goto(openUrl, { timeout: T, waitUntil: "domcontentloaded" }); await mp.waitForTimeout(1000);
+    if (await verificationWall(mp)) {
+      log('  ! Indeed is showing "Additional Verification Required" - complete it in the browser window; waiting up to ' + Math.round(VERIFY_WAIT_MS / 60000) + " min...");
+      if (!(await waitVerificationCleared(mp, VERIFY_WAIT_MS, log))) {
+        r.status = "verification_required";
+        log("  x Verification was not completed - stopping the run here so no job is marked wrongly.");
+        return r;
+      }
+      log("  + Verification done - continuing with this job");
+      await mp.waitForTimeout(1500);
+    }
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
     {
