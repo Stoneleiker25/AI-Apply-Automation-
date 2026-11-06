@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -3778,7 +3778,7 @@ async function ensureRadiosAnswered(t, profile, log){
         continue;
       }
     }
-    if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().startsWith(String(answer).toLowerCase()));
+    if (idx < 0) idx = plainAnswerIndex(g.options, answer);
     if (idx < 0) idx = g.options.findIndex(o => o.toLowerCase().includes(String(answer).toLowerCase()));
     if (idx < 0) idx = 0;
     log("  ? " + (g.question || g.name).slice(0, 90));
@@ -4258,6 +4258,23 @@ async function chooseFromList(label, list, profile){
   }
   if (_ai) { try { return await aiPickOption(label, list); } catch {} }
   return -1;
+}
+
+// Which option a plain "Yes"/"No" answer means. Several options can start with
+// "No": "No, completed or currently taking the 40-hour training" and "No, I
+// haven't started RBT training" - taking the first claimed training the client
+// never had. For "No", the option that claims nothing wins.
+function plainAnswerIndex(options, answer){
+  const a = String(answer || "").toLowerCase().trim();
+  const o = (options || []).map(x => String(x || "").toLowerCase());
+  const starts = o.map((x, i) => (x.startsWith(a) || options[i] === answer) ? i : -1).filter(i => i >= 0);
+  if (starts.length > 1 && a === "no") {
+    const claimsNothing = i => /\b(haven'?t|have not|has not|never|none|no experience|not started|don'?t have|do not have)\b/.test(o[i]) &&
+                               !/\b(completed|currently|certified|taking|enrolled|have (a|an|the))\b/.test(o[i]);
+    const k = starts.find(claimsNothing);
+    if (k != null) return k;
+  }
+  return starts.length ? starts[0] : -1;
 }
 
 function decideAnswer(qText, optTexts, pr) {
@@ -5216,9 +5233,7 @@ async function fillForm(t, clientName, profile, log, opts) {
         continue;
       }
     } else {
-      for (let i = 0; i < group.options.length; i++) {
-        if (group.options[i].toLowerCase().startsWith(answer.toLowerCase()) || group.options[i] === answer) { targetIdx = i; break; }
-      }
+      targetIdx = plainAnswerIndex(group.options, answer);
       if (targetIdx === -1) {
         for (let i = 0; i < group.options.length; i++) {
           if (group.options[i].toLowerCase().includes(answer.toLowerCase())) { targetIdx = i; break; }
