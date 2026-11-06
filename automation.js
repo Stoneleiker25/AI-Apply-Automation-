@@ -4273,6 +4273,18 @@ function decideAnswer(qText, optTexts, pr) {
     if (m != null) { const k = optTexts.findIndex(o => String(o).trim() === m); if (k >= 0) return optTexts[k]; }
   }
 
+  // "How fluently?" - the follow-up to "Do you speak another language?". It
+  // went to the AI, which gave no usable answer three times, and that saved a
+  // fully filled application as a draft. With no other language on the
+  // Dashboard: "None / Not applicable", else the lowest level - never "Good".
+  if (/\bhow fluent(ly)?\b|\bfluency\b|\blevel of (proficiency|fluency)\b/i.test(qText) &&
+      !dashboardLanguages(pr).some(l => l !== "english")) {
+    const none = optTexts.find(o => /\b(none|n\/?a|not applicable|no fluency|do not speak|don'?t speak)\b/i.test(o));
+    if (none) return none;
+    const low = optTexts.find(o => /\b(beginner|basic|elementary|limited|poor|fair|novice|minimal)\b/i.test(o));
+    if (low) return low;
+  }
+
   // Languages: from the Dashboard's Languages list, never assumed.
   if (optTexts.some(o => /^\s*yes\b/i.test(o)) && optTexts.some(o => /^\s*no\b/i.test(o))) {
     const la = languageAnswer(qText, pr);
