@@ -2208,7 +2208,9 @@ function customAnswerFor(question, pr){
 // Dashboard's skill lists: an option is ticked only when the resume actually
 // mentions it. Every significant word in the option has to be evidenced, so
 // "Data warehousing concepts" needs warehousing, not just "data".
-const RESUME_LIST_Q_RE = /\b(worked with|work(ed)? on|have you used|used any|experience (with|in|using)|familiar(ity)? with|proficien\w*|exposure to|knowledge of|hands-on)\b/i;
+// "What best describes your experience? (select all that apply)" too - an RBT
+// form's list of experience claims, left blank in a live run.
+const RESUME_LIST_Q_RE = /\b(worked with|work(ed)? on|have you used|used any|experience (with|in|using)|familiar(ity)? with|proficien\w*|exposure to|knowledge of|hands-on|describes? your (experience|background))\b/i;
 const NONE_OPT_RE = /\b(none of (the|these)( above)?|not applicable|no experience)\b|^\s*none\s*$|\bn\/a\b/i;
 const GENERIC_OPT_WORDS = new Set(["data", "concept", "concepts", "process", "processes", "system", "systems", "tool", "tools",
   "experience", "knowledge", "basic", "basics", "advanced", "understanding", "working", "using", "with", "and", "the", "of",
@@ -2444,7 +2446,8 @@ async function fillMultiSelects(t, profile, log){
       // answer - every real shift is ticked unless the Dashboard says "No".
       // Left blank in a real run, which blocked Continue. An option meaning
       // "none" is never ticked.
-      if (!wanted.length && /\b(shifts?|days?|hours|schedule|availab\w*|weekends?|weekdays?)\b/i.test(g.label)) {
+      // avail\w* - forms misspell it ("When are you availiable to work?").
+      if (!wanted.length && /\b(shifts?|days?|hours|schedule|avail\w*|weekends?|weekdays?)\b/i.test(g.label)) {
         const ch = availabilityChoice(profile);
         if (ch) {
           // Exactly what the Dashboard ticks for this client.
