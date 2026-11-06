@@ -7262,9 +7262,12 @@ async function apply(mp, job, cl, log){
           }
         } catch {}
       }
-      if (!ac) ac = await btn(mp, ["Apply now", "Apply with Indeed", "Quick Apply", "Apply"], { fallbackPrimary: true, log });
+      // Only Indeed's own apply wording - never a bare "Apply" or the page's
+      // main button: on a posting with no Indeed apply link those are the
+      // EMPLOYER's apply button (AfterQuery, live), which left the application.
+      if (!ac) ac = await btn(mp, ["Apply now", "Apply with Indeed", "Quick Apply"], { log });
       if (!ac) { for (const s of ["#indeedApplyButton", ".jobsearch-IndeedApplyButton"]) { try { const b = mp.locator(s).first(); if ((await b.count()) > 0) { await b.click({ force: true }); ac = "Apply"; break; } } catch {} } }
-      if (!ac) { r.status = "no_apply_button"; log("  x No button"); return r; }
+      if (!ac) { r.status = "not_easy_apply"; log("  ~ Company site (no Indeed apply button on the job page) - passed over, not counted"); return r; }
       log("  + Apply");
     }
 
