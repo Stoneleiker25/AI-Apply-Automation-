@@ -5065,7 +5065,9 @@ async function fillForm(t, clientName, profile, log, opts) {
       return "";
     };
 
-    const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
+    // input:not([type]) - a box with no type IS a text box; SmartApply's
+    // "Today's Date" is one, and was never seen.
+    const TEXT_SEL = 'input[type="text"],input:not([type]),input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     document.querySelectorAll(TEXT_SEL).forEach((inp, idx) => {
       if (skip(inp)) return;
       const lt = labelFor(inp).trim();
@@ -5281,6 +5283,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     // emergency contact, a school, an employer. These used to fall into the
     // name rule below and receive the APPLICANT's own name.
     else if (/\bname\b/.test(ctx) && OTHER_NAME_RE.test(ctx)) val = "";
+    // "First and Last Name" asks for both - checked before the first/last
+    // rules, or "last name" inside it typed the surname alone.
+    else if (/\bfirst\s*(and|&|\/|\+)\s*last(\s*name)?\b|\b(full|complete)\s*name\b/.test(ctx)) val = pName;
     else if (FIRST_NAME.test(ctx)) val = firstName;
     else if (LAST_NAME.test(ctx)) val = lastName;
     else if (FULL_NAME.test(ctx) || (ctx.includes("name") && !ctx.includes("company") && !ctx.includes("user"))) val = pName;
@@ -5288,6 +5293,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     // the resume only ever fills an EMPTY box, so something Indeed pre-filled
     // from the account is never replaced by it. Nothing found: leave the box
     // alone - never a refusal, never junk like "DSF".
+    // An employer's, a supervisor's or a reference's phone is not the
+    // applicant's ("Company Phone" got Stone's own number). Left for a person.
+    else if ((ctx.includes("phone") || inp.type === "tel") && /\b(company|employer|business|supervisor|manager|reference|emergency|school|institution|organi[sz]ation)\b/.test(ctx)) continue;
     else if (ctx.includes("phone") || ctx.includes("mobile") || ctx.includes("telephone") || inp.type === "tel") {
       const cd = contactDetails(profile);
       const cur = String(inp.current || "").trim();
@@ -5380,8 +5388,15 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!profile.address && !profile.location && !inp.required) continue;
       val = (profile.address || profile.location || "").trim();
     }
-    else if (ctx.includes("year") || ctx.includes("experience") || ctx.includes("how many years")) {
+    // Only a question asking for a NUMBER of years gets one. "Summary of
+    // experience" got "5"; it is a written answer.
+    else if (inp.type === "number" ? (ctx.includes("year") || ctx.includes("experience"))
+             : (EXPERIENCE_YEARS_RE.test(ctx) || /\b(years?|yrs)\b/.test(ctx) && !/\b(summary|describe|explain|tell us)\b/.test(ctx))) {
       val = await aiGetExperienceYears(inp.label || inp.placeholder);
+    }
+    else if (/\bexperience\b/.test(ctx) && (/\b(summary|summari[sz]e|describe|explain|tell us|overview|background)\b/.test(ctx) || looksLikeQuestion(inp.label || inp.placeholder || ""))) {
+      val = (await aiFreeTextAnswer(inp.label || inp.placeholder, { maxWords: 45 })) || "";
+      if (!val) continue;
     }
     else if (ctx.includes("where did you hear") || ctx.includes("how did you hear") || ctx.includes("hear about"))
       val = "Indeed";
@@ -5453,7 +5468,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     if (val === null || val === "") continue;
     if (inp.overwrite && inp.current && inp.current.trim() === val) continue;
 
-    const TEXT_SEL = 'input[type="text"],input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
+    // input:not([type]) - a box with no type IS a text box; SmartApply's
+    // "Today's Date" is one, and was never seen.
+    const TEXT_SEL = 'input[type="text"],input:not([type]),input[type="number"],input[type="tel"],input[type="email"],input[type="date"]';
     let ok = false;
     // Prefer id, then the ref stamped at collection time. Document-order nth()
     // is the last resort: on a dynamic form a reveal can insert a field above
