@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -922,6 +922,9 @@ function classifyTextarea(label){
   if (/\b(referr\w*|who sent you|other names?|names? used|maiden name|alias|middle name)\b/.test(q)) return "skip";
   if (/\bcover\s*letter\b|\bmessage to (the )?(employer|hiring|recruiter|team)\b|\badditional (information|comments|details|notes)\b|\banything else\b/.test(q)) return "cover";
   if (/\bif (applicable|yes|so)\b/.test(q)) return "skip";
+  // Indeed's "Reason for applying" on its "may not meet the requirements"
+  // screen: a short reason, never contact details (Indeed says so on it).
+  if (/\breason(s)? (for|why) (you'?re )?applying\b|\bwhy (are you|you'?re) applying\b/.test(q)) return "reason";
   if (looksLikeQuestion(label)) return "question";
   return "unknown";
 }
@@ -968,6 +971,16 @@ async function fillLeftoverTextareas(wt, msg, log){
     const what = classifyTextarea(b.label);
     let text = "";
     if (what === "cover") text = msg;
+    else if (what === "reason") {
+      text = (await aiFreeTextAnswer("Why are you applying for this job? Answer in two short sentences about your interest and relevant experience. Do not include a phone number, email address or any personal contact details.", { maxWords: 60 }).catch(() => "")) || "";
+      // No contact details, whatever the model wrote.
+      // Drop any sentence that carries or asks for contact details.
+      // (Sentences end at punctuation FOLLOWED by a space, so "jo@x.com" stays whole.)
+      text = String(text).split(/(?<=[.!?])\s+/).filter(x =>
+        !/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\b(call|email|e-mail|text|reach|contact) me\b/i.test(x)).join(" ").replace(/\s{2,}/g, " ").trim();
+      if (!text) text = "I am interested in this role because it fits my background and skills, and I am eager to learn and grow with the team.";
+      text = text.slice(0, 480);
+    }
     else if (what === "question") text = (await aiFreeTextAnswer(b.label, { maxWords: 90 }).catch(() => "")) || (b.required ? msg : "");
     else if (what === "unknown") text = b.required ? msg : "";
     // "skip" stays blank - and only a REQUIRED skip box is a problem worth
@@ -983,7 +996,7 @@ async function fillLeftoverTextareas(wt, msg, log){
     try {
       await tas.nth(b.i).fill(text);
       filled++;
-      log(what === "cover" ? "  + Cover message" : '  + Answered: "' + b.label.slice(0, 60) + '"');
+      log(what === "cover" ? "  + Cover message" : what === "reason" ? "  + Reason for applying written" : '  + Answered: "' + b.label.slice(0, 60) + '"');
       await wt.waitForTimeout(300);
     } catch {}
   }
@@ -1914,7 +1927,9 @@ function getSmartProfileValue(pr, intent){
     case 'desiredHourlyRate':
       return raw(pr.desiredHourlyRate) || raw(pr.hourlyRate) || raw(pr.expectedHourlyRate) || null;
     case 'startDate':
-      return raw(pr.startDate) || raw(pr.earliestStartDate) || raw(pr.availability) || null;
+      // (No "2 weeks" default here: this answer is also matched against Yes/No
+      // options. Text boxes and choice lists get 2 weeks from their own rules.)
+      return raw(pr.startDate) || raw(pr.earliestStartDate) || raw(pr.noticePeriod) || null;
     case 'noticePeriod':
       return raw(pr.noticePeriod) || raw(pr.availability) || null;
     // These three drive Yes/No radio groups. Return a canonical "Yes"/"No" for
@@ -2825,6 +2840,8 @@ function resolveDateForField(label, profile){
     const d = parseProfileDate(pr[f]);
     if (d) return { date: d, source: f };
   }
+  // A start / available date with none on the Dashboard: 2 weeks from today.
+  if (intent === "dateAvailable" || intent === "earliestStartDate") return { date: twoWeeksDate(), source: "2 weeks from today" };
   return { date: null, source: null, intent };     // asked for, but not in the profile
 }
 
@@ -3065,7 +3082,10 @@ function desiredDropdownValue(label, profile){
     return { query: loc, exact, syn: city ? [normalizeOptionText(city)] : [], iso: [] };
   }
 
-  if (/\b(state|province|region)\b/.test(lt)) {
+  // "State" as in the applicant's state - not "United States", "Department of
+  // State" or "Secretary of State" inside a longer question (a citizenship
+  // question was searched for "Texas").
+  if (/\b(state|province|region)\b/.test(lt.replace(/united states( of america)?|(department|secretary|dept\.?) of state|state of the art|statement/g, " "))) {
     const abbr = ((pr.location || "").split(",")[1] || pr.state || "").trim().toUpperCase();
     const full = US_STATES[abbr] || "";
     if (full) return mk(full, [normalizeOptionText(full)], [], [abbr.toLowerCase()]);
@@ -3081,7 +3101,7 @@ function desiredDropdownValue(label, profile){
   }
 
   if (/\b(experience|years)\b/.test(lt)) return mk("year", [], [], []);
-  if (/\bnotice\b/.test(lt)) return mk("2 weeks", ["2 weeks", "two weeks"], ["immediately"], []);
+  if (/\bnotice\b/.test(lt) || START_Q_RE.test(lt)) return mk("2 weeks", ["2 weeks", "two weeks"], ["14 days", "within 2 weeks"], []);
   return null;
 }
 
@@ -3144,7 +3164,15 @@ async function readDropdownOptions(t, key){
         scope.setAttribute("data-auto-combo-pop", k);
       }
       const seen = new Set(), out = [];
-      for (const o of scope.querySelectorAll(OPT)) {
+      // Indeed's pop-up option panel (role=dialog) holds plain buttons or
+      // labels, not role=option - read its leaf choices instead.
+      let items = [...scope.querySelectorAll(OPT)];
+      if (!items.length && scope !== document) {
+        const ALT = '[role="radio"], [role="menuitemradio"], [role="menuitem"], [role="checkbox"], button, li, label';
+        items = [...scope.querySelectorAll(ALT)].filter(e => !e.querySelector(ALT) &&
+          !/^(close|cancel|done|apply|back|clear)$/i.test((e.innerText || "").trim()));
+      }
+      for (const o of items) {
         if (!vis(o)) continue;
         if (o.getAttribute("aria-disabled") === "true" || o.classList.contains("select2-results__option--disabled")) continue;
         const txt = (o.innerText || o.textContent || "").replace(/\s+/g, " ").trim();
@@ -3231,7 +3259,11 @@ async function clickDropdownOption(t, key, text){
     if (!scope && root) scope = root.querySelector(LIST);
     if (!scope) scope = [...document.querySelectorAll(LIST)].filter(vis).pop() || document;
     const norm = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
-    const list = [...scope.querySelectorAll(OPT)].filter(vis);
+    let list = [...scope.querySelectorAll(OPT)].filter(vis);
+    if (!list.length && scope !== document) {
+      const ALT = '[role="radio"], [role="menuitemradio"], [role="menuitem"], [role="checkbox"], button, li, label';
+      list = [...scope.querySelectorAll(ALT)].filter(e => vis(e) && !e.querySelector(ALT));
+    }
     const target = list.find(o => norm(o.innerText || o.textContent) === norm(want));
     if (!target) return false;
     target.scrollIntoView({ block: "center" });
@@ -3342,9 +3374,12 @@ async function fillComboboxes(t, profile, log){
         if (el.closest("select")) return;                 // native handled elsewhere
         if (already(el)) return;                          // already answered
         el.setAttribute("data-auto-combo", String(i));
-        const lab = labelOf(el).slice(0, 120);
+        // The "*" sits at the END of a long question, so it is looked for in
+        // the whole label, not the shortened one.
+        const full = labelOf(el);
+        const lab = full.slice(0, 120);
         out.push({ key: String(i), label: lab,
-                   required: el.getAttribute("aria-required") === "true" || el.hasAttribute("required") || /\*/.test(lab) });
+                   required: el.getAttribute("aria-required") === "true" || el.hasAttribute("required") || /\*/.test(full) });
       });
       return out;
     }, COMBO_SEL);
@@ -4277,8 +4312,62 @@ function plainAnswerIndex(options, answer){
   return starts.length ? starts[0] : -1;
 }
 
+// ---- Start date: 2 weeks ---------------------------------------------------
+// "When are you available to start?", "notice period", "earliest start date":
+// 2 weeks, unless the Dashboard's Start date / Notice period says otherwise.
+const START_Q_RE = /\b(start date|earliest start|available to start|availab\w* (to|for) (start|begin|work)|when can you (start|begin)|how soon can you|can (you )?start|start work(ing)?|notice period|notice)\b/i;
+const TWO_WEEKS_OPT_RE = /\b(2|two)\s*weeks?\b|\b14\s*days\b|\bwithin\s+(2|two)\s+weeks\b|\b1\s*-\s*2\s*weeks\b/i;
+function twoWeeksDate(){ const d = new Date(); d.setDate(d.getDate() + 14); return d; }
+function twoWeeksOptionIndex(options){
+  const o = (options || []).map(x => String(x || ""));
+  let k = o.findIndex(x => TWO_WEEKS_OPT_RE.test(x));
+  if (k >= 0) return k;
+  // No "2 weeks" choice: the nearest one that is not "immediately".
+  k = o.findIndex(x => /\b(1|one)\s*-?\s*(2|3|4)\s*weeks?\b|\b(3|three)\s*weeks?\b|\bwithin\s+(a|1|one)\s+month\b|\b(2|3|4)\s*-\s*4\s*weeks\b/i.test(x));
+  return k;
+}
+
+// ---- Citizenship status, from the Dashboard -------------------------------
+// The Dashboard's Citizenship status (or, failing that, US Citizen Yes/No).
+// A question is a status LIST when its options name statuses - whatever the
+// question itself says.
+const CITIZEN_KINDS = {
+  citizen:  /\b(u\.?\s?s\.?a?\.?|united states|american)\s+(citizen|national)\b|\bcitizen (or|and|\/) national\b|\bcitizen of the (u\.?\s?s\.?a?\.?|united states)\b/,
+  resident: /\bpermanent resident\b|\bgreen card\b|\blawful(ly)?,?\s+permanent\b/,
+  refugee:  /\brefugee\b/,
+  asylee:   /\basylee\b|\basylum\b/,
+  visa:     /\b(visa|h-?1b|work permit|ead|eligible to obtain|sponsorship|other)\b/
+};
+function citizenshipKind(pr){
+  const v = String((pr && pr.citizenshipStatus) || "").toLowerCase();
+  for (const k of Object.keys(CITIZEN_KINDS)) if (v.startsWith(k)) return k;
+  return String((pr && pr.usCitizen) || "").toLowerCase() === "no" ? "" : "citizen";
+}
+function citizenshipOptionIndex(options, pr){
+  const o = (options || []).map(x => String(x || "").toLowerCase());
+  const isList = o.filter(x => Object.values(CITIZEN_KINDS).slice(0, 4).some(re => re.test(x))).length >= 2;
+  if (!isList) return -1;
+  const want = citizenshipKind(pr);
+  if (!want) return -2;                                 // not stated: a person decides
+  const re = CITIZEN_KINDS[want];
+  return o.findIndex(x => re.test(x) && !/\bnon[- ]?(u\.?\s?s\.?|us|citizen)\b|\bnot a\b/.test(x));
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
+
+  // Citizenship status lists, from the Dashboard.
+  {
+    const ci = citizenshipOptionIndex(optTexts, pr);
+    if (ci >= 0) return optTexts[ci];
+    if (ci === -2) return "__UNCERTAIN__";
+  }
+
+  // Start date / notice as a choice list: the "2 weeks" option.
+  if (START_Q_RE.test(q) && !String((pr && (pr.noticePeriod || pr.startDate)) || "").trim()) {
+    const k = twoWeeksOptionIndex(optTexts);
+    if (k >= 0) return optTexts[k];
+  }
 
   // The operator's own answer for this client wins over every rule below.
   const custom = customAnswerFor(qText, pr);
@@ -4766,6 +4855,13 @@ function pickOptionIndex(label, texts, profile, opts){
     if (si === -2) return t.findIndex(x => DECLINE_OPT_RE.test(x));
   }
 
+  // Citizenship status lists, by their OPTIONS (the question may never say
+  // "citizenship"), from the Dashboard's Citizenship status.
+  {
+    const ci = citizenshipOptionIndex(t, profile || {});
+    if (ci >= 0) return ci;
+    if (ci === -2) return -1;
+  }
   // Citizenship status lists - "(a) U.S. Citizen (b) Permanent Resident ...".
   // From the Dashboard's US Citizen answer; never "Non-U.S. Citizen".
   if (/\bcitizenship\b|\bcitizen status\b|\bimmigration status\b/.test(lt) &&
@@ -4811,6 +4907,7 @@ function pickOptionIndex(label, texts, profile, opts){
     i = find(/\d+\+?\s*years|\d+-\d+\s*years|^\d+$/i);
   if (i < 0 && lt.includes("education"))
     i = find(/bachelor|master|associate|high school|phd|doctoral/i);
+  if (i < 0 && START_Q_RE.test(lt)) { const k = twoWeeksOptionIndex(t); if (k >= 0 && real(k)) i = k; }
   if (i < 0 && lt.includes("notice"))
     i = find(/immediate|immediately|2 weeks|one week|1 week|30 days|soon|two weeks/i);
 
@@ -5332,7 +5429,13 @@ async function fillForm(t, clientName, profile, log, opts) {
       if (!cd.website || (!cd.fromDashboard.website && inp.current && inp.current.trim())) continue;
       val = cd.website;
     }
-    else if (ctx.includes("notice") || ctx.includes("notice period") || ctx.includes("availability") || ctx.includes("start date")) {
+    // When can you start / notice period: 2 weeks unless the Dashboard says.
+    // (A box shaped for a date - MM/DD/YYYY or a date input - gets a DATE
+    // two weeks out from the date rule instead.)
+    else if (START_Q_RE.test(ctx) && inp.type !== "date" && !/mm\s*\/\s*dd|dd\s*\/\s*mm|yyyy/.test(ctx)) {
+      val = String(profile.noticePeriod || profile.startDate || "2 weeks").trim();
+    }
+    else if (ctx.includes("availability")) {
       if (!profile.noticePeriod && !profile.availability) continue;
       val = (profile.noticePeriod || profile.availability || "").trim();
     }
@@ -5369,6 +5472,14 @@ async function fillForm(t, clientName, profile, log, opts) {
     else if (ctx.includes("zip") || ctx.includes("postal")) {
       if (!profile.zip && !inp.required) continue;
       val = (profile.zip || "").trim();
+    }
+    // Address line 2 / apartment / suite: only from the Dashboard's own
+    // value - never a second copy of the street address (a live form got
+    // "311 Bowie St" twice).
+    else if (/\baddress\s*(line\s*)?2\b|\b(apt|apartment|suite|unit)\b/.test(ctx) && !/\bstreet\b/.test(ctx)) {
+      const a2 = String(profile.address2 || profile.addressLine2 || profile.apartment || "").trim();
+      if (!a2) continue;
+      val = a2;
     }
     else if (ctx.includes("street") || ctx.includes("address line") || ctx.includes("address 1") || ctx.includes("address1")) {
       if (!profile.address && !inp.required) continue;
@@ -5747,6 +5858,10 @@ async function fillForm(t, clientName, profile, log, opts) {
       targetVal = opts.find(o => /bachelor|master|associate|high school|phd|doctoral/i.test(o.t))?.v;
     }
 
+    if (!targetVal && START_Q_RE.test(lt)) {
+      const k = twoWeeksOptionIndex(opts.map(o => o.t));
+      if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+    }
     if (!targetVal && lt.includes("notice")) {
       targetVal = opts.find(o => /immediate|immediately|2 weeks|one week|1 week|30 days|30 days|soon|two weeks/i.test(o.t))?.v;
     }
@@ -5779,6 +5894,11 @@ async function fillForm(t, clientName, profile, log, opts) {
       }
     }
     // Citizenship status.
+    if (!targetVal && !countryCode) {
+      const ci = citizenshipOptionIndex(opts.map(o => o.t), profile || {});
+      if (ci >= 0) { targetIdx = ci; targetVal = opts[ci].v || opts[ci].t; }
+      else if (ci === -2) noGuess = true;
+    }
     if (!targetVal && !countryCode && /\bcitizenship\b|\bcitizen status\b|\bimmigration status\b/.test(lt)) {
       const k = pickOptionIndex(dd.label, opts.map(o => o.t), profile || {}, { noFallback: true });
       if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
@@ -7466,6 +7586,10 @@ async function apply(mp, job, cl, log){
           await wt.waitForTimeout(1500);
           const curUrl = at ? at.url() : (wt.url ? (wt.url()||"") : "");
           if (curUrl && curUrl !== prevUrl) { succeeded = true; break; }
+          // Indeed can show its confirmation without changing the address -
+          // three BCBA applications were reported "abandoned" that way.
+          { const ek = await endPageKind(wt).catch(() => "");
+            if (ek === "submitted" || ek === "already") { succeeded = true; break; } }
 
           // Check for resume details page that might appear during submission
           await handleResumeDetailsPage(wt, log);

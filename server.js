@@ -1163,6 +1163,7 @@ app.get("/", (req, res) => {
       <div class="form-row">
         <div class="form-group"><label>Gender</label><select id="gender"><option value="Male">Male</option><option value="Female">Female</option><option value="decline" selected>Decline</option></select></div>
         <div class="form-group"><label>US Citizen</label><select id="usCitizen"><option value="yes" selected>Yes</option><option value="no">No</option></select></div>
+        <div class="form-group"><label>Citizenship status</label><select id="citizenshipStatus"><option value="citizen" selected>U.S. citizen or national</option><option value="resident">Permanent resident (green card)</option><option value="refugee">Refugee</option><option value="asylee">Asylee</option><option value="visa">Work visa / needs sponsorship</option></select></div>
         <div class="form-group"><label>Sponsorship</label><select id="sponsorship"><option value="no" selected>No</option><option value="yes">Yes</option></select></div>
       </div>
       <div class="form-row">
@@ -1605,6 +1606,8 @@ are you a veteran | No"></textarea>
               skipCompanies: f('skipCompanies'),
               // Clearance held, for "Do you have an active security clearance?"
               securityClearance: f('securityClearance'),
+              // For "Please select if you are a (i) U.S. citizen or national ..."
+              citizenshipStatus: f('citizenshipStatus'),
               skipTitles: f('skipTitles'),
               availableDays: daysAvail,
               // Multi-select answers, comma separated.
