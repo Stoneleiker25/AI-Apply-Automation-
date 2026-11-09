@@ -2806,6 +2806,11 @@ function dateIntentFor(label){
 // Never invents an applicant date: an unknown graduation date stays empty and
 // is reported, rather than being filled with today.
 function resolveDateForField(label, profile){
+  // A box labelled only "Date" (or "Today's date") is the date the form is
+  // filled in - the one beside a signature, as on the CC-305 disability form.
+  // Checked before any intent: "Date *" was read as a profile date and left blank.
+  if (/^\s*(date|todays?\s*date|today'?s\s*date|dated|date\s*signed)\s*[:*]?\s*(\*\s*)?(required)?\s*$/i.test(String(label || "").trim()))
+    return { date: new Date(), source: "today (form date)" };
   const intent = dateIntentFor(label);
   if (!intent) return null;
   const pr = profile || {};
