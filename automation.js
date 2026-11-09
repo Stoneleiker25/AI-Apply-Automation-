@@ -6221,7 +6221,12 @@ async function openSimplyHiredApply(mp, log){
   const popupP = ctx.waitForEvent("page", { timeout: 12000 }).catch(() => null);
   log("  + Quick Apply - clicking...");
   await el.scrollIntoViewIfNeeded().catch(() => {});
-  if (!(await clickWithRecovery(mp, el, "Quick Apply"))) {
+  // A click that navigates away can report failure (the element is gone) while
+  // it actually worked - the application is open. Only a page that did NOT
+  // move counts as a failed click.
+  const clicked = await clickWithRecovery(mp, el, "Quick Apply");
+  if (!clicked) { try { await mp.waitForTimeout(1500); } catch {} }
+  if (!clicked && !/^https:\/\/smartapply\.indeed\.com\//.test(mp.url()) && mp.url() === before) {
     // Every rung of the click ladder failed. Record what was actually on the
     // page so the next run's log explains it instead of just naming the step.
     const seen = await mp.evaluate(() => {
