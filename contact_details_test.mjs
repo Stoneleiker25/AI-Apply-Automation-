@@ -34,7 +34,8 @@ if (HAVE) {
   check("email comes from the resume", cd.email === "stoneleiker25@gmail.com", cd.email);
   check('LinkedIn is the real link, not "DSF"', /linkedin\.com\/in\/stoneleiker/i.test(cd.linkedin), cd.linkedin);
   check('GitHub is the real link, not "FS"', /github\.com\/stoneleiker/i.test(cd.github), cd.github);
-  check('Website is a real link, not "DSF"', /^https?:\/\/\S+\.\S+/.test(cd.website) && cd.website !== "DSF", cd.website);
+  // The resume may or may not carry a personal site; either way never "DSF".
+  check('Website is a real link or empty, never "DSF"', cd.website === "" || /^https?:\/\/\S+\.\S+/.test(cd.website), cd.website);
   check("no saved junk survives anywhere", !Object.values(cd).some(v => /^(DSF|FS|SF)$/.test(String(v))));
 } else log("  (resume file not found - real-resume checks skipped)");
 

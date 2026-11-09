@@ -59,7 +59,9 @@ try {
   check("empty phone filled from the resume", /\d{3}.*\d{3}.*\d{4}/.test(await page.inputValue("#phone")), await page.inputValue("#phone"));
   check('junk LinkedIn "DSF" replaced with the real link', /linkedin\.com\/in\//i.test(await page.inputValue("#linkedin")), await page.inputValue("#linkedin"));
   check('junk GitHub "FS" replaced', /github\.com\//i.test(await page.inputValue("#github")), await page.inputValue("#github"));
-  check('junk Website "DSF" replaced', (await page.inputValue("#website")) !== "DSF", await page.inputValue("#website"));
+  // Replaced only when the resume carries a personal site to replace it with.
+  if (rc.contact && rc.contact.website) check('junk Website "DSF" replaced', (await page.inputValue("#website")) !== "DSF", await page.inputValue("#website"));
+  else log("  (this resume has no personal website - website check skipped)");
   check("a real but different email is NOT overwritten", (await page.inputValue("#email")) === "someone.else@example.com");
   check("...and the difference is pointed out", /differ/i.test(msg) && /email/i.test(msg), msg);
   check("the operator is told to save", /save details/i.test(msg));
