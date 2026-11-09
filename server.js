@@ -1141,7 +1141,7 @@ app.get("/", (req, res) => {
         <div id="clientResults"></div>
       </div>
       <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
-      <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords *</label><input type="text" id="searchQuery" placeholder="e.g. warehouse"></div></div>
+      <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords * <span class="avail-hint">several roles: separate with commas</span></label><input type="text" id="searchQuery" placeholder="e.g. Housekeeper, Dishwasher, Food Preparation"></div></div>
       <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX"></div></div>
       <div class="form-row">
         <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>

@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -6024,6 +6024,16 @@ function skipReason(job, pr){
   return "";
 }
 
+// "Housekeeper, Cleaning, Hotel" -> three searches. Duplicates and blanks out.
+function searchTerms(v){
+  const seen = new Set(), out = [];
+  for (const t of String(v || "").split(/[,;\n|]+/)) {
+    const k = t.trim().replace(/\s+/g, " ");
+    if (k.length > 1 && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); }
+  }
+  return out.length ? out : [String(v || "").trim()];
+}
+
 async function getIndeed(p, st, loc, mx, log, keep){
   const all = [], seen = new Set(); if (!(await doSearch(p, st, loc, log))) return all;
   const p1 = await scrape(p); for (const j of p1) if (!seen.has(j.url)) { seen.add(j.url); j.source = "Indeed"; all.push(j); }
@@ -7076,8 +7086,15 @@ export async function runAutomation(cl, cfg, onLog){
       // stopped a SimplyHired search at page 2 with 10 usable jobs out of 20.
       const doneUrls = new Set(Array.isArray(cfg.skipUrls) ? cfg.skipUrls : []);
       const keepJob = j => !skipReason(j, cl.profile) && !doneUrls.has(j.url);
-      if (src.includes("indeed")) jobs.push(...await getIndeed(pg, st, cl.location, mx, log, keepJob));
-      if (src.includes("simplyhired")) jobs.push(...await getSH(pg, st, cl.location, mx, log, keepJob));
+      // Several roles, comma separated: each is searched, and the run's job
+      // budget is shared between them so no one role crowds out the others.
+      const terms = searchTerms(st);
+      const perTerm = terms.length > 1 ? Math.max(5, Math.ceil(mx / terms.length)) : mx;
+      if (terms.length > 1) log("  Searching " + terms.length + " roles: " + terms.join(", ") + " (about " + perTerm + " jobs each)");
+      for (const term of terms) {
+        if (src.includes("indeed")) jobs.push(...await getIndeed(pg, term, cl.location, perTerm, log, keepJob));
+        if (src.includes("simplyhired")) jobs.push(...await getSH(pg, term, cl.location, perTerm, log, keepJob));
+      }
       // The client's skip lists (DataAnnotation by default): left out before
       // the run spends a slot on them.
       {
