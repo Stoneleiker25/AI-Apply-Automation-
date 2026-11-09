@@ -2464,12 +2464,24 @@ async function fillMultiSelects(t, profile, log){
       // avail\w* - forms misspell it ("When are you availiable to work?").
       if (!wanted.length && /\b(shifts?|days?|hours|schedule|avail\w*|weekends?|weekdays?)\b/i.test(g.label)) {
         const ch = availabilityChoice(profile);
-        if (ch) {
+        // Options the shift/day rule cannot read at all ("AM", "PM", "Swing",
+        // "Grave", "1st") are not evidence against the client: tick them all
+        // rather than leave a required question blank.
+        const readable = texts.some(x => { const t = availabilityTerms(x); return t.shifts.size > 0 || t.days.length > 0; });
+        const notNone = x => !/\b(none|not available|unavailable|no preference|other)\b|\bn\/a\b/i.test(x);
+        if (ch && readable) {
           // Exactly what the Dashboard ticks for this client.
           wanted = texts.filter(x => availabilityWants(x, ch) === true);
         } else if (String((profile && profile.availabilityAllDays) || "").toLowerCase() !== "no") {
-          wanted = texts.filter(x => !/\b(none|not available|unavailable|no preference|other)\b|\bn\/a\b/i.test(x));
+          wanted = texts.filter(notNone);
         }
+      }
+
+      // "Please indicate the type of employment you are seeking": full-time
+      // and part-time (temporary / seasonal only when nothing else is offered).
+      if (!wanted.length && /\b(type of (employment|position|job|work)|employment type|job type|position type|full[- ]?time or part[- ]?time)\b/i.test(g.label)) {
+        wanted = texts.filter(x => /\b(full|part)[- ]?time\b/i.test(x));
+        if (!wanted.length) wanted = texts.filter(x => /\b(temporary|seasonal|per diem|prn|contract)\b/i.test(x));
       }
 
       // "Which of the following have you worked with? Select all that apply."
@@ -3974,6 +3986,14 @@ const DRUG_USE_RE = /\b(use|user|uses|using|used|take|taking|abuse|abuser)\b[^.?
 
 const EMPLOYMENT_STATUS_RE = /\b(currently|presently)\s+(employed|working)\b|\bare\s+you\s+(currently\s+)?employed\b|\bcurrent\s+employ(er|ment)\s*(status)?\b|\bemployment\s+status\b/i;
 
+// "employed by Loews Hotels & Co?" -> "Loews Hotels & Co"
+const EMPLOYED_BY_RE = /\b(?:employed\s+by|(?:an\s+)?employee\s+of|work(?:ed|ing)?\s+(?:for|at))\s+([A-Z][\w&.,'\- ]{2,60}?)(?:\?|\s*\(|,|$|\s+(?:or|and|in|as|currently)\b)/;
+// The employer's first distinctive word, letters and digits only.
+function employerKey(name){
+  return String(name || "").toLowerCase().replace(/&/g, " ").replace(/\b(inc|llc|co|corp|corporation|company|ltd|the|and)\b\.?/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(w => w.length > 2)[0] || "";
+}
+
 const PRO_LICENSE_RE = /\b(professional|state|trade|business|contractor|nursing|medical|cdl|commercial)\s+(licen[sc]e|certificat\w*)\b|\bdo\s+you\s+(hold|have)\b[^.?]{0,30}\b(licen[sc]e|certificat\w*)\b|\bcertification\b/i;
 
 // Education levels, lowest to highest.
@@ -4431,6 +4451,20 @@ function decideAnswer(qText, optTexts, pr) {
   // guess about the applicant - and a misleading one for anyone currently
   // working. Answer from the profile, then from the resume, and refuse if
   // neither says.
+  // "Are you currently employed by Loews Hotels & Co?" asks about THIS
+  // employer, not employment in general: No unless the Dashboard's current
+  // employer, work history or the resume names it (then a person decides).
+  {
+    const m = qText.match(EMPLOYED_BY_RE);
+    if (m && !/\b(us|our company|this company|the company|another|any)\b/i.test(m[1])) {
+      const key = employerKey(m[1]);
+      if (key) {
+        const where = (String(pr.currentEmployer || "") + " " + String(pr.employmentHistory || "") + " " + String(_rt || "")).toLowerCase();
+        return new RegExp("\\b" + key + "\\b").test(where) ? "__UNCERTAIN__" : "No";
+      }
+    }
+  }
+
   if (EMPLOYMENT_STATUS_RE.test(q)) {
     const v = yesNoOrNull(pr.currentlyEmployed || pr.employed || pr.isEmployed);
     if (v) return v;
