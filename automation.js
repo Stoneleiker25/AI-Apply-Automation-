@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -863,12 +863,88 @@ const TRUTH_RULES = `- Use ONLY facts supported by the resume below.
 - If the posting asks for something the resume does not support, do not claim it - describe the closest genuine experience instead.
 - Prefer the resume experience most relevant to the question and to the posting.`;
 
+// --- Character limits -----------------------------------------------------------
+// A limit written in the question itself: "(199 characters max)", "in under 200 characters".
+function statedCharLimit(q){
+  const t = String(q || "");
+  const m = t.match(/\b(?:max(?:imum)?|up to|under|less than|fewer than|no more than|limit(?:ed)? to|within|shorter than)\s*(?:of\s*)?(\d{2,5})\s*(?:characters?|chars?)\b/i)
+         || t.match(/\b(\d{2,5})\s*(?:characters?|chars?)\s*(?:max(?:imum)?|or less|or fewer|limit)\b/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+// The most characters a box accepts: maxlength, a "0 / 199" counter next to it,
+// or a limit stated near it. 0 = no limit found.
+async function boxCharLimit(el){
+  try {
+    return await el.evaluate(n => {
+      const ml = parseInt(n.getAttribute("maxlength") || "", 10);
+      if (ml > 0 && ml < 100000) return ml;
+      for (let p = n.parentElement, h = 0; p && h < 4; p = p.parentElement, h++) {
+        // Stop before reaching a neighbour box: its counter is not ours.
+        if ([...p.querySelectorAll("textarea, input:not([type=hidden])")].some(o => o !== n)) break;
+        for (const x of p.querySelectorAll("*")) {
+          if (x.children.length || x === n) continue;
+          const m = (x.textContent || "").trim().match(/^(\d{1,5})\s*\/\s*(\d{2,5})(\s*char\w*)?$/i);
+          if (m) return parseInt(m[2], 10);
+        }
+        const t = p.innerText || "";
+        const m = t.match(/\b(?:max(?:imum)?|up to|under|less than|fewer than|no more than|limit(?:ed)? to|within|shorter than)\s*(?:of\s*)?(\d{2,5})\s*(?:characters?|chars?)\b/i)
+               || t.match(/\b(\d{2,5})\s*(?:characters?|chars?)\s*(?:max(?:imum)?|or less|or fewer|limit|remaining|left)\b/i);
+        if (m) return parseInt(m[1], 10);
+      }
+      return 0;
+    });
+  } catch { return 0; }
+}
+// Cut a written answer to fit: the last full sentence inside the limit, else
+// the last whole word.
+function fitText(text, max){
+  text = String(text || "").trim();
+  if (!max || max <= 0 || text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "), /[.!?]$/.test(cut) ? cut.length - 1 : -1);
+  if (end >= max * 0.4) return cut.slice(0, end + 1).trim();
+  const sp = cut.slice(0, max - 1).lastIndexOf(" ");
+  return ((sp > 0 ? cut.slice(0, sp) : cut.slice(0, max - 1)).replace(/[\s,;:-]+$/, "") + ".").slice(0, max);
+}
+// "Please select from: Beginner, Intermediate, Advanced, or Expert" -> the list.
+function selectFromOptions(q){
+  const m = String(q || "").match(/\b(?:select|choose|pick|answer with|respond with|reply with)\s+(?:one\b\s*)?(?:of\s+the\s+following\s+)?(?:from|of|between|one of)?\s*:?\s*([A-Za-z][^.?!:;()]*?(?:,|\bor\b)[^.?!:;()]*?)\s*(?:[.?!;()]|$)/i);
+  if (!m) return null;
+  const list = m[1].split(/\s*,\s*(?:or\s+|and\s+)?|\s+or\s+/i).map(x => x.trim().replace(/^(or|and)\s+/i, "")).filter(Boolean);
+  if (list.length < 2 || list.length > 8 || list.some(x => x.length > 30 || x.split(/\s+/).length > 4)) return null;
+  return list;
+}
+// Answer such a question with exactly one of its options, from the resume.
+async function pickStatedOption(question, choices, opts){
+  opts = opts || {};
+  const out = await aiRetry("stated option", question, async () => {
+    const r = await _ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: "You are the job applicant. Reply with EXACTLY ONE of these options and nothing else: " + choices.join(" | ") + ".\nChoose the option the resume truthfully supports. If the resume does not clearly support a higher level, choose the lower one.\n" + TRUTH_RULES },
+        { role: "user", content: answerContext(question) + "\n\nEMPLOYER QUESTION: " + question }
+      ],
+      temperature: 0,
+      max_tokens: 10
+    });
+    return (r.choices[0].message.content || "").trim();
+  }, opts.log).catch(() => "");
+  const o = String(out || "").toLowerCase().replace(/[^a-z0-9 +-]/g, "").trim();
+  const hit = choices.find(c => c.toLowerCase() === o) || choices.find(c => o && o.includes(c.toLowerCase()));
+  console.log('[aiFreeText] stated options ' + choices.join("/") + ' -> ' + (hit || "(none)"));
+  return hit || "";
+}
+
 // Free-text / essay answers ("Describe your experience...", "Why are you
 // qualified?"). These fields previously received the literal string "N/A".
 async function aiFreeTextAnswer(question, opts){
   opts = opts || {};
   if (!_ai || !question) return "";
-  const words = opts.maxWords || 90;
+  // "Please select from: A, B, or C" -> one of those words, not a paragraph.
+  const choices = selectFromOptions(question);
+  if (choices) return await pickStatedOption(question, choices, opts);
+  const lim = opts.maxChars > 0 ? opts.maxChars : statedCharLimit(question);
+  const words = lim ? Math.min(opts.maxWords || 90, Math.max(8, Math.floor(lim / 7))) : (opts.maxWords || 90);
   const sys = `You are the job applicant answering an employer's application question, in first person.
 ${TRUTH_RULES}
 - Write plain first-person prose: no markdown, no bullet points, no greeting, no sign-off.
@@ -878,7 +954,7 @@ ${TRUTH_RULES}
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: sys },
-        { role: "user", content: answerContext(question) + "\n\nEMPLOYER QUESTION: " + question + "\n\nAnswer truthfully using the resume." }
+        { role: "user", content: answerContext(question) + "\n\nEMPLOYER QUESTION: " + question + "\n\nAnswer truthfully using the resume." + (lim ? " The whole answer MUST be under " + lim + " characters, including spaces." : "") }
       ],
       temperature: 0.3,
       max_tokens: 300
@@ -898,7 +974,7 @@ ${TRUTH_RULES}
     return "";
   }
   if (out) console.log('[aiFreeText] Q: "' + String(question).slice(0, 70) + '" -> ' + out.slice(0, 90));
-  return out || "";
+  return fitText(out || "", lim);
 }
 
 // A label is worth sending to the model only if it reads like a real question
@@ -970,6 +1046,7 @@ async function fillLeftoverTextareas(wt, msg, log){
     if (b.value && b.value.trim() && b.value.trim() !== "N/A") continue;
     const what = classifyTextarea(b.label);
     let text = "";
+    const bMax = await boxCharLimit(tas.nth(b.i));
     if (what === "cover") text = msg;
     else if (what === "reason") {
       text = (await aiFreeTextAnswer("Why are you applying for this job? Answer in two short sentences about your interest and relevant experience. Do not include a phone number, email address or any personal contact details.", { maxWords: 60 }).catch(() => "")) || "";
@@ -981,7 +1058,7 @@ async function fillLeftoverTextareas(wt, msg, log){
       if (!text) text = "I am interested in this role because it fits my background and skills, and I am eager to learn and grow with the team.";
       text = text.slice(0, 480);
     }
-    else if (what === "question") text = (await aiFreeTextAnswer(b.label, { maxWords: 90 }).catch(() => "")) || (b.required ? msg : "");
+    else if (what === "question") text = (await aiFreeTextAnswer(b.label, { maxWords: 90, maxChars: bMax }).catch(() => "")) || (b.required ? msg : "");
     else if (what === "unknown") text = b.required ? msg : "";
     // "skip" stays blank - and only a REQUIRED skip box is a problem worth
     // reporting, since the form will refuse to continue without it.
@@ -994,6 +1071,7 @@ async function fillLeftoverTextareas(wt, msg, log){
       continue;
     }
     try {
+      text = fitText(text, bMax);
       await tas.nth(b.i).fill(text);
       filled++;
       log(what === "cover" ? "  + Cover message" : what === "reason" ? "  + Reason for applying written" : '  + Answered: "' + b.label.slice(0, 60) + '"');
@@ -5705,6 +5783,7 @@ async function fillForm(t, clientName, profile, log, opts) {
       if ((await el.count()) > 0) {
         await el.scrollIntoViewIfNeeded().catch(() => {});
         await el.click({ force: true }).catch(() => {});
+        if (val.length > 40) { const lim = await boxCharLimit(el); if (lim && val.length > lim) val = fitText(val, lim); }
         await el.fill("");
         await el.fill(val);
         const got = await el.inputValue().catch(() => "");
@@ -5759,7 +5838,9 @@ async function fillForm(t, clientName, profile, log, opts) {
       // from the resume + posting; fall back to the generic cover message only
       // when the box has no question text (e.g. a bare "Cover letter" editor).
       const taQ = (ta.context || "").replace(/\s+/g, " ").trim();
-      const answer = looksLikeQuestion(taQ) ? await aiFreeTextAnswer(taQ, { maxWords: 90 }) : "";
+      const taLoc = ta.id ? t.locator('#' + esc(ta.id)) : ta.ref ? t.locator('[' + AF_REF + '="' + ta.ref + '"]') : null;
+      const taMax = (taLoc && (await taLoc.count()) > 0) ? await boxCharLimit(taLoc.first()) : statedCharLimit(taQ);
+      const answer = looksLikeQuestion(taQ) ? await aiFreeTextAnswer(taQ, { maxWords: 90, maxChars: taMax }) : "";
 
       if (ta.rte && ta.autoId) {
         try {
@@ -5777,7 +5858,7 @@ async function fillForm(t, clientName, profile, log, opts) {
       }
 
       // Plain textareas previously always received the literal "N/A".
-      const text = answer || "N/A";
+      const text = fitText(answer || "N/A", taMax);
       const taEl = ta.id ? t.locator('#' + esc(ta.id))
         : ta.ref ? t.locator('[' + AF_REF + '="' + ta.ref + '"]') : null;
       if (taEl && (await taEl.count()) > 0) { await taEl.fill(text); continue; }
@@ -6077,8 +6158,11 @@ async function fillForm(t, clientName, profile, log, opts) {
 }
 
 async function hasJobs(p){ for (const s of JSELS) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} } return false; }
+// Search distance in miles from the Dashboard (empty = any distance).
+function radiusMiles(){ const n = parseInt((_pr && _pr.searchRadius) || "", 10); return n > 0 && n <= 100 ? n : 0; }
 async function doSearch(p, st, loc, log){
-  const q = encodeURIComponent(st), l = encodeURIComponent(loc); log("  Indeed: '" + st + "'...");
+  const q = encodeURIComponent(st), l = encodeURIComponent(loc) + (radiusMiles() ? "&radius=" + radiusMiles() : "");
+  log("  Indeed: '" + st + "'" + (radiusMiles() ? " within " + radiusMiles() + " miles of " + loc : "") + "...");
   // No "Easily apply" filter in the address: the code it used (KWYQL) now
   // narrows a search to a handful of results with no page 2 - a 20-job run
   // found 6. Each card's Easily apply badge is read instead, and those jobs go
@@ -6238,7 +6322,7 @@ async function getSH(p, st, loc, mx, log, keep){
   // Page 1 is the search itself; every later page is the address in that
   // page's own "Next page" link (SimplyHired pages by a signed cursor - the
   // old "&pn=2" quietly served page 1 again).
-  let nextUrl = "https://www.simplyhired.com/search?q=" + q + "&l=" + l;
+  let nextUrl = "https://www.simplyhired.com/search?q=" + q + "&l=" + l + (radiusMiles() ? "&sr=" + radiusMiles() : "");
   for (let pg = 1; pg <= maxPages && qaTotal < mx && nextUrl; pg++) {
     try {
       await p.goto(nextUrl, { timeout: T, waitUntil: "domcontentloaded" }); await p.waitForTimeout(1500);
@@ -7228,7 +7312,15 @@ export async function runAutomation(cl, cfg, onLog){
         const n = Object.values(why).reduce((a, b) => a + b, 0);
         if (n) log("  Leaving out " + n + " posting(s) on the skip list: " + Object.keys(why).map(k => k + " (" + why[k] + ")").join(", "));
       }
-      const seen = new Set(); jobs = jobs.filter(j => { if (seen.has(j.url)) return false; seen.add(j.url); return true; });
+      // The same posting comes back with a different tracking link on every
+      // results page - a live run queued the same 7 jobs 14 times over. One
+      // entry per Indeed job id (jk), else per title + company.
+      const seen = new Set(); jobs = jobs.filter(j => {
+        const jk = (String(j.url || "").match(/[?&](?:jk|vjk)=([a-z0-9]+)/i) || [])[1];
+        const keys = [j.url, jk && "jk:" + jk.toLowerCase(), (j.title && j.company) ? "tc:" + (j.title + "|" + j.company).toLowerCase().replace(/\s+/g, " ").trim() : ""].filter(Boolean);
+        if (keys.some(k => seen.has(k))) return false;
+        keys.forEach(k => seen.add(k)); return true;
+      });
       // Cross-run de-duplication. The in-run filter above only stops the same
       // posting appearing twice in ONE search; without this, running the same
       // client again re-applies to everything the last run already did.

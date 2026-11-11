@@ -1161,7 +1161,10 @@ app.get("/", (req, res) => {
       </div>
       <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
       <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords * <span class="avail-hint">several roles: separate with commas</span></label><input type="text" id="searchQuery" placeholder="e.g. Housekeeper, Dishwasher, Food Preparation"></div></div>
-      <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX"></div></div>
+      <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX or a zip code like 75240"></div>
+        <div class="form-group" style="max-width:190px"><label>Search distance</label><select id="searchRadius">
+          <option value="">Any distance</option><option value="5">Within 5 miles</option><option value="10">Within 10 miles</option>
+          <option value="15">Within 15 miles</option><option value="25">Within 25 miles</option><option value="50">Within 50 miles</option></select></div></div>
       <div class="form-row">
         <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
         <div class="form-group"><label>Skip job titles containing <span class="avail-hint">comma separated</span></label><input type="text" id="skipTitles" placeholder="e.g. AI Trainer, Behavior Analyst, Tutor"></div>
@@ -1647,6 +1650,8 @@ are you a veteran | No"></textarea>
               customAnswers: customAns,
               // Postings never to apply to, by employer or by title words.
               skipCompanies: f('skipCompanies'),
+              // Miles from the Location box; empty = any distance.
+              searchRadius: f('searchRadius'),
               // Clearance held, for "Do you have an active security clearance?"
               securityClearance: f('securityClearance'),
               // For "Please select if you are a (i) U.S. citizen or national ..."
