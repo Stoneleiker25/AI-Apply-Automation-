@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, historySelectTarget, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, tenureOptionIndex, tenureMonths, historySelectTarget, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -4559,8 +4559,48 @@ function citizenshipOptionIndex(options, pr){
   return o.findIndex(x => re.test(x) && !/\bnon[- ]?(u\.?\s?s\.?|us|citizen)\b|\bnot a\b/.test(x));
 }
 
+// ---- How long at the most recent job, from Employment History --------------
+const TENURE_Q_RE = /\bhow long\b.{0,40}\b(work(ed)?|employed|been|stay(ed)?)\b.{0,40}\b(most recent|last|current|previous|latest)\b.{0,20}\b(job|employer|position|role|company)\b|\b(length|duration) of (employment|time)\b.{0,40}\b(most recent|last|current)\b/i;
+function monthsOf(v){ const m = String(v || "").match(/(\d{1,2})\s*\/\s*(\d{4})/); return m ? parseInt(m[2], 10) * 12 + parseInt(m[1], 10) - 1 : null; }
+function tenureMonths(pr){
+  const e = historyEntries(pr)[0];
+  if (!e) return null;
+  const a = monthsOf(e.start);
+  const now = new Date();
+  const b = /present|current|now/i.test(e.end || "") ? now.getFullYear() * 12 + now.getMonth() : monthsOf(e.end);
+  return a != null && b != null && b >= a ? b - a + 1 : null;
+}
+// The option whose range holds the number of months; -1 if none can be read.
+function tenureOptionIndex(options, months){
+  if (months == null) return -1;
+  const o = (options || []).map(x => String(x || "").toLowerCase());
+  const toM = (n, unit) => /month/.test(unit) ? n : n * 12;
+  let best = -1;
+  o.forEach((t, i) => {
+    if (best >= 0) return;
+    if (/\bno (prior )?(work )?(history|experience)\b|\bnever\b|\bnot applicable\b/.test(t)) return;
+    let m;
+    if ((m = t.match(/(less than|under|fewer than|<)\s*(\d+)\s*(months?|years?)/))) { if (months < toM(+m[2], m[3])) best = i; return; }
+    if ((m = t.match(/(\d+)\s*\+\s*(months?|years?)|(more than|over|at least|>)\s*(\d+)\s*(months?|years?)/))) {
+      const lo = m[1] ? toM(+m[1], m[2]) : toM(+m[4], m[5]);
+      if (months >= lo) best = i; return;
+    }
+    if ((m = t.match(/(\d+)\s*(months?|years?)?\s*(-|to|–)\s*(\d+)\s*(months?|years?)/))) {
+      const lo = toM(+m[1], m[2] || m[5]), hi = toM(+m[4], m[5]);
+      if (months >= lo && months <= hi) best = i; return;
+    }
+  });
+  return best;
+}
+
 function decideAnswer(qText, optTexts, pr) {
   const q = qText.toLowerCase();
+
+  // How long at the most recent job: from Employment History, never "no history".
+  if (TENURE_Q_RE.test(q)) {
+    const k = tenureOptionIndex(optTexts, tenureMonths(pr));
+    if (k >= 0) return optTexts[k];
+  }
 
   // Citizenship status lists, from the Dashboard.
   {
