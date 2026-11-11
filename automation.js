@@ -7079,7 +7079,8 @@ export async function runAutomation(cl, cfg, onLog){
 
   const res = [], src = cfg.sources || ["indeed"], profileDir = getProfileDir(cl.name);
   log("=== " + properName(cl.name) + " | " + cl.role + " | " + cl.location + " ===");
-  log("Resume Attached: " + path.basename(_rp));
+  // A sign-in-only run carries no resume.
+  if (_rp) log("Resume Attached: " + path.basename(_rp));
   log("Target Max Jobs: " + cfg.maxJobs);
 
   const isFirst = !fs.existsSync(profileDir);
