@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, historySelectTarget, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -2699,6 +2699,8 @@ async function inHistoryBlock(t, ref){
     }, { ref, REF: AF_REF });
   } catch { return false; }
 }
+// A label that is nothing but a web address ("https://www.avenue5.com/privacy-policy").
+const ACK_BOX_RE = /^(https?:\/\/|www\.)\S+$/i;
 const HIST_COMPANY_RE = /^\s*(company|employer|organi[sz]ation|business)(\s+name)?\s*\*?\s*$/i;
 const HIST_TITLE_RE = /^\s*(job\s+title|title|position|position\s+title|role)\s*\*?\s*$/i;
 const HIST_START_RE = /^\s*(start\s+date|from|date\s+started|start)\s*\*?\s*$/i;
@@ -2709,6 +2711,35 @@ function historyDateText(v, ph){
   if (!m) return "";
   const mm = m[2] ? String(m[1]).padStart(2, "0") : "01", yyyy = m[2] || m[1];
   return /mm\s*\/\s*yyyy/i.test(ph || "") ? mm + "/" + yyyy : mm + "/01/" + yyyy;
+}
+
+// Month / Year dropdowns of a work-history entry: the n-th "Month" dropdown on
+// the page. A "From"/"Start" or "To"/"End" heading around it decides the side;
+// without one they come in pairs (From, To) per entry.
+const HIST_MONTH_RE = /^\s*(start\s+|end\s+|from\s+|to\s+)?month\s*\*?\s*$/i;
+const HIST_YEAR_RE = /^\s*(start\s+|end\s+|from\s+|to\s+)?year\s*\*?\s*$/i;
+const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+function historySelectTarget(label, n, side, opts, pr){
+  const H = historyEntries(pr);
+  if (!H.length) return -1;
+  const isMonth = HIST_MONTH_RE.test(label);
+  const lside = /^\s*(start|from)\b/i.test(label) ? "start" : /^\s*(end|to)\b/i.test(label) ? "end" : side;
+  const entry = H[Math.min(H.length - 1, Math.floor(n / 2))];
+  const which = lside || (n % 2 === 0 ? "start" : "end");
+  const raw = which === "start" ? entry.start : entry.end;
+  if (!raw || /present|current|now/i.test(raw)) return -1;
+  const m = String(raw).match(/(\d{1,2})\s*\/\s*(\d{4})/) || String(raw).match(/(\d{4})/);
+  if (!m) return -1;
+  const mm = m[2] ? parseInt(m[1], 10) : 0, yyyy = m[2] || m[1];
+  const T = opts.map(o => String(o || "").trim().toLowerCase());
+  if (isMonth) {
+    if (!mm) return -1;
+    const name = MONTHS[mm - 1];
+    let k = T.findIndex(t => t === name || t === name.slice(0, 3) || t.startsWith(name.slice(0, 3) + "."));
+    if (k < 0) k = T.findIndex(t => /^\d{1,2}$/.test(t) && parseInt(t, 10) === mm);
+    return k;
+  }
+  return T.findIndex(t => t === String(yyyy));
 }
 
 // --- Repeatable "Add another" sections --------------------------------------
@@ -3542,6 +3573,25 @@ async function fillComboboxes(t, profile, log){
       // No fixed rule (Citizenship Status, Race/Ethnicity, ...): a REQUIRED
       // control is opened, its list read and decided below. These used to be
       // skipped without a word, and a required one blocked Continue.
+      // Work-history Company / Job title search boxes (Indeed's resume editor):
+      // typed from Employment History - they accept any text, and their
+      // suggestion list is often empty.
+      if (!want && (HIST_COMPANY_RE.test(box.label) || HIST_TITLE_RE.test(box.label))) {
+        const isCo = HIST_COMPANY_RE.test(box.label);
+        const same = boxes.filter(b => (isCo ? HIST_COMPANY_RE : HIST_TITLE_RE).test(b.label));
+        const e = historyEntries(profile)[Math.max(0, same.indexOf(box))];
+        const v = e && (isCo ? e.company : e.title);
+        if (v) {
+          const inp = (await root.evaluate(el => el.tagName === "INPUT").catch(() => false)) ? root : root.locator("input").first();
+          await inp.click({ timeout: 3000 }).catch(() => {});
+          await inp.fill(v).catch(() => {});
+          await t.waitForTimeout(500);
+          await t.keyboard.press("Escape").catch(() => {});
+          log("  + " + (isCo ? "Company" : "Job title") + " (work history): " + v);
+          handled++;
+          continue;
+        }
+      }
       const fromList = !want;
       if (fromList && !box.required) continue;
 
@@ -5545,6 +5595,11 @@ async function fillForm(t, clientName, profile, log, opts) {
     const mathAns = custom ? null : solveMathQuestion(inp.label || inp.placeholder || "");
     if (custom) val = custom;
     else if (mathAns != null) val = mathAns;           // "five plus seven" -> 12
+    // A notice's box: labelled only with the employer's policy link, or asking
+    // to acknowledge a notice / policy / disclosure.
+    else if (ACK_BOX_RE.test(String(inp.label || "").replace(/\*/g, "").trim()) ||
+             /\b(acknowledge|acknowledgement|acknowledgment)\b.{0,60}\b(notice|policy|disclosure|statement|ccpa|privacy)\b|\b(privacy|ccpa)\b.{0,40}\backnowledg/i.test(inp.label || ""))
+      val = "I acknowledge";
     // Work-history blocks: Company Name / Job Title / Start / End, from the
     // Dashboard's Employment History - the n-th block gets the n-th entry.
     else if (HIST_COMPANY_RE.test(inp.label || "") || HIST_TITLE_RE.test(inp.label || "") ||
@@ -6093,6 +6148,25 @@ async function fillForm(t, clientName, profile, log, opts) {
     if (!targetVal && !countryCode && /\bcitizenship\b|\bcitizen status\b|\bimmigration status\b/.test(lt)) {
       const k = pickOptionIndex(dd.label, opts.map(o => o.t), profile || {}, { noFallback: true });
       if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+    }
+
+    // Work-history Month / Year (Indeed's resume editor): from Employment History.
+    if (!targetVal && (HIST_MONTH_RE.test(dd.label) || HIST_YEAR_RE.test(dd.label))) {
+      const kindRe = HIST_MONTH_RE.test(dd.label) ? HIST_MONTH_RE : HIST_YEAR_RE;
+      const same = formData.dropdowns.filter(d => kindRe.test(d.label));
+      const el0 = dd.id ? t.locator('#' + esc(dd.id)) : dd.ref ? t.locator('[' + AF_REF + '="' + dd.ref + '"]') : null;
+      const side = el0 ? await el0.first().evaluate(sel => {
+        for (let p = sel.parentElement, h = 0; p && h < 4; p = p.parentElement, h++) {
+          const lg = p.querySelector("legend, [role=group] > span, h3, h4");
+          const tx = ((lg && lg.textContent) || "").trim();
+          if (/^(from|start)/i.test(tx)) return "start";
+          if (/^(to|end)/i.test(tx)) return "end";
+        }
+        return "";
+      }).catch(() => "") : "";
+      const k = historySelectTarget(dd.label, same.indexOf(dd), side, opts.map(o => o.t), profile || {});
+      if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+      else noGuess = true;   // never "the first option" for a date
     }
 
     if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
