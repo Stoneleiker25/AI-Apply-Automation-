@@ -490,6 +490,25 @@ let vncViewerCount = 0; // cloud VNC viewer connections (shared container deskto
 const PORT = process.argv[2] || process.env.PORT || 3000;
 
 // --- Helper ---
+// The client's resume: from memory, else the file saved by the last upload
+// (uploads/<user>__<client>.pdf or .txt) - so a restart does not lose it.
+async function resumeFor(S, user, name) {
+  const key = clientKey(name);
+  if (S.clientResumes[key] && S.clientResumes[key].path && fs.existsSync(S.clientResumes[key].path)) return S.clientResumes[key];
+  for (const ext of [".pdf", ".txt"]) {
+    const file = path.join("uploads", user + "__" + key + ext);
+    if (!fs.existsSync(file)) continue;
+    let text = "";
+    try {
+      if (ext === ".txt") text = fs.readFileSync(file, "utf-8");
+      else { const pp = (await import("pdf-parse")).default; text = (await pp(fs.readFileSync(file))).text; }
+    } catch {}
+    S.clientResumes[key] = { path: path.resolve(file), text, originalName: path.basename(file) };
+    return S.clientResumes[key];
+  }
+  return { path: null, text: "" };
+}
+
 function clientKey(name) {
   return (name || "default").replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
 }
@@ -2598,10 +2617,9 @@ app.get("/api/clients/:name", (req, res) => {
 // there whether this is a new run or an old one, and survives a restart.
 // What this client's uploaded resume says about their contact details, so the
 // Dashboard can be checked against it.
-app.get("/api/clients/:name/resume-check", (req, res) => {
+app.get("/api/clients/:name/resume-check", async (req, res) => {
   const S = sess(req.user);
-  const key = clientKey(String(req.params.name || ""));
-  const info = (S.clientResumes || {})[key];
+  const info = await resumeFor(S, req.user.user, String(req.params.name || ""));
   if (!info || !info.path) return res.json({ found: false });
   let links = [];
   try { links = extractPdfLinks(info.path); } catch {}
@@ -2690,7 +2708,7 @@ app.post("/api/start", async (req, res) => {
   if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
 
   const key = clientKey(name);
-  const resumeInfo = S.clientResumes[key] || { path: null, text: "" };
+  const resumeInfo = await resumeFor(S, req.user.user, name);
 
   const client = {
     name, role,
