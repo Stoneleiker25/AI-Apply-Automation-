@@ -656,7 +656,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -2583,6 +2583,56 @@ async function fillMultiSelects(t, profile, log){
   return handled;
 }
 
+// --- Work history entries ----------------------------------------------------
+// "Harris County | Financial Analyst III | 04/2024-03/2025", one per line.
+// Lines without a "|" (test junk such as "FDS") are ignored.
+function historyEntries(pr){
+  return String((pr && pr.employmentHistory) || "").split(/\n/).map(l => l.trim()).filter(l => l.includes("|")).map(l => {
+    const [company, title, dates] = l.split("|").map(x => (x || "").trim());
+    const [start, end] = String(dates || "").split(/\s*(?:-|–|—|to)\s*/i);
+    return { company: company || "", title: title || "", start: (start || "").trim(), end: (end || "").trim() };
+  });
+}
+// Which history block a box is in: how many boxes of the same kind come before
+// it on the page (the 1st "Company Name" -> the 1st entry, and so on).
+async function historyIndex(t, ref, kindSrc){
+  try {
+    return await t.evaluate(({ ref, kindSrc, REF }) => {
+      const re = new RegExp(kindSrc, "i");
+      const labelOf = el => {
+        const id = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        return ((id && id.textContent) || el.getAttribute("aria-label") || (el.closest("label") || {}).textContent || el.getAttribute("placeholder") || "").trim();
+      };
+      const all = [...document.querySelectorAll('input:not([type=hidden]), textarea')].filter(el => re.test(labelOf(el)));
+      const me = document.querySelector('[' + REF + '="' + ref + '"]');
+      return Math.max(0, all.indexOf(me));
+    }, { ref, kindSrc, REF: AF_REF });
+  } catch { return 0; }
+}
+// Is a date box part of a work-history block (a company / job-title box next to it)?
+async function inHistoryBlock(t, ref){
+  try {
+    return await t.evaluate(({ ref, REF }) => {
+      const me = document.querySelector('[' + REF + '="' + ref + '"]');
+      for (let n = me && me.parentElement, h = 0; n && h < 6; n = n.parentElement, h++) {
+        if (/\b(company|employer|organi[sz]ation)\b[^\n]{0,20}\bname\b|\bjob title\b|\bposition title\b/i.test(n.innerText || "")) return true;
+      }
+      return false;
+    }, { ref, REF: AF_REF });
+  } catch { return false; }
+}
+const HIST_COMPANY_RE = /^\s*(company|employer|organi[sz]ation|business)(\s+name)?\s*\*?\s*$/i;
+const HIST_TITLE_RE = /^\s*(job\s+title|title|position|position\s+title|role)\s*\*?\s*$/i;
+const HIST_START_RE = /^\s*(start\s+date|from|date\s+started|start)\s*\*?\s*$/i;
+const HIST_END_RE = /^\s*(end\s+date|to|date\s+ended|end)\s*\*?\s*$/i;
+// "04/2024" -> MM/DD/YYYY for a date box (the 1st of the month).
+function historyDateText(v, ph){
+  const m = String(v || "").match(/(\d{1,2})\s*\/\s*(\d{4})/) || String(v || "").match(/(\d{4})/);
+  if (!m) return "";
+  const mm = m[2] ? String(m[1]).padStart(2, "0") : "01", yyyy = m[2] || m[1];
+  return /mm\s*\/\s*yyyy/i.test(ph || "") ? mm + "/" + yyyy : mm + "/01/" + yyyy;
+}
+
 // --- Repeatable "Add another" sections --------------------------------------
 // Employment history, education, certifications, references and the like are
 // entered one block at a time behind an "Add another" button. The engine adds
@@ -2858,7 +2908,8 @@ function resolveDateForField(label, profile){
     if (d) return { date: d, source: f };
   }
   // A start / available date with none on the Dashboard: 2 weeks from today.
-  if (intent === "dateAvailable" || intent === "earliestStartDate") return { date: twoWeeksDate(), source: "2 weeks from today" };
+  if (intent === "dateAvailable" || (intent === "earliestStartDate" && START_Q_RE.test(String(label || ""))))
+    return { date: twoWeeksDate(), source: "2 weeks from today" };
   return { date: null, source: null, intent };     // asked for, but not in the profile
 }
 
@@ -4340,7 +4391,9 @@ function plainAnswerIndex(options, answer){
 // ---- Start date: 2 weeks ---------------------------------------------------
 // "When are you available to start?", "notice period", "earliest start date":
 // 2 weeks, unless the Dashboard's Start date / Notice period says otherwise.
-const START_Q_RE = /\b(start date|earliest start|available to start|availab\w* (to|for) (start|begin|work)|when can you (start|begin)|how soon can you|can (you )?start|start work(ing)?|notice period|notice)\b/i;
+// A bare "Start Date" is usually a JOB's start date in a work-history block;
+// only an AVAILABLE / earliest / desired start date is "when can you start".
+const START_Q_RE = /\b((available|earliest|desired|preferred|anticipated|possible|potential)\s+start(ing)?\s+date|start date available|earliest start|available to start|availab\w* (to|for) (start|begin|work)|when can you (start|begin)|how soon can you|can (you )?start|start work(ing)?|notice period|notice)\b/i;
 const TWO_WEEKS_OPT_RE = /\b(2|two)\s*weeks?\b|\b14\s*days\b|\bwithin\s+(2|two)\s+weeks\b|\b1\s*-\s*2\s*weeks\b/i;
 function twoWeeksDate(){ const d = new Date(); d.setDate(d.getDate() + 14); return d; }
 function twoWeeksOptionIndex(options){
@@ -5414,6 +5467,24 @@ async function fillForm(t, clientName, profile, log, opts) {
     const mathAns = custom ? null : solveMathQuestion(inp.label || inp.placeholder || "");
     if (custom) val = custom;
     else if (mathAns != null) val = mathAns;           // "five plus seven" -> 12
+    // Work-history blocks: Company Name / Job Title / Start / End, from the
+    // Dashboard's Employment History - the n-th block gets the n-th entry.
+    else if (HIST_COMPANY_RE.test(inp.label || "") || HIST_TITLE_RE.test(inp.label || "") ||
+             ((HIST_START_RE.test(inp.label || "") || HIST_END_RE.test(inp.label || "")) && await inHistoryBlock(t, inp.ref))) {
+      const H = historyEntries(profile);
+      const L = inp.label || "";
+      const kind = HIST_COMPANY_RE.test(L) ? "company" : HIST_TITLE_RE.test(L) ? "title" : HIST_START_RE.test(L) ? "start" : "end";
+      const src = { company: HIST_COMPANY_RE.source, title: HIST_TITLE_RE.source, start: HIST_START_RE.source, end: HIST_END_RE.source }[kind];
+      const e = H[await historyIndex(t, inp.ref, src)];
+      if (!e) {
+        if (inp.required) log('  ! Employment History is empty on the Dashboard - left "' + L.slice(0, 30) + '" blank');
+        continue;
+      }
+      val = kind === "company" ? e.company : kind === "title" ? e.title
+          : historyDateText(kind === "start" ? e.start : e.end, inp.placeholder);
+      if (kind === "end" && /present|current|now/i.test(e.end)) continue;   // still there: no end date
+      if (!val) continue;
+    }
     else if (ctx.includes("middle")) continue;
     // Someone - or something - else's name: a reference, a supervisor, an
     // emergency contact, a school, an employer. These used to fall into the
