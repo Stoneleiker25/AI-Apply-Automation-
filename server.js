@@ -1508,8 +1508,10 @@ are you a veteran | No"></textarea>
 
     // Opens the client's own Chrome on Indeed and waits for the sign-in -
     // no search, no applying. Use Open Browser to see it and sign in.
+    let signingIn = false;
     async function signInIndeed() {
       const name = document.getElementById('clientName').value.trim();
+      signingIn = true;
       if (!name) { alert('Type or load the Client Name first.'); return; }
       const runOnSel = document.getElementById('runOnGroup').style.display !== 'none' ? document.getElementById('runOn').value : 'cloud';
       document.getElementById('startBtn').disabled = true;
@@ -1751,6 +1753,7 @@ are you a veteran | No"></textarea>
         renderLogs();
         if (d.running && d.setupPending) {
           document.getElementById('continueBtn').style.display = 'block';
+          document.getElementById('continueBtn').textContent = signingIn ? 'Done - I am signed in' : 'Continue Automation';
           document.getElementById('statusBadge').className = 'status-badge status-running';
           document.getElementById('statusBadge').textContent = 'Setup Required';
         } else {
@@ -1938,6 +1941,7 @@ are you a veteran | No"></textarea>
     }
 
     function resetUI() {
+      signingIn = false;
       document.getElementById('startBtn').disabled = false;
       if (document.getElementById('signInBtn')) document.getElementById('signInBtn').disabled = false;
       document.getElementById('startBtn').style.display = 'block';

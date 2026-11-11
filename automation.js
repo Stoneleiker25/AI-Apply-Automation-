@@ -7188,7 +7188,13 @@ export async function runAutomation(cl, cfg, onLog){
       // "Sign in to Indeed" from the Dashboard: the session is ready - stop
       // here, before any search or application.
       if (cfg.signInOnly) {
-        log("+ Indeed sign-in ready for " + properName(cl.name) + ". Fill in the form and press Start Applying.");
+        log("+ Indeed is open and signed in for " + properName(cl.name) + ". Check it in Open Browser, then press Done on the Dashboard.");
+        // Stay open until the operator says so - closing the moment the
+        // session checked out looked like a crash.
+        if (typeof cfg.waitForSetupConfirmation === "function") {
+          try { await cfg.waitForSetupConfirmation(pg, log); } catch {}
+        }
+        log("+ Indeed sign-in done for " + properName(cl.name) + ". Fill in the form and press Start Applying.");
         return res;
       }
     } else {
