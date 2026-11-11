@@ -6999,7 +6999,9 @@ export async function runAutomation(cl, cfg, onLog){
   if (_dryRun) log("[Dry run] Applications will be filled and saved as drafts, never submitted.");
 
   const st = cl.searchQuery || cl.role;
-  if (!cl.name || !st || !_rp) {
+  // Sign-in only needs the client's name: it opens their Chrome on Indeed.
+  if (cfg.signInOnly && !cl.name) { log("❌ Error: type the Client Name first."); return []; }
+  if (!cfg.signInOnly && (!cl.name || !st || !_rp)) {
     log("❌ Error: Client Name, Search Keyword, and Resume PDF are REQUIRED to start.");
     return [];
   }
@@ -7112,6 +7114,12 @@ export async function runAutomation(cl, cfg, onLog){
         }
       }
       _indeedSessionOk = true;
+      // "Sign in to Indeed" from the Dashboard: the session is ready - stop
+      // here, before any search or application.
+      if (cfg.signInOnly) {
+        log("+ Indeed sign-in ready for " + properName(cl.name) + ". Fill in the form and press Start Applying.");
+        return res;
+      }
     } else {
       log("SimplyHired-only run - searching first; Indeed sign-in is checked when a Quick Apply needs it.");
     }

@@ -1367,6 +1367,7 @@ are you a veteran | No"></textarea>
         <div class="form-group" id="runOnGroup" style="display:none"><label>Run On</label><select id="runOn"><option value="desktop" selected>My computer (agent)</option><option value="cloud">Cloud (Render)</option></select><span class="hint">Agent connected - browser can run on your own computer</span></div>
       </div>
       <div class="btn-row">
+        <button class="btn" id="signInBtn" onclick="signInIndeed()" style="display:block;width:100%;margin-bottom:10px;background:linear-gradient(135deg,#2557a7,#1b3f7a);color:#fff" title="Opens this client's Chrome on Indeed so you can sign in. Nothing is applied to.">&#128273; Sign in to Indeed</button>
         <button class="btn btn-start" id="startBtn" onclick="startApply()">&#9654; Start Applying</button>
         <button class="btn btn-stop" id="stopBtn" onclick="stopApply()">&#9632; Stop</button>
         <button class="btn btn-start" id="continueBtn" onclick="continueAutomation()" style="display:none;background:linear-gradient(135deg,#1fa870,#177d54)">Continue Automation</button>
@@ -1503,6 +1504,27 @@ are you a veteran | No"></textarea>
       const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
       clientResumeMap[key] = input.files[0].name;
       onNameChange();
+    }
+
+    // Opens the client's own Chrome on Indeed and waits for the sign-in -
+    // no search, no applying. Use Open Browser to see it and sign in.
+    async function signInIndeed() {
+      const name = document.getElementById('clientName').value.trim();
+      if (!name) { alert('Type or load the Client Name first.'); return; }
+      const runOnSel = document.getElementById('runOnGroup').style.display !== 'none' ? document.getElementById('runOn').value : 'cloud';
+      document.getElementById('startBtn').disabled = true;
+      document.getElementById('signInBtn').disabled = true;
+      document.getElementById('stopBtn').style.display = 'block';
+      document.getElementById('statusBadge').className = 'status-badge status-running';
+      document.getElementById('statusBadge').textContent = 'Signing in';
+      document.getElementById('logBox').innerHTML = '';
+      try {
+        const r = await api('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, signInOnly: true, sources: ['indeed'], runOn: runOnSel }) });
+        if (!r.ok) { uiMsg(r.error); resetUI(); return; }
+        uiMsg('Opening ' + name + "'s Chrome on Indeed. Click Open Browser to sign in - it closes by itself once you are signed in.");
+        poll = setInterval(pollLogs, 800);
+      } catch (e) { uiMsg(e.message); resetUI(); }
     }
 
     async function startApply() {
@@ -1917,6 +1939,7 @@ are you a veteran | No"></textarea>
 
     function resetUI() {
       document.getElementById('startBtn').disabled = false;
+      if (document.getElementById('signInBtn')) document.getElementById('signInBtn').disabled = false;
       document.getElementById('startBtn').style.display = 'block';
       document.getElementById('stopBtn').style.display = 'none';
       document.getElementById('continueBtn').style.display = 'none';
@@ -2648,14 +2671,17 @@ app.post("/api/start", async (req, res) => {
   const S = sess(req.user);
   if (S.isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
   const { name, role, searchQuery, location, maxJobs, sources, speed, profile, fields } = req.body;
+  // "Sign in to Indeed": only opens the client's Chrome on Indeed. Nothing is
+  // saved (the form may be half filled in) and no role is needed.
+  const signInOnly = !!req.body.signInOnly;
 
   // Remember this client's answers automatically. Saving only when someone
   // remembers to press a button is how the details get lost; starting a run is
   // proof the form was filled in properly.
-  if (name && fields && typeof fields === "object") {
+  if (!signInOnly && name && fields && typeof fields === "object") {
     try { db.saveClient(req.user.user, name, fields); } catch {}
   }
-  if (!name || !role) return res.status(400).json({ error: "Missing required fields" });
+  if (!name || (!role && !signInOnly)) return res.status(400).json({ error: signInOnly ? "Type the Client Name first." : "Missing required fields" });
   const ak = process.env.OPENAI_API_KEY;
   if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
 
@@ -2694,7 +2720,7 @@ app.post("/api/start", async (req, res) => {
         // skipUrls: postings this client already finished, hit a dead end on,
         // or exhausted its retries against. Without it a second run re-applies
         // to everything the first run already did.
-        cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal",
+        cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal", signInOnly,
                skipUrls: db.appliedUrls(req.user.user, name) },
         resumeB64, resumeName
       }));
@@ -2722,6 +2748,7 @@ app.post("/api/start", async (req, res) => {
       maxJobs: maxJobs || 50,
       sources: sources || ["indeed"],
       speed: speed || "normal",
+      signInOnly,
       // See the desktop path above: this is what stops a second run
       // re-applying to postings this client has already been through.
       skipUrls: db.appliedUrls(req.user.user, name)
