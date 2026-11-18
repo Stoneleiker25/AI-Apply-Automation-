@@ -4,42 +4,54 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Reports - AI Job Automation</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;600;700&family=Roboto:wght@400;500;700&family=Poppins:wght@400;600;700&family=Montserrat:wght@400;600;700&family=JetBrains+Mono:wght@400;700&family=Merriweather:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
+  :root{--font:'Space Grotesk',sans-serif;--numfont:'Space Grotesk',sans-serif;--text:14px;--num:28px;--accent:#4f8fff;--chartH:280px}
   *{margin:0;padding:0;box-sizing:border-box}
-  body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}
+  body{font-family:var(--font);font-size:var(--text);background:#0a0a0f;color:#e0e0e0;min-height:100vh}
   .container{max-width:1180px;margin:0 auto;padding:32px 20px}
   .tabs{display:flex;gap:8px;margin-bottom:14px}
   .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#111118;border:1px solid #1e1e2e;color:#9ab}
-  .tabs a.on{background:#1a2a3a;border-color:#1a2a3a;color:#4f8fff;font-weight:700}
+  .tabs a.on{background:#1a2a3a;border-color:#1a2a3a;color:var(--accent);font-weight:700}
   h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:4px}
   .subtitle{color:#666;font-size:14px;margin-bottom:22px}
   .card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:18px;margin-bottom:16px}
-  .card h2{font-size:13px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
-  .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+  .card h2{font-size:13px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1px}
+  .cardhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .cardhead select{width:auto;padding:5px 8px;font-size:12px}
+  .filters,.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
   .f label{display:block;font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}
-  select,input[type=date]{width:100%;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:9px 10px;color:#fff;font-family:inherit;font-size:14px;outline:none;color-scheme:dark}
-  select:focus,input:focus{border-color:#4f8fff}
-  .btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px;width:100%}
+  select,input[type=date],input[type=number]{width:100%;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:9px 10px;color:#fff;font-family:inherit;font-size:14px;outline:none;color-scheme:dark}
+  input[type=color]{width:100%;height:38px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:3px;cursor:pointer}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  select:focus,input:focus{border-color:var(--accent)}
+  .btn{background:#1a2a3a;color:var(--accent);border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px;width:100%}
   .btn:hover{background:#22344a}
+  .btn.small{width:auto;padding:6px 12px;font-size:12px}
   #custom{display:none}
   .active{font-size:12px;color:#8b93a7;margin-top:10px}
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
   .kpi{background:#0d1526;border:1px solid #23395e;border-radius:10px;padding:14px 10px;text-align:center}
-  .kpi .n{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+  .kpi .n{font-family:var(--numfont);font-size:var(--num);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
   .kpi .l{font-size:10px;color:#8b93a7;text-transform:uppercase;letter-spacing:1px;margin-top:4px}
   .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
-  .chartbox{position:relative;height:280px}
+  .chartbox{position:relative;height:var(--chartH)}
   table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
   th,td{padding:9px 8px;border-bottom:1px solid #1a2438;text-align:right;white-space:nowrap}
+  td{font-family:var(--numfont)}
   th{color:#8b93a7;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:600;cursor:pointer;user-select:none}
-  th:first-child,td:first-child{text-align:left}
-  td.l,th.l{text-align:left}
+  th:first-child,td:first-child,td.l,th.l{text-align:left;font-family:var(--font)}
   tr:hover td{background:#0d1526}
   .tablewrap{overflow-x:auto}
   .empty{color:#666;font-size:14px;padding:30px;text-align:center}
   .note{font-size:12px;color:#666;margin-top:8px;line-height:1.5}
+  details.card>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details.card>summary::-webkit-details-marker{display:none}
+  details.card>summary h2{margin:0}
+  details.card>summary .hint{font-size:12px;color:#8b93a7}
+  details[open].card>summary{margin-bottom:14px}
+  .group{font-size:11px;color:#8b93a7;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;grid-column:1/-1;border-top:1px solid #1e1e2e;padding-top:12px}
   @media (max-width:600px){.container{padding:20px 16px}.grid2{grid-template-columns:1fr}}
 </style>
 </head>
@@ -50,7 +62,7 @@
   <p class="subtitle">All clients - Indeed + SimplyHired. Applications sent to an external company website, jobs already applied to and jobs cut off by Stop are never counted.</p>
 
   <div class="card">
-    <h2>Filters</h2>
+    <h2 style="margin-bottom:12px">Filters</h2>
     <div class="filters">
       <div class="f"><label for="fDate">Dates</label>
         <select id="fDate">
@@ -72,28 +84,23 @@
     <div class="active" id="active"></div>
   </div>
 
+  <details class="card" id="settingsCard">
+    <summary><h2>Chart settings</h2><span class="hint">Fonts, sizes, colours - click to open</span></summary>
+    <div class="settings" id="settings"></div>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn small" id="sAllType" type="button">Set every chart to...</button>
+      <select id="sAllTypeSel" style="width:auto;padding:6px 8px;font-size:12px"></select>
+      <span style="flex:1"></span>
+      <button class="btn small" id="sReset" type="button">Reset to defaults</button>
+    </div>
+  </details>
+
   <div class="kpis" id="kpis"></div>
 
-  <div class="grid2">
-    <div class="card"><h2>Outcomes</h2><div class="chartbox"><canvas id="cOutcome"></canvas></div></div>
-    <div class="card"><h2>Indeed vs SimplyHired</h2><div class="chartbox"><canvas id="cSite"></canvas></div></div>
-  </div>
-  <div class="card"><h2 id="timeTitle">Over time</h2><div class="chartbox"><canvas id="cTime"></canvas></div></div>
-  <div class="grid2">
-    <div class="card"><h2>By client</h2><div class="chartbox"><canvas id="cClient"></canvas></div></div>
-    <div class="card"><h2>By region</h2><div class="chartbox"><canvas id="cRegion"></canvas></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>By gender</h2><div class="chartbox"><canvas id="cGender"></canvas></div></div>
-    <div class="card"><h2>By age group</h2><div class="chartbox"><canvas id="cAge"></canvas></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>By state</h2><div class="chartbox"><canvas id="cState"></canvas></div></div>
-    <div class="card"><h2>Success rate by client</h2><div class="chartbox"><canvas id="cRate"></canvas></div></div>
-  </div>
+  <div class="grid2" id="charts"></div>
 
   <div class="card">
-    <h2>Clients</h2>
+    <h2 style="margin-bottom:12px">Clients</h2>
     <div class="tablewrap"><table id="tbl"></table></div>
     <div class="note">Success rate = submitted out of applications tried on Indeed / SimplyHired. Click a column heading to sort.</div>
   </div>
@@ -111,35 +118,102 @@
   };
   var kindOf = function (s) { return KIND[s] || 'failed'; };
   var siteOf = function (s) { return /^sh$|simply/i.test(String(s || '')) ? 'SimplyHired' : 'Indeed'; };
-  var COLOR = { sent: '#5fd38d', saved: '#8fb4ff', failed: '#ff8a8a', skipped: '#e0b85a', external: '#8b93a7' };
   var LABEL = { sent: 'Submitted', saved: 'Saved to finish', failed: 'Failed', skipped: 'Skipped - sign-in', external: 'Not counted' };
-  var SITE_COLOR = { Indeed: '#4f8fff', SimplyHired: '#8a5cf5' };
+  var OUT = ['sent', 'saved', 'failed', 'skipped'];
 
-  // ---- regions -----------------------------------------------------------
+  // ---- settings (saved in this browser) --------------------------------------
+  var DEFAULTS = {
+    font: "'Space Grotesk', sans-serif", numFont: "'Space Grotesk', sans-serif",
+    textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, accent: '#4f8fff',
+    measure: 'tried', showValues: 'no', legend: 'top',
+    c_sent: '#5fd38d', c_saved: '#8fb4ff', c_failed: '#ff8a8a', c_skipped: '#e0b85a', c_external: '#8b93a7',
+    c_Indeed: '#4f8fff', c_SimplyHired: '#8a5cf5', c_Male: '#4f8fff', c_Female: '#e07bb5', c_other: '#8b93a7',
+    types: {}
+  };
+  var S;
+  try { S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('reportSettings') || '{}')); } catch (e) { S = Object.assign({}, DEFAULTS); }
+  S.types = S.types || {};
+  var saveSettings = function () { try { localStorage.setItem('reportSettings', JSON.stringify(S)); } catch (e) {} };
+  var PALETTE = ['#4f8fff', '#5fd38d', '#e0b85a', '#ff8a8a', '#8a5cf5', '#e07bb5', '#4fd1c5', '#f6a05a', '#a3e05a', '#8fb4ff', '#c58fff', '#ffd36a'];
+  var col = function (k) { return S['c_' + k] || DEFAULTS['c_' + k]; };
+
+  var FONTS = [["'Space Grotesk', sans-serif", 'Space Grotesk'], ["'Inter', sans-serif", 'Inter'], ["'Roboto', sans-serif", 'Roboto'],
+    ["'Poppins', sans-serif", 'Poppins'], ["'Montserrat', sans-serif", 'Montserrat'], ["'JetBrains Mono', monospace", 'JetBrains Mono'],
+    ["'Merriweather', serif", 'Merriweather'], ['Arial, sans-serif', 'Arial'], ['Georgia, serif', 'Georgia']];
+  var TYPES = [['stacked', 'Stacked columns'], ['grouped', 'Side-by-side columns'], ['hbar', 'Sideways bars'], ['histogram', 'Histogram'],
+    ['line', 'Line'], ['area', 'Area'], ['pie', 'Pie'], ['doughnut', 'Doughnut'], ['polar', 'Polar area']];
+  var MEASURES = [['tried', 'Applications tried'], ['sent', 'Submitted'], ['failed', 'Failed'], ['saved', 'Saved to finish'], ['rate', 'Success rate %']];
+
+  function applyLook() {
+    var r = document.documentElement.style;
+    r.setProperty('--font', S.font); r.setProperty('--numfont', S.numFont);
+    r.setProperty('--text', S.textSize + 'px'); r.setProperty('--num', S.numSize + 'px');
+    r.setProperty('--accent', S.accent); r.setProperty('--chartH', S.chartHeight + 'px');
+    if (window.Chart) {
+      Chart.defaults.color = '#9aa3b5';
+      Chart.defaults.font.family = S.font;
+      Chart.defaults.font.size = +S.chartText;
+      Chart.defaults.borderColor = '#1e2638';
+    }
+  }
+
+  function buildSettings() {
+    var box = document.getElementById('settings'); box.innerHTML = '';
+    var add = function (html) { var d = document.createElement('div'); d.innerHTML = html; while (d.firstChild) box.appendChild(d.firstChild); };
+    var sel = function (key, label, opts) {
+      return '<div class="f"><label for="s_' + key + '">' + label + '</label><select id="s_' + key + '" data-k="' + key + '">' +
+        opts.map(function (o) { return '<option value="' + o[0].replace(/"/g, '&quot;') + '"' + (String(S[key]) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
+    };
+    var range = function (key, label, min, max) {
+      return '<div class="f"><label for="s_' + key + '">' + label + ' <span id="v_' + key + '" style="color:#cfd6e4">' + S[key] + '</span></label>' +
+        '<input type="range" id="s_' + key + '" data-k="' + key + '" min="' + min + '" max="' + max + '" value="' + S[key] + '"></div>';
+    };
+    var color = function (key, label) { return '<div class="f"><label for="s_' + key + '">' + label + '</label><input type="color" id="s_' + key + '" data-k="' + key + '" value="' + col(key.slice(2)) + '"></div>'; };
+    add('<div class="group" style="border:0;padding-top:0;margin-top:0">Text and numbers</div>');
+    add(sel('font', 'Font', FONTS));
+    add(sel('numFont', 'Number font', FONTS));
+    add(range('textSize', 'Text size', 11, 20));
+    add(range('numSize', 'Big number size', 18, 56));
+    add(range('chartText', 'Chart text size', 9, 18));
+    add(range('chartHeight', 'Chart height', 200, 520));
+    add('<div class="group">Charts</div>');
+    add(sel('measure', 'Pie / single-value charts show', MEASURES));
+    add(sel('showValues', 'Numbers on charts', [['no', 'Hide'], ['yes', 'Show']]));
+    add(sel('legend', 'Legend', [['top', 'Top'], ['right', 'Right'], ['bottom', 'Bottom'], ['none', 'Hidden']]));
+    add('<div class="group">Colours</div>');
+    add('<div class="f"><label for="s_accent">Accent</label><input type="color" id="s_accent" data-k="accent" value="' + S.accent + '"></div>');
+    ['sent', 'saved', 'failed', 'skipped', 'external'].forEach(function (k) { add(color('c_' + k, LABEL[k])); });
+    add(color('c_Indeed', 'Indeed')); add(color('c_SimplyHired', 'SimplyHired'));
+    add(color('c_Male', 'Male')); add(color('c_Female', 'Female')); add(color('c_other', 'Not stated / other'));
+    [].forEach.call(box.querySelectorAll('[data-k]'), function (el) {
+      el.addEventListener('input', function () {
+        var k = el.getAttribute('data-k');
+        S[k] = el.type === 'range' ? +el.value : el.value;
+        var v = document.getElementById('v_' + k); if (v) v.textContent = el.value;
+        saveSettings(); applyLook(); render();
+      });
+    });
+    var all = document.getElementById('sAllTypeSel');
+    all.innerHTML = TYPES.map(function (t) { return '<option value="' + t[0] + '">' + t[1] + '</option>'; }).join('');
+  }
+
+  // ---- regions / states / people -----------------------------------------------
   var REGIONS = {
-    Northeast: 'ME NH VT MA RI CT NY NJ PA DE MD DC',
-    Southeast: 'VA WV KY TN NC SC GA FL AL MS AR LA',
-    Midwest: 'OH IN IL MI WI MN IA MO ND SD NE KS',
-    Southwest: 'TX OK NM AZ',
-    Northwest: 'WA OR ID MT WY AK',
-    West: 'CA NV UT CO HI'
+    Northeast: 'ME NH VT MA RI CT NY NJ PA DE MD DC', Southeast: 'VA WV KY TN NC SC GA FL AL MS AR LA',
+    Midwest: 'OH IN IL MI WI MN IA MO ND SD NE KS', Southwest: 'TX OK NM AZ',
+    Northwest: 'WA OR ID MT WY AK', West: 'CA NV UT CO HI'
   };
-  var regionOf = function (st) {
-    for (var r in REGIONS) if (REGIONS[r].split(' ').indexOf(st) >= 0) return r;
-    return 'Unknown';
-  };
+  var regionOf = function (st) { for (var r in REGIONS) if (REGIONS[r].split(' ').indexOf(st) >= 0) return r; return 'Unknown'; };
   var ALL_STATES = [['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']];
-  var STATE_NAME = {}; ALL_STATES.forEach(function (s) { STATE_NAME[s[0]] = s[1]; });
-  var STATE_NAMES = {};
-  ALL_STATES.forEach(function (s) { STATE_NAMES[s[1].toLowerCase()] = s[0]; });
-  var STATE_NAMES_OLD = { texas: 'TX', california: 'CA', florida: 'FL', 'new york': 'NY', maine: 'ME', washington: 'WA', oregon: 'OR', arizona: 'AZ', oklahoma: 'OK', louisiana: 'LA', georgia: 'GA', illinois: 'IL', colorado: 'CO', nevada: 'NV' };
+  var STATE_NAME = {}, STATE_BY_NAME = {};
+  ALL_STATES.forEach(function (s) { STATE_NAME[s[0]] = s[1]; STATE_BY_NAME[s[1].toLowerCase()] = s[0]; });
   var stateOf = function (c) {
     var s = String(c.state || '').trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(s)) return s;
+    if (STATE_NAME[s]) return s;
     var m = String(c.location || '').match(/,\s*([A-Za-z]{2})\b/);
-    if (m) return m[1].toUpperCase();
+    if (m && STATE_NAME[m[1].toUpperCase()]) return m[1].toUpperCase();
     var low = String(c.location || '').toLowerCase();
-    for (var n in STATE_NAMES) if (low.indexOf(n) >= 0) return STATE_NAMES[n];
+    for (var n in STATE_BY_NAME) if (low.indexOf(n) >= 0) return STATE_BY_NAME[n];
     return 'Unknown';
   };
   var genderOf = function (g) { g = String(g || '').toLowerCase(); return g === 'male' ? 'Male' : g === 'female' ? 'Female' : 'Not stated'; };
@@ -150,23 +224,14 @@
     if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) a--;
     return a;
   };
-  var ageGroup = function (a) {
-    if (a == null) return 'Unknown';
-    return a < 25 ? '18-24' : a < 35 ? '25-34' : a < 45 ? '35-44' : a < 55 ? '45-54' : a < 65 ? '55-64' : '65+';
-  };
+  var ageGroup = function (a) { return a == null ? 'Unknown' : a < 25 ? '18-24' : a < 35 ? '25-34' : a < 45 ? '35-44' : a < 55 ? '45-54' : a < 65 ? '55-64' : '65+'; };
 
   var $ = function (id) { return document.getElementById(id); };
   var DATA = { rows: [], clients: [] }, PEOPLE = {}, charts = {}, sortKey = 'tried', sortDir = -1;
 
-  var fill = function (id, values) {
-    var sel = $(id);
-    values.forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
-  };
-
   function load() {
     fetch('/api/report').then(function (r) { return r.json(); }).then(function (d) {
       DATA = d || { rows: [], clients: [] };
-      // Every client that has applications, even one whose details were never saved.
       var names = {};
       (DATA.clients || []).forEach(function (c) { names[c.name.toLowerCase()] = c; });
       (DATA.rows || []).forEach(function (r) { var k = String(r.client || '').toLowerCase(); if (k && !names[k]) names[k] = { name: r.client }; });
@@ -175,16 +240,13 @@
         PEOPLE[k] = { name: c.name, gender: genderOf(c.gender), age: age, ageGroup: ageGroup(age), state: st, region: regionOf(st) };
       });
       var P = Object.keys(PEOPLE).map(function (k) { return PEOPLE[k]; });
-      var uniq = function (f) { var s = {}; P.forEach(function (p) { s[f(p)] = 1; }); return Object.keys(s).sort(); };
-      fill('fClient', P.map(function (p) { return p.name; }).sort());
-      fill('fGender', ['Male', 'Female', 'Not stated']);
-      fill('fAge', AGE_GROUPS);
-      // Every state, by name (value = its two-letter code).
-      ALL_STATES.forEach(function (s) {
-        var o = document.createElement('option'); o.value = s[0]; o.textContent = s[1]; $('fState').appendChild(o);
-      });
-      var un = document.createElement('option'); un.value = 'Unknown'; un.textContent = 'Not set on Dashboard'; $('fState').appendChild(un);
-      fill('fRegion', Object.keys(REGIONS).concat(['Unknown']));
+      var opt = function (id, v, t) { var o = document.createElement('option'); o.value = v; o.textContent = t || v; $(id).appendChild(o); };
+      P.map(function (p) { return p.name; }).sort().forEach(function (n) { opt('fClient', n); });
+      ['Male', 'Female', 'Not stated'].forEach(function (g) { opt('fGender', g); });
+      AGE_GROUPS.forEach(function (a) { opt('fAge', a); });
+      ALL_STATES.forEach(function (s) { opt('fState', s[0], s[1]); });
+      opt('fState', 'Unknown', 'Not set on Dashboard');
+      Object.keys(REGIONS).concat(['Unknown']).forEach(function (r) { opt('fRegion', r); });
       restore();
       render();
     }).catch(function () { $('kpis').innerHTML = '<div class="empty">Could not load the report. Is the server running?</div>'; });
@@ -192,9 +254,16 @@
 
   // ---- filters ---------------------------------------------------------------
   var IDS = ['fDate', 'fFrom', 'fTo', 'fSite', 'fClient', 'fGender', 'fAge', 'fState', 'fRegion'];
-  function save() { try { var o = {}; IDS.forEach(function (i) { o[i] = $(i).value; }); localStorage.setItem('reportFilters', JSON.stringify(o)); } catch (e) {} }
+  function saveFilters() { try { var o = {}; IDS.forEach(function (i) { o[i] = $(i).value; }); localStorage.setItem('reportFilters', JSON.stringify(o)); } catch (e) {} }
   function restore() {
-    try { var o = JSON.parse(localStorage.getItem('reportFilters') || '{}'); IDS.forEach(function (i) { if (o[i] != null && [].some.call($(i).options || [1], function (x) { return !x.value || x.value === o[i]; })) $(i).value = o[i]; }); } catch (e) {}
+    try {
+      var o = JSON.parse(localStorage.getItem('reportFilters') || '{}');
+      IDS.forEach(function (i) {
+        if (o[i] == null) return;
+        var el = $(i);
+        if (el.tagName !== 'SELECT' || [].some.call(el.options, function (x) { return x.value === o[i]; })) el.value = o[i];
+      });
+    } catch (e) {}
     $('custom').style.display = $('fDate').value === 'custom' ? 'block' : 'none';
   }
   function range() {
@@ -229,61 +298,138 @@
   // ---- numbers -------------------------------------------------------------------
   function tally(rows) {
     var t = { sent: 0, saved: 0, failed: 0, skipped: 0, external: 0, tried: 0 };
-    rows.forEach(function (r) { var k = kindOf(r.status); t[k]++; if (k !== 'external') t.tried++; });
-    t.rate = t.tried ? Math.round(100 * t.sent / t.tried) : null;
+    (rows || []).forEach(function (r) { var k = kindOf(r.status); t[k]++; if (k !== 'external') t.tried++; });
+    t.rate = t.tried ? Math.round(100 * t.sent / t.tried) : 0;
     return t;
   }
-  function groupBy(rows, key) {
-    var g = {};
-    rows.forEach(function (r) { var k = key(r); (g[k] = g[k] || []).push(r); });
-    return g;
-  }
+  function groupBy(rows, key) { var g = {}; rows.forEach(function (r) { var k = key(r); (g[k] = g[k] || []).push(r); }); return g; }
 
   // ---- charts ------------------------------------------------------------------------
-  if (window.Chart) {
-    Chart.defaults.color = '#9aa3b5';
-    Chart.defaults.font.family = "'Space Grotesk', sans-serif";
-    Chart.defaults.borderColor = '#1e2638';
-  }
-  function chart(id, cfg) {
-    if (!window.Chart) { $(id).parentNode.innerHTML = '<div class="empty">Charts need an internet connection.</div>'; return; }
-    if (charts[id]) charts[id].destroy();
-    cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { boxWidth: 12, padding: 12 } } } }, cfg.options || {});
-    charts[id] = new Chart($(id), cfg);
-  }
-  var OUT = ['sent', 'saved', 'failed', 'skipped'];
-  function stacked(id, groups, labels, horizontal) {
-    chart(id, {
-      type: 'bar',
-      data: { labels: labels, datasets: OUT.map(function (k) {
-        return { label: LABEL[k], backgroundColor: COLOR[k], borderRadius: 4, maxBarThickness: 46,
-          data: labels.map(function (l) { return tally(groups[l] || [])[k]; }) };
-      }) },
-      options: { indexAxis: horizontal ? 'y' : 'x', scales: { x: { stacked: true, grid: { display: !horizontal } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { display: !!horizontal ? false : true } } } }
+  // Each chart is: labels + one tally per label. Its type decides how that is drawn.
+  var CHARTS = [
+    { id: 'outcome', title: 'Outcomes', def: 'doughnut', outcomes: true },
+    { id: 'site', title: 'Indeed vs SimplyHired', def: 'stacked', colorKey: true },
+    { id: 'time', title: 'Over time', def: 'stacked', wide: true },
+    { id: 'client', title: 'By client', def: 'hbar' },
+    { id: 'region', title: 'By region', def: 'stacked' },
+    { id: 'gender', title: 'By gender', def: 'pie', colorKey: true },
+    { id: 'age', title: 'By age group', def: 'stacked' },
+    { id: 'state', title: 'By state', def: 'stacked' },
+    { id: 'rate', title: 'Success rate by client', def: 'hbar', rateOnly: true }
+  ];
+
+  function layout() {
+    var box = $('charts'); box.innerHTML = '';
+    CHARTS.forEach(function (c) {
+      var card = document.createElement('div'); card.className = 'card';
+      if (c.wide) card.style.gridColumn = '1/-1';
+      var head = document.createElement('div'); head.className = 'cardhead';
+      var h = document.createElement('h2'); h.id = 'h_' + c.id; h.textContent = c.title;
+      var sel = document.createElement('select'); sel.id = 't_' + c.id; sel.title = 'Chart type';
+      TYPES.forEach(function (t) { var o = document.createElement('option'); o.value = t[0]; o.textContent = t[1]; sel.appendChild(o); });
+      sel.value = S.types[c.id] || c.def;
+      sel.onchange = function () { S.types[c.id] = sel.value; saveSettings(); render(); };
+      head.appendChild(h); head.appendChild(sel);
+      var cb = document.createElement('div'); cb.className = 'chartbox';
+      var cv = document.createElement('canvas'); cv.id = 'c_' + c.id; cb.appendChild(cv);
+      card.appendChild(head); card.appendChild(cb);
+      box.appendChild(card);
     });
   }
 
+  var valuePlugin = {
+    id: 'values',
+    afterDatasetsDraw: function (chart) {
+      if (S.showValues !== 'yes') return;
+      var ctx = chart.ctx; ctx.save();
+      ctx.font = '600 ' + S.chartText + 'px ' + S.numFont; ctx.fillStyle = '#e8ecf4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      chart.data.datasets.forEach(function (ds, i) {
+        var meta = chart.getDatasetMeta(i); if (meta.hidden) return;
+        meta.data.forEach(function (el, j) {
+          var v = ds.data[j]; if (!v) return;
+          var p = el.tooltipPosition ? el.tooltipPosition() : el;
+          ctx.fillText(String(v) + (ds._pct ? '%' : ''), p.x, p.y);
+        });
+      });
+      ctx.restore();
+    }
+  };
+
+  function draw(c, labels, tallies) {
+    var id = 'c_' + c.id;
+    if (!window.Chart) { var b = $(id); if (b) b.parentNode.innerHTML = '<div class="empty">Charts need an internet connection.</div>'; return; }
+    if (charts[id]) charts[id].destroy();
+    var type = S.types[c.id] || c.def;
+    var round = ['pie', 'doughnut', 'polar'].indexOf(type) >= 0;
+    var measure = c.rateOnly ? 'rate' : S.measure;
+    var labelColor = function (l, i) {
+      if (c.outcomes) return col(l);
+      if (c.colorKey) return col(l === 'Not stated' ? 'other' : l);
+      return PALETTE[i % PALETTE.length];
+    };
+    var datasets, shownLabels = labels;
+
+    if (c.outcomes) {
+      // One value per outcome, whatever the type.
+      shownLabels = OUT.concat(['external']);
+      var vals = shownLabels.map(function (k) { return tallies[0][k]; });
+      datasets = [{ label: 'Applications', data: vals, backgroundColor: shownLabels.map(function (k) { return col(k); }), borderColor: round ? '#111118' : shownLabels.map(function (k) { return col(k); }), borderWidth: round ? 2 : 0, borderRadius: round ? 0 : 4, fill: type === 'area' }];
+      shownLabels = shownLabels.map(function (k) { return LABEL[k]; });
+    } else if (round || c.rateOnly) {
+      // A single number per label.
+      var data = tallies.map(function (t) { return t[measure]; });
+      var colors = labels.map(labelColor);
+      datasets = [{ label: (MEASURES.filter(function (m) { return m[0] === measure; })[0] || [0, ''])[1], data: data, _pct: measure === 'rate',
+        backgroundColor: round ? colors : (c.rateOnly ? col('sent') : colors), borderColor: round ? '#111118' : (c.rateOnly ? col('sent') : colors),
+        borderWidth: round ? 2 : (type === 'line' || type === 'area' ? 2 : 0), borderRadius: round ? 0 : 4, fill: type === 'area', tension: 0.3, maxBarThickness: 46 }];
+    } else {
+      // One series per outcome.
+      datasets = OUT.map(function (k) {
+        return { label: LABEL[k], data: tallies.map(function (t) { return t[k]; }), backgroundColor: col(k) + (type === 'area' ? '66' : ''), borderColor: col(k),
+          borderWidth: type === 'line' || type === 'area' ? 2 : 0, borderRadius: 4, maxBarThickness: 46, fill: type === 'area', tension: 0.3, pointRadius: 3 };
+      });
+    }
+
+    var chartType = { stacked: 'bar', grouped: 'bar', hbar: 'bar', histogram: 'bar', line: 'line', area: 'line', pie: 'pie', doughnut: 'doughnut', polar: 'polarArea' }[type];
+    var stack = type === 'stacked' || type === 'hbar' || type === 'histogram' || type === 'area';
+    if (type === 'histogram') datasets.forEach(function (d) { d.barPercentage = 1; d.categoryPercentage = 1; d.borderRadius = 0; d.borderWidth = 1; d.borderColor = '#111118'; });
+    var legendPos = S.legend === 'none' ? 'top' : S.legend;
+    var opts = {
+      responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+      plugins: { legend: { display: S.legend !== 'none' && (datasets.length > 1 || round), position: round && S.legend === 'top' ? 'right' : legendPos, labels: { boxWidth: 12, padding: 12 } },
+        tooltip: { callbacks: { label: function (x) { var v = x.raw; return (x.dataset.label ? x.dataset.label + ': ' : '') + v + (x.dataset._pct ? '%' : ''); } } } }
+    };
+    if (!round) {
+      var horizontal = type === 'hbar';
+      var valueAxis = { stacked: stack, beginAtZero: true, ticks: { precision: 0, font: { family: S.numFont } } };
+      if (c.rateOnly) { valueAxis.max = 100; valueAxis.ticks.callback = function (v) { return v + '%'; }; }
+      var catAxis = { stacked: stack, grid: { display: false } };
+      opts.indexAxis = horizontal ? 'y' : 'x';
+      opts.scales = horizontal ? { x: valueAxis, y: catAxis } : { x: catAxis, y: valueAxis };
+    } else {
+      opts.cutout = type === 'doughnut' ? '58%' : undefined;
+      if (type === 'polar') opts.scales = { r: { ticks: { display: false }, grid: { color: '#1e2638' } } };
+    }
+    charts[id] = new Chart($(id), { type: chartType, data: { labels: shownLabels, datasets: datasets }, options: opts, plugins: [valuePlugin] });
+  }
+
   function render() {
-    save();
+    saveFilters();
+    applyLook();
     var rows = filtered(), t = tally(rows);
     var countedRows = rows.filter(function (r) { return kindOf(r.status) !== 'external'; });
 
-    // filters summary
     var on = [];
     [['fSite', 'site'], ['fClient', 'client'], ['fGender', 'gender'], ['fAge', 'age'], ['fState', 'state'], ['fRegion', 'region']].forEach(function (x) {
-      if ($(x[0]).value !== 'all') on.push(x[1] + ': ' + $(x[0]).value);
+      var el = $(x[0]); if (el.value !== 'all') on.push(x[1] + ': ' + el.options[el.selectedIndex].text);
     });
     var dt = $('fDate'); on.unshift(dt.options[dt.selectedIndex].text.replace('...', ''));
     $('active').textContent = 'Showing ' + on.join('  |  ') + '  -  ' + rows.length + ' records';
 
-    // KPI tiles
     var k = [
-      [t.tried, 'Applications tried', '#cfd6e4'],
-      [t.sent, 'Submitted', COLOR.sent],
-      [t.rate == null ? '-' : t.rate + '%', 'Success rate', COLOR.sent],
-      [t.failed, 'Failed on Indeed / SH', COLOR.failed],
-      [t.saved, 'Saved to finish', COLOR.saved],
-      [t.external, 'Not counted', COLOR.external]
+      [t.tried, 'Applications tried', '#cfd6e4'], [t.sent, 'Submitted', col('sent')],
+      [t.tried ? t.rate + '%' : '-', 'Success rate', col('sent')], [t.failed, 'Failed on Indeed / SH', col('failed')],
+      [t.saved, 'Saved to finish', col('saved')], [t.external, 'Not counted', col('external')]
     ];
     $('kpis').innerHTML = '';
     k.forEach(function (x) {
@@ -293,59 +439,37 @@
       d.appendChild(n); d.appendChild(l); $('kpis').appendChild(d);
     });
 
-    // outcomes doughnut
-    chart('cOutcome', { type: 'doughnut',
-      data: { labels: OUT.map(function (x) { return LABEL[x]; }).concat(['Not counted']),
-        datasets: [{ data: OUT.map(function (x) { return t[x]; }).concat([t.external]), backgroundColor: OUT.map(function (x) { return COLOR[x]; }).concat([COLOR.external]), borderColor: '#111118', borderWidth: 2 }] },
-      options: { cutout: '58%', plugins: { legend: { position: 'right' } } } });
-
-    // sites
-    var bySite = groupBy(rows, function (r) { return siteOf(r.source); });
-    stacked('cSite', bySite, ['Indeed', 'SimplyHired']);
-
+    var by = function (key, order) {
+      var g = groupBy(rows, key), labels = order ? order.filter(function (x) { return g[x]; }) : Object.keys(g).sort();
+      return { labels: labels, tallies: labels.map(function (l) { return tally(g[l]); }) };
+    };
     // over time: day / week / month by the span shown
     var times = countedRows.map(function (r) { return r.at; });
     var span = times.length ? (Math.max.apply(null, times) - Math.min.apply(null, times)) / 86400000 : 0;
     var unit = span <= 31 ? 'day' : span <= 180 ? 'week' : 'month';
     var keyOf = function (ms) {
-      var d = new Date(ms);
-      if (unit === 'week') { d.setDate(d.getDate() - d.getDay()); }
+      var d = new Date(ms); if (unit === 'week') d.setDate(d.getDate() - d.getDay());
       var y = d.getFullYear(), m = ('0' + (d.getMonth() + 1)).slice(-2), dd = ('0' + d.getDate()).slice(-2);
       return unit === 'month' ? y + '-' + m : y + '-' + m + '-' + dd;
     };
-    var byTime = groupBy(countedRows, function (r) { return keyOf(r.at); });
-    var tl = Object.keys(byTime).sort();
-    $('timeTitle').textContent = 'Over time (by ' + unit + ')';
-    chart('cTime', { type: 'bar',
-      data: { labels: tl.map(function (x) { return unit === 'week' ? 'Week of ' + x.slice(5) : unit === 'day' ? x.slice(5) : x; }),
-        datasets: OUT.map(function (o) { return { label: LABEL[o], backgroundColor: COLOR[o], borderRadius: 3, maxBarThickness: 40, data: tl.map(function (l) { return tally(byTime[l])[o]; }) }; }) },
-      options: { scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } } });
-
-    // client / region / state / age
+    var gt = groupBy(countedRows, function (r) { return keyOf(r.at); }), tl = Object.keys(gt).sort();
     var byClient = groupBy(rows, function (r) { return r._p.name; });
-    var cl = Object.keys(byClient).sort(function (a, b) { return tally(byClient[b]).tried - tally(byClient[a]).tried; });
-    stacked('cClient', byClient, cl, true);
-    var byRegion = groupBy(rows, function (r) { return r._p.region; });
-    stacked('cRegion', byRegion, Object.keys(REGIONS).concat(['Unknown']).filter(function (r) { return byRegion[r]; }));
-    var byState = groupBy(rows, function (r) { return r._p.state; });
-    stacked('cState', byState, Object.keys(byState).sort());
-    var byAge = groupBy(rows, function (r) { return r._p.ageGroup; });
-    stacked('cAge', byAge, AGE_GROUPS.filter(function (a) { return byAge[a]; }));
+    var clientOrder = Object.keys(byClient).sort(function (a, b) { return tally(byClient[b]).tried - tally(byClient[a]).tried; });
+    var st = by(function (r) { return r._p.state; });
 
-    // gender: submitted applications, as a pie
-    var byGender = groupBy(rows, function (r) { return r._p.gender; });
-    var gl = ['Male', 'Female', 'Not stated'].filter(function (g) { return byGender[g]; });
-    chart('cGender', { type: 'pie',
-      data: { labels: gl.map(function (g) { var x = tally(byGender[g]); return g + ' - ' + x.sent + ' submitted (' + (x.rate == null ? '-' : x.rate + '%') + ')'; }),
-        datasets: [{ data: gl.map(function (g) { return tally(byGender[g]).tried; }), backgroundColor: ['#4f8fff', '#e07bb5', '#8b93a7'].slice(0, gl.length), borderColor: '#111118', borderWidth: 2 }] },
-      options: { plugins: { legend: { position: 'right' }, tooltip: { callbacks: { label: function (c) { return c.label + ' - ' + c.raw + ' tried'; } } } } } });
-
-    // success rate by client
-    chart('cRate', { type: 'bar',
-      data: { labels: cl, datasets: [{ label: 'Success rate %', backgroundColor: '#5fd38d', borderRadius: 4, maxBarThickness: 46,
-        data: cl.map(function (c) { var x = tally(byClient[c]); return x.rate == null ? 0 : x.rate; }) }] },
-      options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { min: 0, max: 100, ticks: { callback: function (v) { return v + '%'; } } }, y: { grid: { display: false } } } } });
-
+    var DATASETS = {
+      outcome: { labels: ['all'], tallies: [t] },
+      site: by(function (r) { return siteOf(r.source); }, ['Indeed', 'SimplyHired']),
+      time: { labels: tl.map(function (x) { return unit === 'week' ? 'Week of ' + x.slice(5) : unit === 'day' ? x.slice(5) : x; }), tallies: tl.map(function (l) { return tally(gt[l]); }) },
+      client: by(function (r) { return r._p.name; }, clientOrder),
+      region: by(function (r) { return r._p.region; }, Object.keys(REGIONS).concat(['Unknown'])),
+      gender: by(function (r) { return r._p.gender; }, ['Male', 'Female', 'Not stated']),
+      age: by(function (r) { return r._p.ageGroup; }, AGE_GROUPS),
+      state: { labels: st.labels.map(function (s) { return STATE_NAME[s] || 'Not set'; }), tallies: st.tallies },
+      rate: by(function (r) { return r._p.name; }, clientOrder)
+    };
+    $('h_time').textContent = 'Over time (by ' + unit + ')';
+    CHARTS.forEach(function (c) { var d = DATASETS[c.id]; draw(c, d.labels, d.tallies); });
     table(byClient);
   }
 
@@ -359,8 +483,8 @@
     var list = Object.keys(byClient).map(function (n) {
       var rs = byClient[n], t = tally(rs), p = rs[0]._p;
       var counted = function (site) { return rs.filter(function (r) { return siteOf(r.source) === site && kindOf(r.status) !== 'external'; }).length; };
-      return { name: n, gender: p.gender, age: p.age == null ? '' : p.age, state: p.state, region: p.region,
-        indeed: counted('Indeed'), sh: counted('SimplyHired'), tried: t.tried, sent: t.sent, saved: t.saved, failed: t.failed, external: t.external, rate: t.rate == null ? -1 : t.rate };
+      return { name: n, gender: p.gender, age: p.age == null ? '' : p.age, state: STATE_NAME[p.state] || 'Not set', region: p.region,
+        indeed: counted('Indeed'), sh: counted('SimplyHired'), tried: t.tried, sent: t.sent, saved: t.saved, failed: t.failed, external: t.external, rate: t.tried ? t.rate : -1 };
     });
     list.sort(function (a, b) { var x = a[sortKey], y = b[sortKey]; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
     var tbl = $('tbl'); tbl.innerHTML = '';
@@ -378,7 +502,7 @@
         var td = document.createElement('td'); td.className = c[2];
         var v = r[c[0]];
         td.textContent = c[0] === 'rate' ? (v < 0 ? '-' : v + '%') : v;
-        if (c[0] === 'rate' && v >= 0) td.style.color = v >= 80 ? '#5fd38d' : v >= 60 ? '#e0b85a' : '#ff8a8a';
+        if (c[0] === 'rate' && v >= 0) td.style.color = v >= 80 ? col('sent') : v >= 60 ? col('skipped') : col('failed');
         tr.appendChild(td);
       });
       tbl.appendChild(tr);
@@ -387,16 +511,24 @@
 
   // ---- wiring ----------------------------------------------------------------------
   IDS.forEach(function (i) {
-    $(i).addEventListener('change', function () {
-      $('custom').style.display = $('fDate').value === 'custom' ? 'block' : 'none';
-      render();
-    });
+    $(i).addEventListener('change', function () { $('custom').style.display = $('fDate').value === 'custom' ? 'block' : 'none'; render(); });
   });
   $('reset').onclick = function () {
-    IDS.forEach(function (i) { var el = $(i); el.value = el.tagName === 'SELECT' ? (i === 'fDate' ? 'all' : 'all') : ''; });
+    IDS.forEach(function (i) { var el = $(i); el.value = el.tagName === 'SELECT' ? 'all' : ''; });
     $('custom').style.display = 'none';
     render();
   };
+  $('sAllType').onclick = function () {
+    var v = $('sAllTypeSel').value;
+    CHARTS.forEach(function (c) { if (!c.outcomes || ['pie', 'doughnut', 'polar', 'stacked', 'grouped', 'hbar', 'histogram', 'line', 'area'].indexOf(v) >= 0) S.types[c.id] = v; });
+    saveSettings(); layout(); render();
+  };
+  $('sReset').onclick = function () {
+    S = JSON.parse(JSON.stringify(DEFAULTS)); saveSettings(); buildSettings(); layout(); render();
+  };
+  applyLook();
+  buildSettings();
+  layout();
   load();
 })();
 </script>
