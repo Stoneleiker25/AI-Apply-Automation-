@@ -160,7 +160,7 @@ function ingestLog(S, m) {
     if (S.jobProgress) S.recentSubmitted = [S.jobProgress.title, ...S.recentSubmitted].slice(0, 5);
   } else if (m.trim().startsWith("! Stuck")) {
     S.stuckCount++;
-  } else if (m.startsWith("  ~ Company site") || m.startsWith("  ~ Already applied")) {
+  } else if (m.startsWith("  ~ Company site") || m.startsWith("  ~ Already applied") || m.startsWith("  ~ Left Indeed for another website")) {
     // A company-site posting the run passed over: not the engine's to
     // complete, so neither skipped nor failed - counted on its own.
     const k = S.jobProgress ? S.jobProgress.current + "|" + S.jobProgress.title : null;
@@ -1416,11 +1416,11 @@ are you a veteran | No"></textarea>
         <div class="result-card"><div class="result-number" id="stProgress" style="color:#4f8fff">-</div><div class="result-label">Jobs</div><div class="progress-track"><div class="progress-fill" id="stBar"></div></div></div>
         <div class="result-card"><div class="result-number green" id="stSubmitted">0</div><div class="result-label">Submitted</div></div>
         <div class="result-card"><div class="result-number yellow" id="stStuck">0</div><div class="result-label">Stuck</div></div>
-        <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped</div></div>
+        <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped - sign-in</div></div>
         <div class="result-card"><div class="result-number" id="stRuntime" style="color:#8a5cf5">0:00</div><div class="result-label">Runtime</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#4f8fff">-</div><div class="result-label">Memory</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#4f8fff">-</div><div class="result-label">CPU</div></div>
-        <div class="result-card" title="Company-site postings and jobs already applied to. Passed over - they do not use a job slot and are not counted as skipped."><div class="result-number stat-small" id="stExternal" style="color:#8b93a7">0</div><div class="result-label">Not counted</div></div>
+        <div class="result-card" title="External company websites and jobs already applied to. Passed over - they do not use a job slot and never count."><div class="result-number stat-small" id="stExternal" style="color:#8b93a7">0</div><div class="result-label">Not counted - external site</div></div>
       </div>
       <div class="cur-job" id="curJob"></div>
       <div id="recentSub" style="font-size:12px;color:#4caf50;line-height:1.7"></div>
@@ -2115,14 +2115,14 @@ are you a veteran | No"></textarea>
     const RESULT_KIND = {
       submitted: 'sent', reached_submit_dryrun: 'sent',
       validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
-      not_easy_apply: 'external', no_apply_button: 'external', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
+      not_easy_apply: 'external', no_apply_button: 'external', left_application_flow: 'external', left_apply_flow: 'external', login_required: 'skipped',
       already_applied: 'external', job_closed: 'external', interrupted: 'external'
     };
     const KIND_LOOK = {
       sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },
       saved:   { label: 'Saved - finish by hand', colour: '#8fb4ff', bg: '#132544' },
-      skipped: { label: 'Skipped',                colour: '#e0b85a', bg: '#2e2610' },
-      problem: { label: 'Did not go through',     colour: '#ff8a8a', bg: '#2a1418' },
+      skipped: { label: 'Skipped - Indeed sign-in needed', colour: '#e0b85a', bg: '#2e2610' },
+      problem: { label: 'Failed on Indeed / SimplyHired', colour: '#ff8a8a', bg: '#2a1418' },
       external: { label: 'Not counted', colour: '#8b93a7', bg: '#1c2029' }
     };
     const kindOf = st => RESULT_KIND[st] || 'problem';
@@ -2149,7 +2149,7 @@ are you a veteran | No"></textarea>
         const n = document.createElement('div');
         n.className = 'cr-co';
         n.style.marginBottom = '8px';
-        n.textContent = totals.external + ' posting(s) not counted: company-site applications, jobs already applied to, closed postings, or jobs cut off by Stop / a restart (those are tried again).';
+        n.textContent = totals.external + ' not counted: external company websites, jobs already applied to, closed postings, or jobs cut off by Stop / a restart.';
         return n;
       };
       box.innerHTML = '';
@@ -2171,8 +2171,8 @@ are you a veteran | No"></textarea>
       };
       tiles.appendChild(tile(totals.sent, 'Submitted', KIND_LOOK.sent.colour));
       tiles.appendChild(tile(totals.saved, 'Saved to finish', KIND_LOOK.saved.colour));
-      tiles.appendChild(tile(totals.skipped, 'Skipped', KIND_LOOK.skipped.colour));
-      tiles.appendChild(tile(totals.problem, 'Did not go through', KIND_LOOK.problem.colour));
+      tiles.appendChild(tile(totals.skipped, 'Skipped - sign-in needed', KIND_LOOK.skipped.colour));
+      tiles.appendChild(tile(totals.problem, 'Failed on Indeed / SimplyHired', KIND_LOOK.problem.colour));
       tiles.appendChild(tile(all, 'All applications', '#cfd6e4'));
       const tried = all;
       const rateTile = tile(tried > 0 ? Math.round(100 * totals.sent / tried) + '%' : '-', 'Success rate', KIND_LOOK.sent.colour);

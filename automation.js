@@ -7827,7 +7827,7 @@ async function apply(mp, job, cl, log){
         // whatever page we landed on - which is how the engine ended up filling
         // SimplyHired's own job-search box and pressing "Search Jobs" through
         // the Continue fallback.
-        log("  x LEFT_APPLICATION_FLOW");
+        log("  ~ Left Indeed for another website (LEFT_APPLICATION_FLOW) - not counted");
         log("    Reason: " + re.reason + " (" + hostOf(re.where) + ")");
         r.status = "left_application_flow";
         r.reason = re.reason;
@@ -7860,7 +7860,7 @@ async function apply(mp, job, cl, log){
           // running recovery - otherwise the recovery clicks land on a job
           // board's search page.
           if (!(await isApplicationSurface(wt))) {
-            log("  x LEFT_APPLICATION_FLOW");
+            log("  ~ Left Indeed for another website (LEFT_APPLICATION_FLOW) - not counted");
             log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
             r.status = "left_application_flow";
             r.reason = "NOT_APPLICATION_PAGE";
@@ -8121,7 +8121,7 @@ async function apply(mp, job, cl, log){
       // On a job board's search page the primary button is "Search Jobs", so
       // pressing it here is how the engine wandered off into browsing.
       if (!(await isApplicationSurface(wt))) {
-        log("  x LEFT_APPLICATION_FLOW");
+        log("  ~ Left Indeed for another website (LEFT_APPLICATION_FLOW) - not counted");
         log("    Reason: NOT_APPLICATION_PAGE (" + hostOf(urlOfSurface(wt)) + ")");
         r.status = "left_application_flow";
         r.reason = "NOT_APPLICATION_PAGE";

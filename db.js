@@ -172,7 +172,7 @@ export function normalStatus(status, error) {
 }
 // Statuses left out of every total and success rate: company-site postings,
 // jobs already applied to, closed postings, and interrupted ones.
-export const NOT_COUNTED = ["not_easy_apply", "already_applied", "no_apply_button", "job_closed", "interrupted"];
+export const NOT_COUNTED = ["not_easy_apply", "already_applied", "no_apply_button", "job_closed", "interrupted", "left_application_flow", "left_apply_flow"];
 
 export function recordResult(user, runDbId, r) {
   if (!init() || !r || !r.url) return null;
@@ -313,13 +313,13 @@ export function history(user, limit = 20) {
              -- Company-site postings and jobs already applied to are passed
              -- over, not applied to: counted on their own, never in the total.
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
-                AND a.status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted'))    AS total,
+                AND a.status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow'))    AS total,
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
                 AND a.status IN ('submitted','reached_submit_dryrun'))       AS submitted,
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
                 AND a.status IN ('stuck_in_form','incomplete'))              AS stuck,
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
-                AND a.status IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted'))        AS company_site
+                AND a.status IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow'))        AS company_site
         FROM runs r
        WHERE r.user = ?
        ORDER BY r.started_at DESC
@@ -396,12 +396,12 @@ export function clientResults(user, name, recent = 15) {
     ).all(user, n);
     const apps = db.prepare(
       "SELECT job_title, company, job_url, source, status, last_error, updated_at FROM applications " +
-      "WHERE user = ? AND lower(client) = ? AND status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted') ORDER BY updated_at DESC LIMIT ?"
+      "WHERE user = ? AND lower(client) = ? AND status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow') ORDER BY updated_at DESC LIMIT ?"
     ).all(user, n, recent);
     const runs = db.prepare(`
       SELECT r.run_id, r.started_at, r.finished_at, r.status,
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
-                AND a.status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted')) AS total,
+                AND a.status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow')) AS total,
              (SELECT COUNT(*) FROM applications a WHERE a.run_db_id = r.id
                 AND a.status IN ('submitted','reached_submit_dryrun')) AS submitted
         FROM runs r WHERE r.user = ? AND lower(r.client) = ?
