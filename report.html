@@ -128,7 +128,11 @@
     for (var r in REGIONS) if (REGIONS[r].split(' ').indexOf(st) >= 0) return r;
     return 'Unknown';
   };
-  var STATE_NAMES = { texas: 'TX', california: 'CA', florida: 'FL', 'new york': 'NY', maine: 'ME', washington: 'WA', oregon: 'OR', arizona: 'AZ', oklahoma: 'OK', louisiana: 'LA', georgia: 'GA', illinois: 'IL', colorado: 'CO', nevada: 'NV' };
+  var ALL_STATES = [['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']];
+  var STATE_NAME = {}; ALL_STATES.forEach(function (s) { STATE_NAME[s[0]] = s[1]; });
+  var STATE_NAMES = {};
+  ALL_STATES.forEach(function (s) { STATE_NAMES[s[1].toLowerCase()] = s[0]; });
+  var STATE_NAMES_OLD = { texas: 'TX', california: 'CA', florida: 'FL', 'new york': 'NY', maine: 'ME', washington: 'WA', oregon: 'OR', arizona: 'AZ', oklahoma: 'OK', louisiana: 'LA', georgia: 'GA', illinois: 'IL', colorado: 'CO', nevada: 'NV' };
   var stateOf = function (c) {
     var s = String(c.state || '').trim().toUpperCase();
     if (/^[A-Z]{2}$/.test(s)) return s;
@@ -175,7 +179,11 @@
       fill('fClient', P.map(function (p) { return p.name; }).sort());
       fill('fGender', ['Male', 'Female', 'Not stated']);
       fill('fAge', AGE_GROUPS);
-      fill('fState', uniq(function (p) { return p.state; }));
+      // Every state, by name (value = its two-letter code).
+      ALL_STATES.forEach(function (s) {
+        var o = document.createElement('option'); o.value = s[0]; o.textContent = s[1]; $('fState').appendChild(o);
+      });
+      var un = document.createElement('option'); un.value = 'Unknown'; un.textContent = 'Not set on Dashboard'; $('fState').appendChild(un);
       fill('fRegion', Object.keys(REGIONS).concat(['Unknown']));
       restore();
       render();
