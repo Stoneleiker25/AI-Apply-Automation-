@@ -1108,6 +1108,7 @@ app.get("/", (req, res) => {
 </head>
 <body>
   <div class="container">
+    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#1a2a3a;color:#4f8fff;font-weight:700;text-decoration:none;font-size:14px">Dashboard</a><a href="/report" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">Reports</a></div>
     <h1>AI Job Automation</h1>
     <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#4f8fff;font-weight:600"></span> <span id="logoutLink" style="color:#555;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
     <div id="clientRunning" class="client-running">&#9679; Running for: <strong id="runningName"></strong></div>
@@ -2666,6 +2667,16 @@ app.get("/api/history", (req, res) => {
 // The Dashboard form for a client, kept so the same person can be run again
 // next week without typing their address, licences and history a second time.
 // profiles/ keeps the Chrome LOGIN; this keeps the answers.
+
+// ---- Reports tab ------------------------------------------------------------
+app.get("/api/report", (req, res) => {
+  if (!db.available()) return res.json({ available: false, rows: [], clients: [] });
+  const r = db.reportData(req.user.user);
+  res.json(r ? { available: true, ...r } : { available: false, rows: [], clients: [] });
+});
+app.get("/report", (req, res) => {
+  res.sendFile(path.join(process.cwd(), "report.html"));
+});
 
 app.get("/api/clients", (req, res) => {
   if (!db.available()) return res.json({ clients: [], available: false });

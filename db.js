@@ -365,6 +365,22 @@ export function getClient(user, name) {
 }
 
 /** Saved client names, most recently updated first. */
+/** Everything the Reports tab needs: every application row, and each client's
+ *  gender / date of birth / state / location from their saved details. */
+export function reportData(user) {
+  if (!init() || !user) return null;
+  try {
+    const rows = db.prepare(
+      "SELECT client, source, status, updated_at FROM applications WHERE user = ?"
+    ).all(user).map(r => ({ client: r.client, source: r.source, status: r.status, at: r.updated_at }));
+    const clients = db.prepare("SELECT name, data FROM clients WHERE user = ?").all(user).map(r => {
+      let d = {}; try { d = JSON.parse(r.data) || {}; } catch {}
+      return { name: r.name, gender: d.gender || "", dateOfBirth: d.dateOfBirth || "", state: d.state || "", location: d.location || "" };
+    });
+    return { rows, clients };
+  } catch (e) { console.error("[db] reportData: " + e.message); return null; }
+}
+
 export function listClients(user, limit = 100) {
   if (!init() || !user) return [];
   try {
