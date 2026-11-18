@@ -2115,8 +2115,8 @@ are you a veteran | No"></textarea>
     const RESULT_KIND = {
       submitted: 'sent', reached_submit_dryrun: 'sent',
       validation_saved: 'saved', saved_for_manual_completion: 'saved', validation_saved_unconfirmed: 'saved',
-      not_easy_apply: 'external', no_apply_button: 'skipped', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
-      already_applied: 'external', job_closed: 'skipped'
+      not_easy_apply: 'external', no_apply_button: 'external', left_application_flow: 'skipped', left_apply_flow: 'skipped', login_required: 'skipped',
+      already_applied: 'external', job_closed: 'external', interrupted: 'external'
     };
     const KIND_LOOK = {
       sent:    { label: 'Submitted',              colour: '#5fd38d', bg: '#12321f' },
@@ -2149,7 +2149,7 @@ are you a veteran | No"></textarea>
         const n = document.createElement('div');
         n.className = 'cr-co';
         n.style.marginBottom = '8px';
-        n.textContent = totals.external + ' posting(s) passed over - not counted: company-site applications, or jobs this Indeed account had already applied to.';
+        n.textContent = totals.external + ' posting(s) not counted: company-site applications, jobs already applied to, closed postings, or jobs cut off by Stop / a restart (those are tried again).';
         return n;
       };
       box.innerHTML = '';

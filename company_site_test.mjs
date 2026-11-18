@@ -54,7 +54,7 @@ const rows = [];
 const add = (n, status, title) => { for (let i = 0; i < n; i++) rows.push({ client: CLIENT, url: "https://www.simplyhired.com/job/" + status + i, jobTitle: title + " " + (i + 1), status }); };
 add(5, "submitted", "Analyst");
 add(1, "already_applied", "FinTech Product Analyst");
-add(1, "no_apply_button", "Board-Certified Behavior Analyst");
+add(1, "left_application_flow", "Board-Certified Behavior Analyst");
 add(11, "not_easy_apply", "Company-site job");
 db.recordResults("stone", run, rows);
 db.finishRun(run, { total: 7, submitted: 5, status: "done" });
@@ -92,7 +92,7 @@ try {
   check("Skipped = 1", tiles["Skipped"] === "1", tiles["Skipped"]);
   check("Success rate = 83% (5 of 6 tried; already-applied not counted)", tiles["Success rate"] === "83%", tiles["Success rate"]);
   const text = await page.textContent("#clientResults");
-  check("the 12 passed-over postings are noted separately", /12 posting\(s\) passed over - not counted/.test(text), text.slice(0, 200));
+  check("the 12 passed-over postings are noted separately", /12 posting\(s\) not counted/.test(text), text.slice(0, 200));
   check("no company-site rows in the recent list", !/Company-site job/.test(text));
   check("no script errors at any point", errs.length === 0, errs[0]);
 
