@@ -125,7 +125,9 @@
   var DEFAULTS = {
     font: "'Space Grotesk', sans-serif", numFont: "'Space Grotesk', sans-serif",
     textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, accent: '#4f8fff',
-    measure: 'tried', showValues: 'no', legend: 'top',
+    measure: 'tried', showValues: 'auto', showTotals: 'yes', legend: 'top',
+    valueColor: '#ffffff', valueSize: 12, valueBold: 'yes', axisColor: '#9aa3b5', axes: 'show',
+    barRadius: 4, barWidth: 46,
     c_sent: '#5fd38d', c_saved: '#8fb4ff', c_failed: '#ff8a8a', c_skipped: '#e0b85a', c_external: '#8b93a7',
     c_Indeed: '#4f8fff', c_SimplyHired: '#8a5cf5', c_Male: '#4f8fff', c_Female: '#e07bb5', c_other: '#8b93a7',
     types: {}
@@ -133,6 +135,7 @@
   var S;
   try { S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('reportSettings') || '{}')); } catch (e) { S = Object.assign({}, DEFAULTS); }
   S.types = S.types || {};
+  if (S.showValues === 'yes') S.showValues = 'auto';   // older saved setting
   var saveSettings = function () { try { localStorage.setItem('reportSettings', JSON.stringify(S)); } catch (e) {} };
   var PALETTE = ['#4f8fff', '#5fd38d', '#e0b85a', '#ff8a8a', '#8a5cf5', '#e07bb5', '#4fd1c5', '#f6a05a', '#a3e05a', '#8fb4ff', '#c58fff', '#ffd36a'];
   var col = function (k) { return S['c_' + k] || DEFAULTS['c_' + k]; };
@@ -150,7 +153,7 @@
     r.setProperty('--text', S.textSize + 'px'); r.setProperty('--num', S.numSize + 'px');
     r.setProperty('--accent', S.accent); r.setProperty('--chartH', S.chartHeight + 'px');
     if (window.Chart) {
-      Chart.defaults.color = '#9aa3b5';
+      Chart.defaults.color = S.axisColor;
       Chart.defaults.font.family = S.font;
       Chart.defaults.font.size = +S.chartText;
       Chart.defaults.borderColor = '#1e2638';
@@ -178,8 +181,17 @@
     add(range('chartHeight', 'Chart height', 200, 520));
     add('<div class="group">Charts</div>');
     add(sel('measure', 'Pie / single-value charts show', MEASURES));
-    add(sel('showValues', 'Numbers on charts', [['no', 'Hide'], ['yes', 'Show']]));
     add(sel('legend', 'Legend', [['top', 'Top'], ['right', 'Right'], ['bottom', 'Bottom'], ['none', 'Hidden']]));
+    add(sel('axes', 'Axis labels', [['show', 'Show'], ['hide', 'Hide']]));
+    add(range('barRadius', 'Bar corner rounding', 0, 16));
+    add(range('barWidth', 'Bar width', 10, 90));
+    add('<div class="group">Numbers on charts</div>');
+    add(sel('showValues', 'Numbers on bars', [['auto', 'On - outside when too small'], ['inside', 'On - inside only (hide small)'], ['outside', 'On - always outside'], ['no', 'Off']]));
+    add(sel('showTotals', 'Total above each bar', [['yes', 'On'], ['no', 'Off']]));
+    add(range('valueSize', 'Number size', 8, 22));
+    add(sel('valueBold', 'Number weight', [['yes', 'Bold'], ['no', 'Regular']]));
+    add('<div class="f"><label for="s_valueColor">Number colour (inside bars)</label><input type="color" id="s_valueColor" data-k="valueColor" value="' + S.valueColor + '"></div>');
+    add('<div class="f"><label for="s_axisColor">Axis and legend text colour</label><input type="color" id="s_axisColor" data-k="axisColor" value="' + S.axisColor + '"></div>');
     add('<div class="group">Colours</div>');
     add('<div class="f"><label for="s_accent">Accent</label><input type="color" id="s_accent" data-k="accent" value="' + S.accent + '"></div>');
     ['sent', 'saved', 'failed', 'skipped', 'external'].forEach(function (k) { add(color('c_' + k, LABEL[k])); });
@@ -337,20 +349,107 @@
     });
   }
 
+  // Numbers on charts. A number goes INSIDE its bar / slice only when it fits
+  // with room to spare; otherwise it is drawn OUTSIDE, beside the bar, in that
+  // series' colour, and nudged so outside numbers never sit on top of each other.
   var valuePlugin = {
     id: 'values',
     afterDatasetsDraw: function (chart) {
-      if (S.showValues !== 'yes') return;
-      var ctx = chart.ctx; ctx.save();
-      ctx.font = '600 ' + S.chartText + 'px ' + S.numFont; ctx.fillStyle = '#e8ecf4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      chart.data.datasets.forEach(function (ds, i) {
+      var mode = S.showValues, totals = S.showTotals === 'yes';
+      if (mode === 'no' && !totals) return;
+      var ctx = chart.ctx, fs = +S.valueSize;
+      var font = (S.valueBold === 'yes' ? '700 ' : '500 ') + fs + 'px ' + S.numFont;
+      var isBar = chart.config.type === 'bar', horizontal = chart.options.indexAxis === 'y';
+      var isRound = ['pie', 'doughnut', 'polarArea'].indexOf(chart.config.type) >= 0;
+      var area = chart.chartArea, used = {};
+      var stacked = isBar && chart.options.scales && chart.options.scales.x && chart.options.scales.x.stacked;
+      var halo = function (txt, x, y, color) {
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,10,15,0.85)'; ctx.strokeText(txt, x, y);
+        ctx.fillStyle = color; ctx.fillText(txt, x, y);
+      };
+      // Outside spot that does not collide with numbers already placed for this bar.
+      var free = function (key, pos) {
+        var list = used[key] = used[key] || [];
+        var gap = horizontal ? 0 : fs + 2;
+        for (var tries = 0; tries < 20; tries++) {
+          var clash = list.some(function (p) { return horizontal ? Math.abs(p - pos) < 0 : Math.abs(p - pos) < gap; });
+          if (!clash) break;
+          pos -= gap;
+        }
+        list.push(pos); return pos;
+      };
+      ctx.save(); ctx.font = font; ctx.textBaseline = 'middle';
+      if (mode !== 'no') chart.data.datasets.forEach(function (ds, i) {
         var meta = chart.getDatasetMeta(i); if (meta.hidden) return;
+        var seriesColor = Array.isArray(ds.borderColor) ? null : (ds.borderColor || ds.backgroundColor);
         meta.data.forEach(function (el, j) {
           var v = ds.data[j]; if (!v) return;
-          var p = el.tooltipPosition ? el.tooltipPosition() : el;
-          ctx.fillText(String(v) + (ds._pct ? '%' : ''), p.x, p.y);
+          var txt = String(v) + (ds._pct ? '%' : ''), tw = ctx.measureText(txt).width;
+          var pointColor = seriesColor || (Array.isArray(ds.backgroundColor) ? ds.backgroundColor[j] : '#e8ecf4');
+          if (isBar) {
+            var p = el.getProps(['x', 'y', 'base', 'width', 'height'], true);
+            var len = horizontal ? Math.abs(p.x - p.base) : Math.abs(p.base - p.y);
+            var thick = horizontal ? p.height : p.width;
+            var fits = horizontal ? (len >= tw + 8 && thick >= fs + 2) : (len >= fs + 6 && thick >= tw + 6);
+            if (fits && mode !== 'outside') {
+              ctx.textAlign = 'center';
+              var cx = horizontal ? (p.x + p.base) / 2 : p.x, cy = horizontal ? p.y : (p.y + p.base) / 2;
+              ctx.fillStyle = S.valueColor; ctx.fillText(txt, cx, cy);
+            } else if (mode === 'auto' || mode === 'outside') {
+              // The only segment in its bar: the total above already says it.
+              var alone = chart.data.datasets.filter(function (d2, i2) { return d2.data[j] && !chart.getDatasetMeta(i2).hidden; }).length === 1;
+              if (alone && totals && stacked && chart.data.datasets.length > 1) return;
+              if (horizontal) {
+                // Below the bar, at the segment's middle.
+                ctx.textAlign = 'center';
+                var x = (p.x + p.base) / 2, y = p.y + thick / 2 + fs / 2 + 3;
+                var row = used['h' + j] = used['h' + j] || [];
+                while (row.some(function (q) { return Math.abs(q - x) < tw + 6; })) x += tw + 6;
+                row.push(x);
+                halo(txt, x, y, pointColor);
+              } else {
+                // To the right of the bar, level with the segment.
+                ctx.textAlign = 'left';
+                var y2 = free('v' + j, (p.y + p.base) / 2);
+                halo(txt, p.x + thick / 2 + 5, Math.max(area.top + fs / 2, y2), pointColor);
+              }
+            }
+          } else if (isRound) {
+            var a = el.getProps(['x', 'y', 'startAngle', 'endAngle', 'outerRadius', 'innerRadius'], true);
+            var mid = (a.startAngle + a.endAngle) / 2, arc = (a.endAngle - a.startAngle) * a.outerRadius;
+            var ring = (a.outerRadius + (a.innerRadius || 0)) / 2;
+            if (arc >= tw + 10 && mode !== 'outside') {
+              ctx.textAlign = 'center'; ctx.fillStyle = S.valueColor;
+              ctx.fillText(txt, a.x + Math.cos(mid) * ring, a.y + Math.sin(mid) * ring);
+            } else if (mode === 'auto' || mode === 'outside') {
+              var r = a.outerRadius + fs;
+              ctx.textAlign = Math.cos(mid) >= 0 ? 'left' : 'right';
+              halo(txt, a.x + Math.cos(mid) * r, a.y + Math.sin(mid) * r, pointColor);
+            }
+          } else {
+            // Line / area: just above the point.
+            ctx.textAlign = 'center';
+            halo(txt, el.x, el.y - fs, pointColor);
+          }
         });
       });
+      // Total above (or beside) each stacked bar.
+      if (totals && stacked && chart.data.datasets.length > 1) {
+        ctx.textAlign = horizontal ? 'left' : 'center';
+        chart.data.labels.forEach(function (lab, j) {
+          var sum = 0, edge = null;
+          chart.data.datasets.forEach(function (ds, i) {
+            var meta = chart.getDatasetMeta(i); if (meta.hidden || !ds.data[j]) return;
+            sum += ds.data[j];
+            var el = meta.data[j]; edge = edge == null ? (horizontal ? el.x : el.y) : (horizontal ? Math.max(edge, el.x) : Math.min(edge, el.y));
+          });
+          if (!sum || edge == null) return;
+          var el0 = chart.getDatasetMeta(0).data[j];
+          var pad = (mode === 'auto' || mode === 'outside') && !horizontal ? 0 : 0;
+          if (horizontal) halo('= ' + sum, edge + 6, el0.y, '#ffffff');
+          else halo(String(sum), el0.x, edge - fs / 2 - 4 - pad, '#ffffff');
+        });
+      }
       ctx.restore();
     }
   };
@@ -392,7 +491,8 @@
 
     var chartType = { stacked: 'bar', grouped: 'bar', hbar: 'bar', histogram: 'bar', line: 'line', area: 'line', pie: 'pie', doughnut: 'doughnut', polar: 'polarArea' }[type];
     var stack = type === 'stacked' || type === 'hbar' || type === 'histogram' || type === 'area';
-    if (type === 'histogram') datasets.forEach(function (d) { d.barPercentage = 1; d.categoryPercentage = 1; d.borderRadius = 0; d.borderWidth = 1; d.borderColor = '#111118'; });
+    if (!round) datasets.forEach(function (d) { d.borderRadius = +S.barRadius; d.maxBarThickness = +S.barWidth; });
+    if (type === 'histogram') datasets.forEach(function (d) { d.barPercentage = 1; d.categoryPercentage = 1; d.borderRadius = 0; d.borderWidth = 1; d.borderColor = '#111118'; d.maxBarThickness = undefined; });
     var legendPos = S.legend === 'none' ? 'top' : S.legend;
     var opts = {
       responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
@@ -404,9 +504,14 @@
       var valueAxis = { stacked: stack, beginAtZero: true, ticks: { precision: 0, font: { family: S.numFont } } };
       if (c.rateOnly) { valueAxis.max = 100; valueAxis.ticks.callback = function (v) { return v + '%'; }; }
       var catAxis = { stacked: stack, grid: { display: false } };
+      if (S.axes === 'hide') { valueAxis.ticks.display = false; catAxis.ticks = { display: false }; }
       opts.indexAxis = horizontal ? 'y' : 'x';
       opts.scales = horizontal ? { x: valueAxis, y: catAxis } : { x: catAxis, y: valueAxis };
+      // Room for numbers placed outside the bars, and for totals.
+      var vs = +S.valueSize, outside = S.showValues === 'auto' || S.showValues === 'outside';
+      opts.layout = { padding: horizontal ? { left: 8, right: vs * 3 + 12, bottom: outside ? vs + 8 : 0 } : { left: 4, top: vs + 12, right: outside ? vs * 2 + 10 : 0 } };
     } else {
+      opts.layout = { padding: (S.showValues === 'auto' || S.showValues === 'outside') ? +S.valueSize * 2 + 8 : 8 };
       opts.cutout = type === 'doughnut' ? '58%' : undefined;
       if (type === 'polar') opts.scales = { r: { ticks: { display: false }, grid: { color: '#1e2638' } } };
     }
@@ -453,6 +558,16 @@
       return unit === 'month' ? y + '-' + m : y + '-' + m + '-' + dd;
     };
     var gt = groupBy(countedRows, function (r) { return keyOf(r.at); }), tl = Object.keys(gt).sort();
+    // "Aug 30 - Sep 5" for a week, "Nov 11" for a day, "Sep 2026" for a month.
+    var md = function (d) { return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+    var timeLabel = function (k) {
+      var p = k.split('-').map(Number);
+      if (unit === 'month') return new Date(p[0], p[1] - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      var d = new Date(p[0], p[1] - 1, p[2]);
+      if (unit === 'day') return md(d);
+      var e = new Date(d); e.setDate(e.getDate() + 6);
+      return md(d) + ' - ' + md(e);
+    };
     var byClient = groupBy(rows, function (r) { return r._p.name; });
     var clientOrder = Object.keys(byClient).sort(function (a, b) { return tally(byClient[b]).tried - tally(byClient[a]).tried; });
     var st = by(function (r) { return r._p.state; });
@@ -460,7 +575,7 @@
     var DATASETS = {
       outcome: { labels: ['all'], tallies: [t] },
       site: by(function (r) { return siteOf(r.source); }, ['Indeed', 'SimplyHired']),
-      time: { labels: tl.map(function (x) { return unit === 'week' ? 'Week of ' + x.slice(5) : unit === 'day' ? x.slice(5) : x; }), tallies: tl.map(function (l) { return tally(gt[l]); }) },
+      time: { labels: tl.map(timeLabel), tallies: tl.map(function (l) { return tally(gt[l]); }) },
       client: by(function (r) { return r._p.name; }, clientOrder),
       region: by(function (r) { return r._p.region; }, Object.keys(REGIONS).concat(['Unknown'])),
       gender: by(function (r) { return r._p.gender; }, ['Male', 'Female', 'Not stated']),
