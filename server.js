@@ -2127,6 +2127,11 @@ are you a veteran | No"></textarea>
     };
     const kindOf = st => RESULT_KIND[st] || 'problem';
 
+    // Which site an application ran on: Indeed or SimplyHired.
+    const siteOf = s => /^sh$|simply/i.test(String(s || '')) ? 'SimplyHired' : 'Indeed';
+    let crFilter = 'all', crShowAll = false;
+    try { crFilter = localStorage.getItem('crFilter') || 'all'; } catch {}
+
     async function renderClientResults(name) {
       const box = document.getElementById('clientResults');
       if (!box) return;
@@ -2135,84 +2140,140 @@ are you a veteran | No"></textarea>
       let d;
       try { d = await (await fetch('/api/clients/' + encodeURIComponent(name) + '/results')).json(); } catch { return; }
       if (!d || !d.available) { box.innerHTML = ''; return; }
-      // Company-site postings were passed over, not applied to: they are shown
-      // on their own and never enter the totals or the success rate. Nor does
-      // a job the Indeed account had already applied to.
-      const totals = { sent: 0, saved: 0, skipped: 0, problem: 0, external: 0 };
-      let all = 0;
-      for (const r of (d.byStatus || [])) {
-        const k = kindOf(r.status);
-        totals[k] += r.n;
-        if (k !== 'external') all += r.n;
-      }
-      const companyNote = () => {
-        const n = document.createElement('div');
-        n.className = 'cr-co';
-        n.style.marginBottom = '8px';
-        n.textContent = totals.external + ' not counted: external company websites, jobs already applied to, closed postings, or jobs cut off by Stop / a restart.';
-        return n;
+      const inFilter = src => crFilter === 'all' || siteOf(src) === crFilter;
+      const siteWord = crFilter === 'all' ? 'Indeed / SimplyHired' : crFilter;
+
+      // Totals for one site, or both. External websites, jobs already applied
+      // to and interrupted jobs never enter the totals or the success rate.
+      const count = site => {
+        const t = { sent: 0, saved: 0, skipped: 0, problem: 0, external: 0, all: 0 };
+        for (const r of (d.byStatus || [])) {
+          if (site !== 'all' && siteOf(r.source) !== site) continue;
+          const k = kindOf(r.status);
+          t[k] += r.n;
+          if (k !== 'external') t.all += r.n;
+        }
+        return t;
       };
+      const totals = count(crFilter);
+      const all = totals.all;
+
       box.innerHTML = '';
       const wrap = document.createElement('div');
       wrap.className = 'cr-wrap';
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px';
       const title = document.createElement('div');
       title.className = 'cr-title';
+      title.style.marginBottom = '0';
       title.textContent = 'Results for ' + name + (all ? '' : ' - no applications yet');
-      wrap.appendChild(title);
-      if (!all) { if (totals.external) wrap.appendChild(companyNote()); box.appendChild(wrap); return; }
+      const sel = document.createElement('select');
+      sel.id = 'crFilter';
+      sel.title = 'Show results for one site or both';
+      sel.style.cssText = 'padding:6px 10px;font-size:13px;width:auto';
+      [['all', 'All sites'], ['Indeed', 'Indeed only'], ['SimplyHired', 'SimplyHired only']].forEach(o => {
+        const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1];
+        if (o[0] === crFilter) op.selected = true;
+        sel.appendChild(op);
+      });
+      sel.onchange = () => { crFilter = sel.value; crShowAll = false; try { localStorage.setItem('crFilter', crFilter); } catch {} renderClientResults(name); };
+      top.appendChild(title); top.appendChild(sel);
+      wrap.appendChild(top);
+
+      const note = n => {
+        const el = document.createElement('div');
+        el.className = 'cr-co';
+        el.style.marginBottom = '8px';
+        el.textContent = n;
+        return el;
+      };
+      const extNote = () => note(totals.external + ' not counted: external company websites, jobs already applied to, closed postings, or jobs cut off by Stop / a restart.');
+      if (!all) { if (totals.external) wrap.appendChild(extNote()); box.appendChild(wrap); return; }
 
       const tiles = document.createElement('div');
       tiles.className = 'cr-tiles';
       const tile = (n, label, colour) => {
         const t = document.createElement('div'); t.className = 'cr-tile';
-        const a = document.createElement('div'); a.className = 'cr-num'; a.style.color = colour; a.textContent = String(n);
-        const b = document.createElement('div'); b.className = 'cr-lbl'; b.textContent = label;
-        t.appendChild(a); t.appendChild(b); return t;
+        const x = document.createElement('div'); x.className = 'cr-num'; x.style.color = colour; x.textContent = String(n);
+        const y = document.createElement('div'); y.className = 'cr-lbl'; y.textContent = label;
+        t.appendChild(x); t.appendChild(y); return t;
       };
+      const rate = t => t.all > 0 ? Math.round(100 * t.sent / t.all) + '%' : '-';
       tiles.appendChild(tile(totals.sent, 'Submitted', KIND_LOOK.sent.colour));
       tiles.appendChild(tile(totals.saved, 'Saved to finish', KIND_LOOK.saved.colour));
       tiles.appendChild(tile(totals.skipped, 'Skipped - sign-in needed', KIND_LOOK.skipped.colour));
-      tiles.appendChild(tile(totals.problem, 'Failed on Indeed / SimplyHired', KIND_LOOK.problem.colour));
+      tiles.appendChild(tile(totals.problem, 'Failed on ' + siteWord, KIND_LOOK.problem.colour));
       tiles.appendChild(tile(all, 'All applications', '#cfd6e4'));
-      const tried = all;
-      const rateTile = tile(tried > 0 ? Math.round(100 * totals.sent / tried) + '%' : '-', 'Success rate', KIND_LOOK.sent.colour);
-      rateTile.title = 'Submitted out of applications tried. Company-site postings and jobs already applied to are not counted.';
+      const rateTile = tile(rate(totals), 'Success rate', KIND_LOOK.sent.colour);
+      rateTile.title = 'Submitted out of applications tried. External websites and jobs already applied to are not counted.';
       tiles.appendChild(rateTile);
       wrap.appendChild(tiles);
-      if (totals.external) wrap.appendChild(companyNote());
+
+      // Indeed and SimplyHired side by side (only when showing both).
+      if (crFilter === 'all') {
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px';
+        for (const site of ['Indeed', 'SimplyHired']) {
+          const t = count(site);
+          const c = document.createElement('div');
+          c.className = 'cr-tile';
+          c.style.cssText = 'text-align:left;padding:10px 12px;cursor:pointer';
+          c.title = 'Show ' + site + ' only';
+          c.onclick = () => { sel.value = site; sel.onchange(); };
+          const h = document.createElement('div'); h.style.cssText = 'font-weight:700;color:#cfd6e4;margin-bottom:4px'; h.textContent = site + '  -  ' + rate(t) + ' success';
+          const l = document.createElement('div'); l.className = 'cr-lbl'; l.style.textTransform = 'none';
+          l.textContent = t.sent + ' submitted, ' + t.saved + ' saved, ' + t.problem + ' failed, ' + t.skipped + ' skipped  (' + t.all + ' tried, ' + t.external + ' not counted)';
+          c.appendChild(h); c.appendChild(l);
+          grid.appendChild(c);
+        }
+        wrap.appendChild(grid);
+      }
+      if (totals.external) wrap.appendChild(extNote());
 
       const last = (d.runs || [])[0];
-      if (last) {
-        const lr = document.createElement('div');
-        lr.className = 'cr-co';
-        lr.style.marginBottom = '8px';
-        lr.textContent = 'Last run ' + new Date(last.started_at).toLocaleString() + ' - ' + last.submitted + ' submitted of ' + last.total +
-          (last.status === 'stopped' ? ' (stopped by you)' : last.status === 'running' ? ' (still running)' : '');
-        wrap.appendChild(lr);
+      if (last && crFilter === 'all') {
+        wrap.appendChild(note('Last run ' + new Date(last.started_at).toLocaleString() + ' - ' + last.submitted + ' submitted of ' + last.total +
+          (last.status === 'stopped' ? ' (stopped by you)' : last.status === 'running' ? ' (still running)' : '')));
       }
 
+      const list = (d.recent || []).filter(a => inFilter(a.source));
       const head = document.createElement('div');
       head.className = 'cr-title';
       head.style.marginTop = '6px';
-      head.textContent = 'Recent applications';
+      head.textContent = (crShowAll ? 'All applications' : 'Recent applications') + ' (' + list.length + ')';
       wrap.appendChild(head);
-      for (const a of (d.recent || [])) {
+      const shown = crShowAll ? list : list.slice(0, 15);
+      for (const a of shown) {
         const k = kindOf(a.status), look = KIND_LOOK[k];
         const row = document.createElement('div'); row.className = 'cr-row';
         const left = document.createElement('div');
         const job = document.createElement('div'); job.className = 'cr-job'; job.textContent = a.job_title || '(untitled job)';
-        const co = document.createElement('div'); co.className = 'cr-co'; co.textContent = (a.company || '') + (a.source ? '  -  ' + a.source : '');
+        const co = document.createElement('div'); co.className = 'cr-co'; co.textContent = (a.company || '') + '  -  ' + siteOf(a.source);
         const when = document.createElement('div'); when.className = 'cr-when'; when.textContent = new Date(a.updated_at).toLocaleString();
         left.appendChild(job); left.appendChild(co);
-        if (k === 'problem' && a.last_error) {
-          const why = document.createElement('div'); why.className = 'cr-why'; why.textContent = String(a.last_error).slice(0, 140);
-          left.appendChild(why);
+        if (k === 'problem' || k === 'saved') {
+          const why = document.createElement('div'); why.className = 'cr-why';
+          why.textContent = a.last_error ? String(a.last_error).slice(0, 140)
+            : a.status === 'stuck_in_form' ? 'A required question on the ' + siteOf(a.source) + ' form could not be answered, so it would not continue.'
+            : a.status === 'abandoned_no_draft_support' ? 'Stuck on a question, and ' + siteOf(a.source) + ' offers no way to save a draft.'
+            : k === 'saved' ? 'Saved as a draft on ' + siteOf(a.source) + ' - open it there to finish.' : '';
+          if (why.textContent) left.appendChild(why);
         }
         left.appendChild(when);
         const badge = document.createElement('span'); badge.className = 'cr-badge';
-        badge.style.color = look.colour; badge.style.background = look.bg; badge.textContent = look.label;
+        badge.style.color = look.colour; badge.style.background = look.bg;
+        badge.textContent = k === 'problem' ? 'Failed on ' + siteOf(a.source) : k === 'saved' ? 'Saved on ' + siteOf(a.source) : look.label;
         row.appendChild(left); row.appendChild(badge);
         wrap.appendChild(row);
+      }
+      if (list.length > 15) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'mini-btn';
+        more.style.marginTop = '10px';
+        more.textContent = crShowAll ? 'Show only the latest 15' : 'Show all ' + list.length;
+        more.onclick = () => { crShowAll = !crShowAll; renderClientResults(name); };
+        wrap.appendChild(more);
       }
       box.appendChild(wrap);
     }

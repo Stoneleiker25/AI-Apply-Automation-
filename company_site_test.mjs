@@ -86,7 +86,7 @@ try {
   check("the live 'Company site - not counted' tile exists", (await page.locator("#stExternal").count()) === 1);
   await page.evaluate(n => renderClientResults(n), CLIENT);
   await page.waitForSelector("#clientResults .cr-tiles", { timeout: 5000 });
-  const tiles = await page.$$eval("#clientResults .cr-tile", ts => Object.fromEntries(ts.map(t => [t.querySelector(".cr-lbl").textContent, t.querySelector(".cr-num").textContent])));
+  const tiles = await page.$$eval("#clientResults .cr-tile", ts => Object.fromEntries(ts.filter(t => t.querySelector(".cr-num")).map(t => [t.querySelector(".cr-lbl").textContent, t.querySelector(".cr-num").textContent])));
   log("  tiles: " + JSON.stringify(tiles));
   check("All applications = 6", tiles["All applications"] === "6", tiles["All applications"]);
   check("Skipped - sign-in needed = 1", tiles["Skipped - sign-in needed"] === "1", tiles["Skipped - sign-in needed"]);

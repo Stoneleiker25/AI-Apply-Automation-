@@ -387,15 +387,15 @@ export function deleteClient(user, name) {
  * applications, and their recent runs. Matched case-insensitively, because the
  * same person is often typed "Stone Leiker" one day and "Stone leiker" the next.
  */
-export function clientResults(user, name, recent = 15) {
+export function clientResults(user, name, recent = 500) {
   if (!init() || !user || !name) return null;
   const n = String(name).trim().toLowerCase();
   try {
     const byStatus = db.prepare(
-      "SELECT status, COUNT(*) AS n FROM applications WHERE user = ? AND lower(client) = ? GROUP BY status"
+      "SELECT status, source, COUNT(*) AS n FROM applications WHERE user = ? AND lower(client) = ? GROUP BY status, source"
     ).all(user, n);
     const apps = db.prepare(
-      "SELECT job_title, company, job_url, source, status, last_error, updated_at FROM applications " +
+      "SELECT job_title, company, job_url, source, status, last_error, last_step, updated_at FROM applications " +
       "WHERE user = ? AND lower(client) = ? AND status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow') ORDER BY updated_at DESC LIMIT ?"
     ).all(user, n, recent);
     const runs = db.prepare(`
