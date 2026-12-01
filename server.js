@@ -71,6 +71,16 @@ function loadUsers() {
   }];
 }
 const USERS = loadUsers();
+
+// Shared team clients: with SHARED_CLIENTS=1 every login reads and writes ONE
+// client list - saved answers, resumes, application history, reports and the
+// already-applied check - stored under the owner "team". Unset (the default,
+// e.g. local VS Code runs) keeps each login's clients separate as before.
+const SHARED_CLIENTS = /^(1|true|yes)$/i.test(process.env.SHARED_CLIENTS || "");
+function dataOwner(u) {
+  const name = typeof u === "string" ? u : (u && u.user) || "";
+  return SHARED_CLIENTS ? "team" : name;
+}
 const AUTH_ENABLED = USERS.some(u => u.password);
 if (!AUTH_ENABLED) console.warn("WARNING: no user passwords configured (USERS/DASHBOARD_PASSWORD) - dashboard runs UNPROTECTED single-user.");
 console.log("Users: " + USERS.map(u => u.user + (u.admin ? "(admin)" : "") + (u.agentToken ? "" : " [no agent token]")).join(", "));
@@ -233,7 +243,7 @@ function resetRunState(S, name) {
   S.lastResults = [];
   // Open the durable run row. null when SQLite is unavailable, which every
   // db.* call below tolerates.
-  S.runDbId = db.startRun({ runId: S.runId, user: S.user, client: name });
+  S.runDbId = db.startRun({ runId: S.runId, user: dataOwner(S.user), client: name });
 }
 
 // End-of-run bookkeeping (used by the agent result path; the cloud path
@@ -252,7 +262,7 @@ function finishRun(S, results) {
     // Durable copy. Results already streamed in one-by-one via "result_one"
     // are upserted, not duplicated - the UNIQUE(user, client, job_url) key
     // makes this a safe backstop for anything that never streamed.
-    db.recordResults(S.user, S.runDbId, results);
+    db.recordResults(dataOwner(S.user), S.runDbId, results);
     db.finishRun(S.runDbId, {
       total: counted.length,
       submitted: results.filter(r => r.status === "submitted").length,
@@ -358,7 +368,7 @@ function onWorkerMessage(id, msg) {
     // run crash-safe: before this, a restart at job 40 of 50 lost all 40,
     // because results were only written when the whole run finished.
     case "result_one": {
-      const appId = db.recordResult(S.user, S.runDbId, msg.result || {});
+      const appId = db.recordResult(dataOwner(S.user), S.runDbId, msg.result || {});
       if (appId && msg.result && msg.result.error) {
         db.recordEvent(appId, {
           level: "error",
@@ -2570,7 +2580,7 @@ app.post("/api/upload-resume", upload.single("resume"), async (req, res) => {
     const name = req.body.clientName || "default";
     const key = clientKey(name);
     const ext = path.extname(req.file.originalname).toLowerCase();
-    const dest = path.join("uploads", req.user.user + "__" + key + ext);
+    const dest = path.join("uploads", dataOwner(req.user) + "__" + key + ext);
     fs.renameSync(req.file.path, dest);
     const absPath = path.resolve(dest);
     let text = "";
@@ -2620,7 +2630,7 @@ app.get("/api/history", (req, res) => {
   // being cleaned up, which the old implementation did not.
   if (db.available()) {
     try {
-      const runs = db.history(req.user.user, 20).map(r => ({
+      const runs = db.history(dataOwner(req.user), 20).map(r => ({
         file: r.run_id || String(r.id),
         when: new Date(r.started_at).toLocaleString(),
         ts: r.started_at,
@@ -2671,7 +2681,7 @@ app.get("/api/history", (req, res) => {
 // ---- Reports tab ------------------------------------------------------------
 app.get("/api/report", (req, res) => {
   if (!db.available()) return res.json({ available: false, rows: [], clients: [] });
-  const r = db.reportData(req.user.user);
+  const r = db.reportData(dataOwner(req.user));
   res.json(r ? { available: true, ...r } : { available: false, rows: [], clients: [] });
 });
 app.get("/report", (req, res) => {
@@ -2680,12 +2690,12 @@ app.get("/report", (req, res) => {
 
 app.get("/api/clients", (req, res) => {
   if (!db.available()) return res.json({ clients: [], available: false });
-  res.json({ clients: db.listClients(req.user.user), available: true });
+  res.json({ clients: db.listClients(dataOwner(req.user)), available: true });
 });
 
 app.get("/api/clients/:name", (req, res) => {
   if (!db.available()) return res.status(503).json({ error: "store unavailable" });
-  const c = db.getClient(req.user.user, req.params.name);
+  const c = db.getClient(dataOwner(req.user), req.params.name);
   if (!c) return res.status(404).json({ error: "no saved details for that client" });
   res.json(c);
 });
@@ -2696,7 +2706,7 @@ app.get("/api/clients/:name", (req, res) => {
 // Dashboard can be checked against it.
 app.get("/api/clients/:name/resume-check", async (req, res) => {
   const S = sess(req.user);
-  const info = await resumeFor(S, req.user.user, String(req.params.name || ""));
+  const info = await resumeFor(S, dataOwner(req.user), String(req.params.name || ""));
   if (!info || !info.path) return res.json({ found: false });
   let links = [];
   try { links = extractPdfLinks(info.path); } catch {}
@@ -2705,7 +2715,7 @@ app.get("/api/clients/:name/resume-check", async (req, res) => {
 
 app.get("/api/clients/:name/results", (req, res) => {
   if (!db.available()) return res.json({ available: false });
-  const r = db.clientResults(req.user.user, req.params.name);
+  const r = db.clientResults(dataOwner(req.user), req.params.name);
   res.json(r ? { available: true, ...r } : { available: true, byStatus: [], recent: [], runs: [] });
 });
 
@@ -2714,7 +2724,7 @@ app.post("/api/clients", (req, res) => {
   const { name, fields } = req.body || {};
   if (!name || !String(name).trim()) return res.status(400).json({ error: "Client name is required" });
   if (!fields || typeof fields !== "object") return res.status(400).json({ error: "Nothing to save" });
-  const ok = db.saveClient(req.user.user, name, fields);
+  const ok = db.saveClient(dataOwner(req.user), name, fields);
   res.json({ saved: ok, name: String(name).trim() });
 });
 
@@ -2722,7 +2732,7 @@ app.post("/api/clients/delete", (req, res) => {
   if (!db.available()) return res.status(503).json({ error: "store unavailable" });
   const { name } = req.body || {};
   if (!name) return res.status(400).json({ error: "Client name is required" });
-  res.json({ deleted: db.deleteClient(req.user.user, name) });
+  res.json({ deleted: db.deleteClient(dataOwner(req.user), name) });
 });
 
 // --- Applications store (per user) ------------------------------------------
@@ -2733,7 +2743,7 @@ app.get("/api/applications", (req, res) => {
   if (!db.available()) return res.json({ applications: [], available: false });
   const { client, status } = req.query;
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
-  res.json({ applications: db.applications(req.user.user, { client, status, limit }), available: true });
+  res.json({ applications: db.applications(dataOwner(req.user), { client, status, limit }), available: true });
 });
 
 // Failed applications still inside the retry budget - the queue a retry pass
@@ -2742,7 +2752,7 @@ app.get("/api/retry-queue", (req, res) => {
   if (!db.available()) return res.json({ queue: [], available: false });
   const limit = Math.min(Number(req.query.limit) || 100, 1000);
   res.json({
-    queue: db.retryQueue(req.user.user, { client: req.query.client, limit }),
+    queue: db.retryQueue(dataOwner(req.user), { client: req.query.client, limit }),
     maxRetries: db.MAX_RETRIES,
     available: true
   });
@@ -2754,7 +2764,7 @@ app.get("/api/applications/:id/events", (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "bad id" });
   // Scoped to the caller: never let one user read another's trail.
-  const owned = db.applications(req.user.user, { limit: 1000 }).some(a => Number(a.id) === id);
+  const owned = db.applications(dataOwner(req.user), { limit: 1000 }).some(a => Number(a.id) === id);
   if (!owned) return res.status(404).json({ error: "not found" });
   res.json({ events: db.eventsFor(id), available: true });
 });
@@ -2762,7 +2772,7 @@ app.get("/api/applications/:id/events", (req, res) => {
 // One-time migration of the legacy results_<user>_<ts>.json files into the store.
 app.post("/api/applications/import-legacy", (req, res) => {
   if (!db.available()) return res.status(503).json({ error: "store unavailable" });
-  res.json(db.importLegacyFiles(req.user.user));
+  res.json(db.importLegacyFiles(dataOwner(req.user)));
 });
 
 // --- Start automation ---
@@ -2778,14 +2788,14 @@ app.post("/api/start", async (req, res) => {
   // remembers to press a button is how the details get lost; starting a run is
   // proof the form was filled in properly.
   if (!signInOnly && name && fields && typeof fields === "object") {
-    try { db.saveClient(req.user.user, name, fields); } catch {}
+    try { db.saveClient(dataOwner(req.user), name, fields); } catch {}
   }
   if (!name || (!role && !signInOnly)) return res.status(400).json({ error: signInOnly ? "Type the Client Name first." : "Missing required fields" });
   const ak = process.env.OPENAI_API_KEY;
   if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
 
   const key = clientKey(name);
-  const resumeInfo = await resumeFor(S, req.user.user, name);
+  const resumeInfo = await resumeFor(S, dataOwner(req.user), name);
 
   const client = {
     name, role,
@@ -2820,7 +2830,7 @@ app.post("/api/start", async (req, res) => {
         // or exhausted its retries against. Without it a second run re-applies
         // to everything the first run already did.
         cfg: { apiKey: ak, maxJobs: maxJobs || 50, sources: sources || ["indeed"], speed: speed || "normal", signInOnly,
-               skipUrls: db.appliedUrls(req.user.user, name) },
+               skipUrls: db.appliedUrls(dataOwner(req.user), name) },
         resumeB64, resumeName
       }));
     } catch (e) {
@@ -2850,7 +2860,7 @@ app.post("/api/start", async (req, res) => {
       signInOnly,
       // See the desktop path above: this is what stops a second run
       // re-applying to postings this client has already been through.
-      skipUrls: db.appliedUrls(req.user.user, name)
+      skipUrls: db.appliedUrls(dataOwner(req.user), name)
     },
     queuedAt: Date.now()
   };
@@ -3213,7 +3223,7 @@ server.on("upgrade", (req, socket, head) => {
           if (S.desktopRun) { S.logs.push(line); S.timeline.push({ t: Date.now(), event: "Error: " + (msg.message || "?") }); }
         } else if (msg.type === "result_one") {
           // Same crash-safe streaming as the worker path, for desktop runs.
-          const appId = db.recordResult(S.user, S.runDbId, msg.result || {});
+          const appId = db.recordResult(dataOwner(S.user), S.runDbId, msg.result || {});
           if (appId && msg.result && msg.result.error) {
             db.recordEvent(appId, {
               level: "error",
