@@ -1,0 +1,29 @@
+# Push to the `live` branch -> redeploy on the DigitalOcean Droplet.
+# The SSH key in DO_DEPLOY_KEY can only run /opt/ai-apply/deploy.sh
+# on the server (forced command); it cannot open a shell.
+name: Deploy to DigitalOcean
+
+on:
+  push:
+    branches: [live]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-digitalocean
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Run deploy script on the Droplet
+        env:
+          DEPLOY_KEY: ${{ secrets.DO_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DO_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes root@206.189.68.205
