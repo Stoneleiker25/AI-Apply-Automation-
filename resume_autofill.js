@@ -42,7 +42,8 @@ Rules:
 - Use only what the resume actually says. Never guess, assume, or invent anything.
 - If the resume does not clearly state a field, leave that field out of your answer.
 - For a field with allowed options, answer with exactly one of the listed option values, or leave it out.
-- Dates for date fields: YYYY-MM-DD. If the resume gives only a month and year, use the 1st of that month.
+- Dates for date fields: YYYY-MM-DD. If the resume gives only a month and year, use the 1st of that month. If it gives only a year, leave the date field out.
+- "currentlyEmployed": answer "yes" only when a job is marked current (e.g. "Present", "Current"); otherwise leave it out.
 - Follow the format written in each field's label (for example "one per line: Employer | Title | Dates", or "comma separated").
 - Employment history: newest job first, one job per line.
 - Phone numbers: digits with dashes, e.g. 512-555-0143.
