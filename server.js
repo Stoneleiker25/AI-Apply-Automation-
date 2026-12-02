@@ -14,6 +14,8 @@ import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 // Durable run/application store. Every function is a no-op when SQLite is
 // unavailable, so the JSON-file paths below stay as the fallback.
 import * as db from "./db.js";
+// Claude reads an uploaded resume and fills the Dashboard (needs ANTHROPIC_API_KEY).
+import * as resumeAI from "./resume_autofill.js";
 
 dotenv.config();
 
@@ -1390,6 +1392,8 @@ are you a veteran | No"></textarea>
         <div class="upload-text" id="uploadText">Click to upload resume PDF for this client</div>
         <div class="upload-filename" id="uploadedName"></div>
       </div>
+      <button class="btn" id="aiFillBtn" onclick="aiFillFromResume()" style="display:none;width:100%;margin-top:10px;background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff" title="Claude reads this client's resume and fills in the form. Nothing is saved until you press Yes, save.">&#10024; Fill the form from the resume (Claude)</button>
+      <div id="aiFillPanel" style="display:none;margin-top:12px;padding:16px;background:#151026;border:1px solid #3d2d6b;border-radius:12px;font-size:14px;color:#e6e0f5;line-height:1.5"></div>
 
       <div class="section-title">Settings</div>
       <label>Job Boards</label>
@@ -1537,6 +1541,134 @@ are you a veteran | No"></textarea>
       const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
       clientResumeMap[key] = input.files[0].name;
       onNameChange();
+      if (AI_FILL) aiFillFromResume();
+    }
+
+    // ---- Resume autofill (Claude) ------------------------------------------
+    // Upload -> Claude reads the resume -> fills EMPTY fields only (anything
+    // already typed is kept) -> asks about important fields still missing,
+    // each with Skip -> "Save this client?" Yes/No. Start stays a manual click.
+    let AI_FILL = false;
+    fetch('/api/resume-autofill/status').then(r => r.json()).then(d => {
+      AI_FILL = !!(d && d.available);
+      const b = document.getElementById('aiFillBtn');
+      if (b) b.style.display = AI_FILL ? 'block' : 'none';
+    }).catch(() => {});
+
+    // Asked when still empty after the resume is read. Yes/no legal answers are
+    // never taken from a resume, so they are always asked (Skip keeps the form's value).
+    const AI_ASK = [
+      ['role', 'What job should we apply for? (e.g. Cashier)'],
+      ['searchQuery', 'Search keywords? (several roles: separate with commas)'],
+      ['location', 'Where should we search for jobs? (City, State)'],
+      ['phone', 'Phone number?'],
+      ['email', 'Email address?'],
+      ['address', 'Street address?'],
+      ['zip', 'ZIP code?'],
+      ['state', 'State? (e.g. TX)'],
+      ['usCitizen', 'Is the client a US citizen?', true],
+      ['sponsorship', 'Will they need visa sponsorship?', true],
+      ['driversLicense', "Do they have a driver's license?", true],
+      ['criminalHistory', 'Any felony / criminal conviction?', true],
+      ['drugUse', 'Any illegal drug use?', true]
+    ];
+
+    function fieldLabelOf(el) {
+      const g = el.closest('.form-group, .checkbox-label');
+      const l = (el.labels && el.labels[0]) || (g && g.querySelector('label'));
+      return ((l && l.textContent) || el.placeholder || el.id).replace(/\\s+/g, ' ').trim();
+    }
+
+    function aiPanel() { const p = document.getElementById('aiFillPanel'); p.style.display = 'block'; p.innerHTML = ''; return p; }
+    function aiEl(tag, text, css) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (css) e.style.cssText = css; return e; }
+    function aiBtn(text, bg, onClick) {
+      const b = aiEl('button', text, 'padding:9px 14px;margin:6px 8px 0 0;border:none;border-radius:8px;font-weight:700;cursor:pointer;color:#fff;background:' + bg);
+      b.type = 'button'; b.onclick = onClick; return b;
+    }
+
+    async function aiFillFromResume() {
+      const name = document.getElementById('clientName').value.trim();
+      if (!name) { uiMsg('Type the Client Name first, then upload the resume.'); return; }
+      const controls = clientControls();
+      const fields = controls.map(el => ({
+        id: el.id,
+        label: fieldLabelOf(el),
+        type: el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : el.type,
+        options: el.tagName === 'SELECT' ? Array.from(el.options).map(o => o.value) : undefined
+      }));
+      const p = aiPanel();
+      p.appendChild(aiEl('div', '✨ Claude is reading ' + name + "'s resume... (about 10-30 seconds)", 'font-weight:700'));
+      const btn = document.getElementById('aiFillBtn'); if (btn) btn.disabled = true;
+      const r = await api('/api/resume-autofill', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientName: name, fields: fields }) });
+      if (btn) btn.disabled = false;
+      if (!r.ok) {
+        const e = aiPanel();
+        e.appendChild(aiEl('div', '⚠ ' + (r.error || 'Could not read the resume.'), 'color:#ffb4b4;font-weight:700'));
+        e.appendChild(aiBtn('Close', '#444', () => { e.style.display = 'none'; }));
+        return;
+      }
+      const byId = {}; for (const el of controls) byId[el.id] = el;
+      let filled = 0;
+      for (const [id, v] of Object.entries(r.data.values || {})) {
+        const el = byId[id];
+        if (!el) continue;
+        if (valueOf(el) !== '' && valueOf(el) !== defaultOf(el)) continue;   // keep what was already typed
+        if (el.type === 'checkbox') el.checked = true; else el.value = v;
+        el.style.boxShadow = '0 0 0 2px #8f6cf0';
+        filled++;
+      }
+      const ask = AI_ASK.filter(([id, , always]) => {
+        const el = byId[id];
+        if (!el || el.disabled) return false;
+        return always || valueOf(el) === '' || valueOf(el) === defaultOf(el);
+      });
+      aiAsk(ask, 0, { filled: filled, answered: 0, skipped: 0 }, byId);
+    }
+
+    function aiAsk(list, i, tally, byId) {
+      const p = aiPanel();
+      if (i >= list.length) return aiSummary(tally);
+      const [id, question] = list[i];
+      const el = byId[id];
+      p.appendChild(aiEl('div', '✓ Claude filled ' + tally.filled + ' field(s) from the resume (outlined in purple). A few details are missing:', 'color:#b9a6f0;font-size:12px;margin-bottom:8px'));
+      p.appendChild(aiEl('div', 'Question ' + (i + 1) + ' of ' + list.length, 'color:#8a80a8;font-size:12px'));
+      p.appendChild(aiEl('div', question, 'font-size:16px;font-weight:700;margin:4px 0 10px'));
+      const next = answered => { if (answered) { tally.answered++; el.style.boxShadow = '0 0 0 2px #5fd38d'; } else tally.skipped++; aiAsk(list, i + 1, tally, byId); };
+      if (el.tagName === 'SELECT') {
+        for (const o of Array.from(el.options)) {
+          if (o.value === '' || o.value === 'decline') continue;
+          p.appendChild(aiBtn(o.textContent.trim(), el.value === o.value ? '#2f6f4f' : '#2c3e66', () => { el.value = o.value; next(true); }));
+        }
+      } else {
+        const inp = aiEl('input', null, 'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #3d2d6b;background:#0d0a18;color:#fff;font-size:14px');
+        inp.value = el.value || '';
+        inp.onkeydown = e => { if (e.key === 'Enter' && inp.value.trim()) { el.value = inp.value.trim(); next(true); } };
+        p.appendChild(inp);
+        p.appendChild(document.createElement('br'));
+        p.appendChild(aiBtn('Save answer', '#2f6f4f', () => { if (!inp.value.trim()) { inp.focus(); return; } el.value = inp.value.trim(); next(true); }));
+        setTimeout(() => inp.focus(), 0);
+      }
+      p.appendChild(aiBtn('Skip', '#444', () => next(false)));
+    }
+
+    function aiSummary(tally) {
+      const p = aiPanel();
+      const name = document.getElementById('clientName').value.trim();
+      p.appendChild(aiEl('div', 'All done for ' + name + '.', 'font-size:16px;font-weight:700;margin-bottom:6px'));
+      p.appendChild(aiEl('div', '• Filled from the resume: ' + tally.filled + '   • You answered: ' + tally.answered + '   • Skipped: ' + tally.skipped, 'color:#b9a6f0;margin-bottom:6px'));
+      p.appendChild(aiEl('div', 'Please look over the form, then: Save this client?', 'margin-bottom:4px'));
+      p.appendChild(aiBtn('✅ Yes, save', '#2f6f4f', async () => {
+        await saveClientDetails();
+        const d = aiPanel();
+        d.appendChild(aiEl('div', '✅ Saved ' + name + '. Press ▶ Start Applying when you are ready.', 'font-weight:700;color:#8ee6b0'));
+        for (const el of clientControls()) el.style.boxShadow = '';
+      }));
+      p.appendChild(aiBtn('✏️ No, let me edit', '#555', () => {
+        const d = aiPanel();
+        d.appendChild(aiEl('div', 'OK - change anything in the form, then press Save Client.', 'color:#b9a6f0'));
+        d.appendChild(aiBtn('Close', '#444', () => { d.style.display = 'none'; }));
+      }));
     }
 
     // Opens the client's own Chrome on Indeed and waits for the sign-in -
@@ -2593,6 +2725,28 @@ app.post("/api/upload-resume", upload.single("resume"), async (req, res) => {
     res.json({ success: true, filename: req.file.originalname });
   } catch (e) {
     res.json({ success: false, error: e.message });
+  }
+});
+
+// --- Resume autofill (Claude) ---
+// The Dashboard sends its own field list; Claude returns values only for what
+// the resume states. Nothing is saved here - the operator reviews, then saves.
+app.get("/api/resume-autofill/status", (req, res) => {
+  res.json({ available: resumeAI.available() });
+});
+app.post("/api/resume-autofill", async (req, res) => {
+  if (!resumeAI.available()) return res.status(503).json({ error: "Claude is not set up on this server." });
+  const name = String((req.body && req.body.clientName) || "").trim();
+  if (!name) return res.status(400).json({ error: "Type the Client Name first." });
+  try {
+    const S = sess(req.user);
+    const resume = await resumeFor(S, dataOwner(req.user), name);
+    if (!resume || !resume.path) return res.status(404).json({ error: "Upload this client's resume first." });
+    const r = await resumeAI.readResume(resume, req.body.fields);
+    res.json({ ok: true, values: r.values, count: r.count });
+  } catch (e) {
+    console.error("[resume-autofill] " + e.message);
+    res.status(500).json({ error: e.message });
   }
 });
 
