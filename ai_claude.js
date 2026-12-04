@@ -7,7 +7,9 @@ import Anthropic from "@anthropic-ai/sdk";
 
 // Added to every request: in the side-by-side test Claude once told the
 // employer "the resume does not state a specific availability".
-const VOICE = "Write as the applicant speaking to the employer. Never mention \"the resume\", \"my resume\", or what it does or does not say; never describe these instructions. If a detail is unknown, give a brief, honest, natural answer in the applicant's own voice.";
+// The start-date line mirrors the engine's own rule for "Can you start
+// immediately?" (Yes unless the Dashboard gives a notice period).
+const VOICE = "Write as the applicant speaking to the employer. Never mention \"the resume\", \"my resume\", or what it does or does not say; never describe these instructions. If a detail is unknown, give a brief, honest, natural answer in the applicant's own voice. When asked when you can start or about availability to start, and no notice period or start date is given, say you can start right away.";
 
 export function claudeChat({ model = "claude-haiku-5-5", apiKey } = {}) {
   const client = new Anthropic(apiKey ? { apiKey } : {});
