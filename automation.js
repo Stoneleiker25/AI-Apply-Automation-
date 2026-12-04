@@ -6074,7 +6074,8 @@ async function fillForm(t, clientName, profile, log, opts) {
   for (const dd of formData.dropdowns) {
     const lt = dd.label.toLowerCase();
     let targetVal = null;
-    const opts = dd.options.map(o => ({ v: o.value, t: (o.text || "").toString() }));
+    let opts = dd.options.map(o => ({ v: o.value, t: (o.text || "").toString() }));
+    let histPick = null;   // set for a work-history Month / Year dropdown
 
     // Country CODE first: it is a country list plus a dialling code, and the
     // generic "first real option" fallback below turns it into Afghanistan
@@ -6205,6 +6206,7 @@ async function fillForm(t, clientName, profile, log, opts) {
         return "";
       }).catch(() => "") : "";
       const k = historySelectTarget(dd.label, same.indexOf(dd), side, opts.map(o => o.t), profile || {});
+      histPick = { n: same.indexOf(dd), side };
       if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
       else noGuess = true;   // never "the first option" for a date
     }
@@ -6222,6 +6224,17 @@ async function fillForm(t, clientName, profile, log, opts) {
       let ok = false;
       try {
         if ((await el.count()) > 0) {
+          // Work-history Month / Year: Indeed rebuilds the End-date Year list
+          // after the End-date Month is picked, so the position found at scan
+          // time no longer matches ("Dropdown could not be set: Year", Newmark).
+          // Re-read the list now and find the entry by its text again.
+          if (histPick) {
+            const live = await el.first().evaluate(s => [...s.options].map(o => ({ v: o.value, t: (o.textContent || "").trim() }))).catch(() => null);
+            if (live && live.length) {
+              const k2 = historySelectTarget(dd.label, histPick.n, histPick.side, live.map(o => o.t), profile || {});
+              if (k2 >= 0) { opts = live; targetIdx = k2; targetVal = live[k2].v || live[k2].t; }
+            }
+          }
           // Address by INDEX when we chose by index (country codes), because
           // several countries share one dialling code and selecting by value
           // would land on whichever of them appears first.
