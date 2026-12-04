@@ -19,6 +19,10 @@ export function claudeChat({ model = "claude-haiku-5-5", apiKey } = {}) {
     const messages = msgs.filter(m => m.role === "user" || m.role === "assistant")
       .map(m => ({ role: m.role, content: String(m.content || "") }));
     if (!messages.length || messages[0].role !== "user") messages.unshift({ role: "user", content: "(no question)" });
+    // Repeated at the end of the question, where it carries the most weight:
+    // the engine's own prompts say "using the resume" several times.
+    const last = messages[messages.length - 1];
+    if (system && last.role === "user") last.content += "\n\n(" + VOICE + ")";
     // The engine asks for short answers (some as small as 50 tokens). Thinking
     // is turned off so those tokens go to the answer itself, as with OpenAI.
     // temperature is not sent: the current API does not accept it.
