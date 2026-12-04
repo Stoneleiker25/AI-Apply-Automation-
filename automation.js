@@ -640,7 +640,7 @@ async function confirmDraftSaved(wt, shotPage, log){
 
 // Test-only handles (no runtime behavior change)
 export const __testables = {
-  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot,
+  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot, widenSearch, withRadius, radiusMiles,
   // Answer-context helpers + a setter so the real prompt path can be exercised
   // with a real resume and a real posting. Test-only; no runtime behavior change.
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
@@ -6286,7 +6286,38 @@ async function fillForm(t, clientName, profile, log, opts) {
 
 async function hasJobs(p){ for (const s of JSELS) { try { if ((await p.locator(s).count()) > 0) return true; } catch {} } return false; }
 // Search distance in miles from the Dashboard (empty = any distance).
-function radiusMiles(){ const n = parseInt((_pr && _pr.searchRadius) || "", 10); return n > 0 && n <= 100 ? n : 0; }
+// _radiusOverride: set only while the run widens a search that came up short.
+let _radiusOverride = 0;
+function radiusMiles(){ if (_radiusOverride) return _radiusOverride; const n = parseInt((_pr && _pr.searchRadius) || "", 10); return n > 0 && n <= 100 ? n : 0; }
+async function withRadius(miles, fn){ _radiusOverride = miles; try { return await fn(); } finally { _radiusOverride = 0; } }
+
+// Smart widening: the client's own area first. Only when it has too few Easy
+// Apply postings to fill the run is the search widened - to 25 miles, then 50 -
+// and only postings not already found are added. An empty distance is
+// Indeed's own default (about 25 miles), so that one widens to 50.
+// search(miles, keepNew) returns postings found at that distance.
+const WIDEN_STEPS = [25, 50];
+function jobKeyOf(j){ const jk = (String(j.url || "").match(/[?&](?:jk|vjk)=([a-z0-9]+)/i) || [])[1]; return jk ? "jk:" + jk.toLowerCase() : String(j.url || ""); }
+async function widenSearch(jobs, { goal, keep, location, log, search, current }){
+  keep = keep || (() => true);
+  const usable = () => { const s = new Set(); for (const j of jobs) if (keep(j) && (j.easyApply || j.quickApply)) s.add(jobKeyOf(j)); return s.size; };
+  const startMiles = current != null ? current : radiusMiles();
+  let now = startMiles;
+  for (const miles of WIDEN_STEPS) {
+    if (miles <= (startMiles || 25)) continue;
+    const have = usable();
+    if (have >= goal) break;
+    log("  Only " + have + " Easy Apply job(s) within " + (now ? now + " miles" : "the usual area") + " of " + location + " - widening the search to " + miles + " miles...");
+    const known = new Set(jobs.map(jobKeyOf));
+    const fresh = (await search(miles, j => keep(j) && !known.has(jobKeyOf(j))) || []).filter(j => {
+      const k = jobKeyOf(j); if (known.has(k)) return false; known.add(k); return true;
+    });
+    jobs.push(...fresh);
+    now = miles;
+    log("  Now " + usable() + " Easy Apply job(s) after widening to " + miles + " miles.");
+  }
+  return jobs;
+}
 async function doSearch(p, st, loc, log){
   const q = encodeURIComponent(st), l = encodeURIComponent(loc) + (radiusMiles() ? "&radius=" + radiusMiles() : "");
   log("  Indeed: '" + st + "'" + (radiusMiles() ? " within " + radiusMiles() + " miles of " + loc : "") + "...");
@@ -7430,6 +7461,18 @@ export async function runAutomation(cl, cfg, onLog){
       for (const term of terms) {
         if (src.includes("indeed")) jobs.push(...await getIndeed(pg, term, cl.location, perTerm, log, keepJob));
         if (src.includes("simplyhired")) jobs.push(...await getSH(pg, term, cl.location, perTerm, log, keepJob));
+      }
+      // Smart widening: the client's own area first. Only when it has too few
+      // Easy Apply postings to fill the run is the Indeed search widened - to
+      // 25 miles, then 50 - and only NEW postings are added. An empty distance
+      // is Indeed's own default (about 25 miles), so that one widens to 50.
+      if (src.includes("indeed") && cl.location) {
+        await widenSearch(jobs, { goal: mx, keep: keepJob, location: cl.location, log,
+          search: (miles, keepNew) => withRadius(miles, async () => {
+            const out = [];
+            for (const term of terms) out.push(...await getIndeed(pg, term, cl.location, perTerm, log, keepNew));
+            return out;
+          }) });
       }
       // The client's skip lists (DataAnnotation by default): left out before
       // the run spends a slot on them.
