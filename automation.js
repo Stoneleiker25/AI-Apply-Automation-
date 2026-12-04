@@ -4192,6 +4192,26 @@ function educationRankFromText(s){
   if (/\b(high school|highschool|h\.?s\.? diploma|ged|secondary school)\b/.test(t)) return EDU_RANK.highschool;
   return null;
 }
+// "Highest level of education" dropdowns: the option for the applicant's OWN
+// level (Dashboard, else resume; high school when neither says). It used to be
+// the first option naming any level, so "Less than high school" - listed first
+// - was chosen for a high-school graduate (Guadalupe), and a list starting with
+// "Bachelor's" would have claimed a degree. -1 when nothing fits.
+const EDU_NOT_HELD_RE = /\b(less than|some|no|without|not|incomplete|currently|in progress|pursuing|working toward|enrolled)\b/i;
+function educationOptionIndex(texts, pr){
+  const have = applicantEducationRank(pr || {}, _rt);
+  const want = have == null || have < EDU_RANK.highschool ? EDU_RANK.highschool : have;
+  const list = (texts || []).map(x => String(x || ""));
+  let i = list.findIndex(x => !EDU_NOT_HELD_RE.test(x) && educationRankFromText(x) === want);
+  // No exact level on the list: the highest one listed that is not above it.
+  if (i < 0) {
+    let best = -1, bestRank = -1;
+    list.forEach((x, k) => { const r = educationRankFromText(x); if (r != null && !EDU_NOT_HELD_RE.test(x) && r <= want && r > bestRank) { best = k; bestRank = r; } });
+    i = best;
+  }
+  return i;
+}
+
 // The level the QUESTION is asking about.
 function requiredEducationRank(q){
   if (!/\b(diploma|degree|ged|education|graduat\w*|school)\b/.test(q)) return null;
@@ -5171,8 +5191,10 @@ function pickOptionIndex(label, texts, profile, opts){
     i = find(/yes|i am authorized|citizen|work authorized|authorized to work/i);
   if (i < 0 && (lt.includes("experience") || lt.includes("years")))
     i = find(/\d+\+?\s*years|\d+-\d+\s*years|^\d+$/i);
-  if (i < 0 && lt.includes("education"))
-    i = find(/bachelor|master|associate|high school|phd|doctoral/i);
+  if (i < 0 && lt.includes("education")) {
+    const k = educationOptionIndex(t, profile);
+    if (k >= 0 && real(k)) i = k;
+  }
   if (i < 0 && START_Q_RE.test(lt)) { const k = twoWeeksOptionIndex(t); if (k >= 0 && real(k)) i = k; }
   if (i < 0 && lt.includes("notice"))
     i = find(/immediate|immediately|2 weeks|one week|1 week|30 days|soon|two weeks/i);
@@ -6082,6 +6104,7 @@ async function fillForm(t, clientName, profile, log, opts) {
     let targetVal = null;
     let opts = dd.options.map(o => ({ v: o.value, t: (o.text || "").toString() }));
     let histPick = null;   // set for a work-history Month / Year dropdown
+    let eduNoGuess = false; // an education list with no option for the applicant's level
 
     // Country CODE first: it is a country list plus a dialling code, and the
     // generic "first real option" fallback below turns it into Afghanistan
@@ -6148,7 +6171,9 @@ async function fillForm(t, clientName, profile, log, opts) {
     }
 
     if (!targetVal && lt.includes("education")) {
-      targetVal = opts.find(o => /bachelor|master|associate|high school|phd|doctoral/i.test(o.t))?.v;
+      const k = educationOptionIndex(opts.map(o => o.t), profile);
+      if (k >= 0) { targetIdx = k; targetVal = opts[k].v || opts[k].t; }
+      else eduNoGuess = true;   // never "the first option" for a qualification
     }
 
     if (!targetVal && START_Q_RE.test(lt)) {
@@ -6217,7 +6242,7 @@ async function fillForm(t, clientName, profile, log, opts) {
       else noGuess = true;   // never "the first option" for a date
     }
 
-    if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
+    if (!targetVal && !countryCode && !jobSource && !geoField && !noGuess && !eduNoGuess) targetVal = opts.find(o => o.v && o.v !== "" && !/select/i.test(o.t))?.v;
 
     if (targetVal) {
       // A <select> with no id used to fall into a getElementById(null) branch
