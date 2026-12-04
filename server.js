@@ -611,6 +611,145 @@ app.post("/api/logout", (req, res) => {
   res.json({ ok: true });
 });
 
+// ============================================================================
+// Client sign-in page (/c) - outside the team login.
+// A client types the sign-in code from their row on the Dashboard. That starts
+// the SAME run the Dashboard's Start button would (their saved details), and
+// shows the client ONLY their own Chrome while Indeed asks them to sign in.
+// The moment they are signed in, their view is cut and the robot applies in
+// the background; results land in the team's list as usual. The client never
+// sees the Dashboard, the robot's log, or anyone else.
+// ============================================================================
+const PORTAL_TTL_MS = 30 * 60 * 1000;
+const portalTokens = new Map();   // token -> { key, client, owner, runId, expires, signedIn, sockets:Set }
+const portalTries = new Map();    // ip -> { n, resetAt }
+const PORTAL_MAX_TRIES = 8;       // wrong codes per IP per 15 minutes
+
+function portalProfileFrom(fields) {
+  // The same profile the Dashboard's startApply() builds from the form.
+  const f = Object.assign({}, fields || {});
+  const p = {};
+  for (const [k, v] of Object.entries(f)) if (!/^(shift|day)[A-Z]/.test(k)) p[k] = v;
+  p.earliestStartDate = f.startDate || "";
+  const ticked = pairs => pairs.filter(([id]) => f[id]).map(([, label]) => label).join(", ");
+  p.availableShifts = ticked([["shiftMorning", "Morning"], ["shiftAfternoon", "Afternoon"], ["shiftNight", "Night"], ["shiftOvernight", "Overnight"], ["shiftAny", "Any shift"]]);
+  p.availableDays = ticked([["dayMon", "Monday"], ["dayTue", "Tuesday"], ["dayWed", "Wednesday"], ["dayThu", "Thursday"], ["dayFri", "Friday"], ["daySat", "Saturday"], ["daySun", "Sunday"]]);
+  return p;
+}
+function portalSignedIn(S) {
+  return (S.logs || []).some(l => /Login detected!|Logged in with saved session|Indeed is open and signed in/.test(String(l)));
+}
+function portalToken(req) {
+  const t = getCookie(req, "cpt");
+  const tok = t && portalTokens.get(t);
+  if (!tok || tok.expires < Date.now()) return null;
+  return tok;
+}
+function portalCloseView(tok) {
+  for (const ws of tok.sockets) { try { ws.close(); } catch {} }
+  tok.sockets.clear();
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [t, tok] of portalTokens) {
+    const S = sess(tok.key);
+    if (!tok.signedIn && S.isRunning && portalSignedIn(S)) { tok.signedIn = true; portalCloseView(tok); }
+    if (tok.expires < now) {
+      // Never signed in and the page was left: stop the waiting run.
+      if (!tok.signedIn && S.isRunning && S.runId === tok.runId) { S.stopRequested = true; syncWorkerControl(S); }
+      portalCloseView(tok);
+      portalTokens.delete(t);
+    }
+  }
+}, 2000).unref();
+
+app.get(["/c", "/c/:code"], (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(process.cwd(), "client_portal.html"), { dotfiles: "allow" });
+});
+app.use("/c/novnc", express.static(path.join(process.cwd(), "node_modules", "@novnc", "novnc")));
+
+app.post("/c/api/start", async (req, res) => {
+  const ip = req.ip || "?";
+  const tries = portalTries.get(ip);
+  if (tries && tries.resetAt > Date.now() && tries.n >= PORTAL_MAX_TRIES)
+    return res.status(429).json({ error: "Too many tries. Please wait 15 minutes, or ask your coordinator for your code." });
+  const hit = db.clientForAccessCode((req.body || {}).code);
+  if (!hit) {
+    const t = tries && tries.resetAt > Date.now() ? tries : { n: 0, resetAt: Date.now() + 15 * 60 * 1000 };
+    t.n++; portalTries.set(ip, t);
+    return res.status(401).json({ error: "That code doesn't match. Check it and try again." });
+  }
+  portalTries.delete(ip);
+  const name = hit.client, owner = hit.user, key = "client:" + clientKey(name);
+  const S = sess(key);
+
+  // Already started from this page: hand back the same session.
+  for (const [t, tok] of portalTokens) {
+    if (tok.key === key && tok.expires > Date.now() && S.isRunning && S.runId === tok.runId) {
+      res.setHeader("Set-Cookie", "cpt=" + t + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800" + (req.secure ? "; Secure" : ""));
+      return res.json({ ok: true, client: name.split(" ")[0] });
+    }
+  }
+  // The same client's Chrome is already in use (the team is running them):
+  // two Chromes cannot share one saved login.
+  const ck = clientKey(name);
+  const busy = [...runIndex.values()].some(r => (r.state === "running" || r.state === "queued") && clientKey(r.name) === ck);
+  if (busy) return res.status(409).json({ error: "Your account is busy with an application right now. Please try again in a little while." });
+
+  const row = db.getClient(owner, name);
+  const fields = (row && row.data) || {};
+  const role = String(fields.role || "").trim();
+  const resumeInfo = await resumeFor(S, owner, name);
+  resetRunState(S, name);
+  S.cloudRun = true;
+  const job = {
+    runId: S.runId, user: key, name,
+    client: { name, role, searchQuery: fields.searchQuery || role, location: fields.location || "",
+              resumeText: resumeInfo.text, resumePath: resumeInfo.path, profile: portalProfileFrom(fields) },
+    cfg: { apiKey: process.env.OPENAI_API_KEY || "", maxJobs: 50, sources: ["indeed"], speed: "normal",
+           // Not set up for applying yet (no Job Role saved): sign-in only.
+           signInOnly: !role, skipUrls: db.appliedUrls(owner, name) },
+    queuedAt: Date.now()
+  };
+  S.logs.push("=== Started by the client from the sign-in page ===");
+  runIndex.set(job.runId, { user: key, workerId: null, state: "queued", name, queuedAt: job.queuedAt, startedAt: null, endedAt: null });
+  jobQueue.push(job);
+  dispatchQueue();
+
+  const token = crypto.randomBytes(24).toString("hex");
+  portalTokens.set(token, { key, client: name, owner, runId: job.runId, expires: Date.now() + PORTAL_TTL_MS, signedIn: false, sockets: new Set() });
+  res.setHeader("Set-Cookie", "cpt=" + token + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800" + (req.secure ? "; Secure" : ""));
+  res.json({ ok: true, client: name.split(" ")[0] });
+});
+
+// What the client's page shows - never the robot's log.
+app.get("/c/api/status", (req, res) => {
+  const tok = portalToken(req);
+  if (!tok) return res.json({ state: "expired" });
+  const S = sess(tok.key);
+  const w = workers.find(x => x.runId === tok.runId);
+  if (tok.signedIn || (S.runId === tok.runId && portalSignedIn(S))) {
+    if (!tok.signedIn) { tok.signedIn = true; portalCloseView(tok); }
+    return res.json({ state: "signed_in", applying: S.isRunning && !S.setupPending });
+  }
+  if (!S.isRunning || S.runId !== tok.runId) return res.json({ state: "ended" });
+  if (!w) {
+    const pos = jobQueue.findIndex(j => j.runId === tok.runId);
+    return res.json({ state: "waiting", position: pos >= 0 ? pos + 1 : 0 });
+  }
+  res.json({ state: S.browserStatus === "running" ? "sign_in" : "opening" });
+});
+
+// A sign-in-only session (no Job Role saved yet) waits for this.
+app.post("/c/api/done", (req, res) => {
+  const tok = portalToken(req);
+  if (!tok) return res.json({ ok: false });
+  const S = sess(tok.key);
+  if (S.runId === tok.runId && S.setupPending) { S.setupContinueRequested = true; syncWorkerControl(S); }
+  res.json({ ok: true });
+});
+
 // Gate everything below (dashboard, all APIs, noVNC assets, uploads) and
 // attach the authenticated user to the request.
 app.use((req, res, next) => {
@@ -2545,7 +2684,7 @@ are you a veteran | No"></textarea>
         for (const r of rows) {
           const c = detailsByKey[r.key];
           r.details = !!c;
-          if (c) { r.name = c.name; r.savedAt = c.updatedAt; }
+          if (c) { r.name = c.name; r.savedAt = c.updatedAt; r.code = c.code; }
         }
         // Most recently touched first, so the client you just saved is on top.
         rows.sort((a, b) => Math.max(b.savedAt || 0, b.loginUsed || 0) - Math.max(a.savedAt || 0, a.loginUsed || 0));
@@ -2584,6 +2723,30 @@ are you a veteran | No"></textarea>
           else if (p.details) parts.push('Signs in to Indeed on the first run');
           dates.textContent = parts.join('   |   ');
           left.appendChild(dates);
+
+          // The client's own sign-in code: they type it at /c to sign in to
+          // Indeed themselves; the robot then applies without them seeing it.
+          if (p.code) {
+            const acc = document.createElement('div');
+            acc.style.cssText = 'margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:#cfd6e4';
+            const lbl = document.createElement('span'); lbl.textContent = '\u{1F511} Client sign-in code:';
+            const code = document.createElement('code'); code.textContent = p.code;
+            code.style.cssText = 'font-size:16px;font-weight:700;letter-spacing:1px;color:#fff;background:#1a2440;padding:3px 10px;border-radius:6px';
+            const link = location.origin + '/c/' + p.code;
+            const copy = document.createElement('button'); copy.textContent = 'Copy link';
+            copy.style.cssText = 'background:#1a2a3a;color:#8fb4ff;border:1px solid #2b4a7a;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
+            copy.onclick = async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied!'; } catch { prompt('Copy this link:', link); } setTimeout(() => { copy.textContent = 'Copy link'; }, 1500); };
+            const renew = document.createElement('button'); renew.textContent = 'New code';
+            renew.title = 'Make a new code - the old one stops working at once';
+            renew.style.cssText = 'background:transparent;color:#9aa4b8;border:1px solid #333c4d;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
+            renew.onclick = async () => {
+              if (!confirm('Make a new sign-in code for ' + p.name + '? The old code stops working.')) return;
+              const r = await api('/api/clients/' + encodeURIComponent(p.name) + '/new-code', { method: 'POST' });
+              if (r.ok) loadProfiles(); else alert(r.error || 'Could not make a new code');
+            };
+            acc.appendChild(lbl); acc.appendChild(code); acc.appendChild(copy); acc.appendChild(renew);
+            left.appendChild(acc);
+          }
 
           const right = document.createElement('div');
           right.style.cssText = 'display:flex;gap:10px;flex-shrink:0';
@@ -2888,7 +3051,17 @@ app.get("/report", (req, res) => {
 
 app.get("/api/clients", (req, res) => {
   if (!db.available()) return res.json({ clients: [], available: false });
-  res.json({ clients: db.listClients(dataOwner(req.user)), available: true });
+  const owner = dataOwner(req.user);
+  // Each client's sign-in code for the client page (/c), made on first view.
+  res.json({ clients: db.listClients(owner).map(c => ({ ...c, code: db.accessCodeFor(owner, c.name) })), available: true });
+});
+
+// A new sign-in code for one client; the old one stops working at once.
+app.post("/api/clients/:name/new-code", (req, res) => {
+  if (!db.available()) return res.status(503).json({ error: "store unavailable" });
+  const owner = dataOwner(req.user), name = String(req.params.name || "").trim();
+  if (!db.getClient(owner, name)) return res.status(404).json({ error: "no saved client by that name" });
+  res.json({ code: db.renewAccessCode(owner, name) });
 });
 
 app.get("/api/clients/:name", (req, res) => {
@@ -3499,9 +3672,30 @@ server.on("upgrade", (req, socket, head) => {
   // to exactly one worker and can never show another customer's browser.
   // Pick the worker by ?run=<runId>, else the caller's own active run.
   const vu = isAuthed(req);
+  // A client on the sign-in page: their OWN run's screen only, and only until
+  // they are signed in to Indeed.
   if (!vu) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-    socket.destroy();
+    const tok = portalToken(req);
+    const pw = tok && !tok.signedIn ? workers.find(w => w.runId === tok.runId) : null;
+    if (!pw) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    socket.setNoDelay(true);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      trackSocket(ws);
+      tok.sockets.add(ws);
+      const tcp = net.connect(pw.vncPort, "127.0.0.1");
+      tcp.setNoDelay(true);
+      const teardown = () => { tok.sockets.delete(ws); tcp.destroy(); try { ws.close(); } catch {} };
+      tcp.on("data", (d) => { if (ws.readyState === ws.OPEN) ws.send(d); });
+      tcp.on("close", teardown); tcp.on("error", teardown);
+      ws.on("message", (m) => { if (!tcp.destroyed) tcp.write(m); });
+      ws.on("close", teardown); ws.on("error", teardown);
+      const ping = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); else clearInterval(ping); }, 30000);
+      ws.on("close", () => clearInterval(ping));
+    });
     return;
   }
   let wantRun = null;

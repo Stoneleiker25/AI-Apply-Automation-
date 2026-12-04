@@ -17,6 +17,7 @@
 
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import { createRequire } from "module";
 
 const DB_PATH = process.env.APPDB_PATH || path.join(process.cwd(), "data", "applications.db");
@@ -125,6 +126,66 @@ function migrate() {
   // Added later: Claude's one-sentence explanation of a failed application.
   const appCols = db.prepare("PRAGMA table_info(applications)").all().map(c => c.name);
   if (!appCols.includes("ai_note")) db.exec("ALTER TABLE applications ADD COLUMN ai_note TEXT");
+  // One sign-in code per client: the client types it on /c to sign in to
+  // Indeed themselves, seeing nothing but the Indeed sign-in.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS client_access (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user       TEXT NOT NULL,
+      client     TEXT NOT NULL,
+      code       TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      UNIQUE(user, client)
+    );
+  `);
+}
+
+// ------------------------------------------------------ client sign-in codes ---
+// 8 characters from an alphabet without look-alikes (no 0/O, 1/I/L), shown as
+// XXXX-XXXX: about 10^12 combinations, and the login page is rate limited.
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+function newCode() {
+  const bytes = crypto.randomBytes(8);
+  let s = "";
+  for (let i = 0; i < 8; i++) s += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  return s.slice(0, 4) + "-" + s.slice(4);
+}
+export function normalizeCode(c) {
+  const s = String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return s.length === 8 ? s.slice(0, 4) + "-" + s.slice(4) : "";
+}
+/** The client's sign-in code, created the first time it is asked for. */
+export function accessCodeFor(user, client, { create = true } = {}) {
+  if (!init() || !user || !client) return null;
+  const name = String(client).trim();
+  try {
+    const row = db.prepare("SELECT code FROM client_access WHERE user = ? AND client = ?").get(user, name);
+    if (row) return row.code;
+    if (!create) return null;
+    for (let i = 0; i < 5; i++) {
+      try {
+        const code = newCode();
+        db.prepare("INSERT INTO client_access (user, client, code, created_at) VALUES (?, ?, ?, ?)").run(user, name, code, Date.now());
+        return code;
+      } catch {}   // a clash with another client's code: draw again
+    }
+  } catch (e) { console.error("[db] accessCodeFor: " + e.message); }
+  return null;
+}
+/** A fresh code for the client; the old one stops working. */
+export function renewAccessCode(user, client) {
+  if (!init() || !user || !client) return null;
+  try { db.prepare("DELETE FROM client_access WHERE user = ? AND client = ?").run(user, String(client).trim()); } catch {}
+  return accessCodeFor(user, client);
+}
+/** { user, client } for a code, or null. */
+export function clientForAccessCode(code) {
+  const c = normalizeCode(code);
+  if (!init() || !c) return null;
+  try {
+    const row = db.prepare("SELECT user, client FROM client_access WHERE code = ?").get(c);
+    return row ? { user: row.user, client: row.client } : null;
+  } catch (e) { console.error("[db] clientForAccessCode: " + e.message); return null; }
 }
 
 /** True when the store is usable. Callers keep their JSON fallback for false. */
@@ -354,6 +415,7 @@ export function saveClient(user, name, data) {
         data = excluded.data,
         updated_at = excluded.updated_at
     `).run(user, clean, JSON.stringify(data || {}), now, now);
+    accessCodeFor(user, clean);   // every saved client gets a sign-in code
     return true;
   } catch (e) { console.error("[db] saveClient: " + e.message); return false; }
 }
@@ -401,6 +463,7 @@ export function deleteClient(user, name) {
   if (!init() || !user || !name) return false;
   try {
     db.prepare("DELETE FROM clients WHERE user = ? AND name = ?").run(user, String(name).trim());
+    db.prepare("DELETE FROM client_access WHERE user = ? AND client = ?").run(user, String(name).trim());
     return true;
   } catch (e) { console.error("[db] deleteClient: " + e.message); return false; }
 }

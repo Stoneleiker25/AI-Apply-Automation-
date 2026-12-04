@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Job Application Sign-in</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1b2333; --muted:#5d6b82; --blue:#2557a7; --line:#dde3ee; --ok:#1f8f55; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 20px; background:var(--card); border-bottom:1px solid var(--line); font-weight:700; font-size:17px; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:24px; max-width:460px; margin:30px auto; box-shadow:0 2px 10px rgba(20,30,60,.05); }
+  h1 { font-size:22px; margin:0 0 8px; }
+  p { color:var(--muted); line-height:1.5; margin:0 0 16px; }
+  input.code { width:100%; font-size:24px; letter-spacing:3px; text-align:center; text-transform:uppercase; padding:14px; border:2px solid var(--line); border-radius:10px; outline:none; }
+  input.code:focus { border-color:var(--blue); }
+  button.main { width:100%; margin-top:14px; padding:14px; border:none; border-radius:10px; background:var(--blue); color:#fff; font-size:17px; font-weight:700; cursor:pointer; }
+  button.main:disabled { opacity:.6; cursor:default; }
+  .err { color:#c0392b; min-height:20px; margin-top:10px; font-size:15px; }
+  .spin { width:34px; height:34px; border:4px solid var(--line); border-top-color:var(--blue); border-radius:50%; animation:s 1s linear infinite; margin:6px auto 16px; }
+  @keyframes s { to { transform:rotate(360deg); } }
+  .center { text-align:center; }
+  #signinWrap { display:none; }
+  #signinWrap .bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  #signinWrap .bar strong { font-size:17px; }
+  #screen { width:100%; height:72vh; min-height:420px; background:#e9edf5; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .typer { display:none; margin-top:12px; gap:8px; flex-wrap:wrap; }
+  .typer input { flex:1; min-width:180px; font-size:16px; padding:12px; border:2px solid var(--line); border-radius:10px; }
+  .typer button { padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; font-size:15px; font-weight:600; cursor:pointer; }
+  .done-icon { font-size:46px; margin-bottom:6px; }
+  @media (pointer:coarse) { .typer { display:flex; } }
+</style>
+</head>
+<body>
+<header>Job Application Sign-in</header>
+<main>
+  <!-- 1. The code -->
+  <div class="card" id="codeCard">
+    <h1>Welcome</h1>
+    <p>Enter the sign-in code your job coordinator gave you. You'll then sign in to your Indeed account, and we'll take it from there.</p>
+    <input class="code" id="code" maxlength="9" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button class="main" id="go">Continue</button>
+    <div class="err" id="err"></div>
+  </div>
+
+  <!-- 2. Waiting / opening -->
+  <div class="card center" id="waitCard" style="display:none">
+    <div class="spin"></div>
+    <h1 id="waitTitle">Getting things ready...</h1>
+    <p id="waitText">This takes about a minute. Please keep this page open.</p>
+  </div>
+
+  <!-- 3. Signing in: the client's own browser, nothing else -->
+  <div id="signinWrap">
+    <div class="bar">
+      <strong>Sign in to your Indeed account below</strong>
+      <span style="color:var(--muted);font-size:14px">This page closes the view on its own once you're signed in.</span>
+    </div>
+    <div id="screen"></div>
+    <div class="typer" id="typer">
+      <input id="typeText" placeholder="On a phone? Type here, then press Send" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <button id="sendBtn">Send</button>
+      <button id="enterBtn">Enter &#8629;</button>
+      <button id="backBtn">&#9003; Delete</button>
+    </div>
+  </div>
+
+  <!-- 4. Signed in -->
+  <div class="card center" id="okCard" style="display:none">
+    <div class="done-icon">&#9989;</div>
+    <h1>You're signed in!</h1>
+    <p id="okText">We're applying to jobs for you now. You can close this page.</p>
+  </div>
+
+  <!-- 5. Ended / expired -->
+  <div class="card center" id="endCard" style="display:none">
+    <h1 id="endTitle">This session has ended</h1>
+    <p id="endText">If you didn't finish signing in, enter your code again.</p>
+    <button class="main" onclick="location.href='/c'">Enter my code again</button>
+  </div>
+</main>
+
+<script type="module">
+import RFB from '/c/novnc/core/rfb.js';
+
+const $ = id => document.getElementById(id);
+const show = id => { for (const c of ['codeCard', 'waitCard', 'signinWrap', 'okCard', 'endCard']) $(c).style.display = c === id ? (id === 'signinWrap' ? 'block' : 'block') : 'none'; };
+let rfb = null, poll = null;
+
+// A code in the link (/c/K7M4-QX9P) fills the box.
+const fromUrl = decodeURIComponent((location.pathname.split('/c/')[1] || '')).trim();
+const tidy = () => {
+  let v = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (v.length > 4) v = v.slice(0, 4) + '-' + v.slice(4);
+  $('code').value = v;
+};
+if (fromUrl) { $('code').value = fromUrl; tidy(); }
+$('code').addEventListener('input', tidy);
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') start(); });
+$('go').addEventListener('click', start);
+
+async function start() {
+  $('err').textContent = '';
+  $('go').disabled = true;
+  try {
+    const r = await fetch('/c/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $('err').textContent = d.error || 'Something went wrong. Please try again.'; $('go').disabled = false; return; }
+    if (d.client) $('waitTitle').textContent = 'Hi ' + d.client + ' - getting things ready...';
+    show('waitCard');
+    poll = setInterval(check, 1500); check();
+  } catch { $('err').textContent = 'Could not connect. Please check your internet and try again.'; $('go').disabled = false; }
+}
+
+async function check() {
+  let d;
+  try { d = await (await fetch('/c/api/status', { cache: 'no-store' })).json(); } catch { return; }
+  if (d.state === 'waiting') {
+    show('waitCard');
+    $('waitText').textContent = d.position > 1 ? 'You are number ' + d.position + ' in line. Please keep this page open.' : 'Almost ready. Please keep this page open.';
+  } else if (d.state === 'opening') {
+    show('waitCard'); $('waitText').textContent = 'Opening Indeed for you...';
+  } else if (d.state === 'sign_in') {
+    if (!rfb) connect();
+  } else if (d.state === 'signed_in') {
+    clearInterval(poll); disconnect();
+    fetch('/c/api/done', { method: 'POST' }).catch(() => {});
+    show('okCard');
+    if (!d.applying) $('okText').textContent = 'Your Indeed account is ready. Your coordinator will take it from here. You can close this page.';
+  } else if (d.state === 'expired') {
+    clearInterval(poll); disconnect();
+    $('endTitle').textContent = 'This session expired'; show('endCard');
+  } else if (d.state === 'ended') {
+    clearInterval(poll); disconnect(); show('endCard');
+  }
+}
+
+function connect() {
+  show('signinWrap');
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  rfb = new RFB($('screen'), proto + location.host + '/ws/vnc');
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.focusOnClick = true;
+  rfb.qualityLevel = 7;
+  rfb.compressionLevel = 2;
+  rfb.addEventListener('disconnect', () => { rfb = null; });
+}
+function disconnect() { try { if (rfb) rfb.disconnect(); } catch {} rfb = null; }
+
+// Phones: type into the box and send it to the sign-in page key by key.
+const keysym = ch => { const c = ch.codePointAt(0); return c < 0x100 ? c : (0x01000000 | c); };
+const press = (ks, code) => { if (!rfb) return; rfb.sendKey(ks, code || null, true); rfb.sendKey(ks, code || null, false); };
+$('sendBtn').addEventListener('click', async () => {
+  const t = $('typeText').value; if (!t || !rfb) return;
+  rfb.focus();
+  for (const ch of t) { press(keysym(ch)); await new Promise(r => setTimeout(r, 15)); }
+  $('typeText').value = '';
+});
+$('enterBtn').addEventListener('click', () => press(0xFF0D, 'Enter'));
+$('backBtn').addEventListener('click', () => press(0xFF08, 'Backspace'));
+</script>
+</body>
+</html>
