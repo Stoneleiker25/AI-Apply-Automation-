@@ -640,7 +640,7 @@ async function confirmDraftSaved(wt, shotPage, log){
 
 // Test-only handles (no runtime behavior change)
 export const __testables = {
-  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved,
+  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot,
   // Answer-context helpers + a setter so the real prompt path can be exercised
   // with a real resume and a real posting. Test-only; no runtime behavior change.
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
@@ -7502,8 +7502,10 @@ export async function runAutomation(cl, cfg, onLog){
         }
         log(""); log("[" + (counted + 1) + "/" + goal + "] " + jobs[i].title);
         const _t0 = Date.now();
+        _lastShot = null;
         const _r = await apply(pg, jobs[i], cl, log);
         _r.durationMs = Date.now() - _t0;      // how long this application took
+        await attachScreenshot(pg, _r, cl);
         // Verification left undone: stop - every later job would hit the same
         // wall. Nothing is recorded, so the job is tried again next run.
         if (_r.status === "verification_required") break;
@@ -7554,6 +7556,29 @@ export async function runAutomation(cl, cfg, onLog){
   }
 }
 
+// --- Screenshots for the operator ------------------------------------------
+// The picture of an application that did not go through, so the Dashboard can
+// show WHAT the form looked like. The one taken just before "Save and close"
+// is the best view of the problem; otherwise the page as it was left.
+let _lastShot = null;
+const SHOT_SKIP = new Set(["submitted", "reached_submit_dryrun", "not_easy_apply", "excluded",
+  "already_applied", "no_apply_button", "job_closed", "verification_required"]);
+async function attachScreenshot(pg, r, cl){
+  try {
+    if (!r || SHOT_SKIP.has(r.status)) return;
+    let shot = _lastShot && fs.existsSync(_lastShot) ? _lastShot : null;
+    if (!shot) {
+      const pages = pg && pg.context ? pg.context().pages().filter(p => !p.isClosed()) : [];
+      const top = pages[pages.length - 1] || pg;
+      const dir = path.join(process.cwd(), "screenshots");
+      fs.mkdirSync(dir, { recursive: true });
+      const f = path.join(dir, (properName(cl && cl.name) || "app") + "-" + Date.now() + ".png");
+      await top.screenshot({ path: f, timeout: 8000 }).then(() => { shot = f; }).catch(() => {});
+    }
+    if (shot) r.screenshotPath = path.basename(shot);
+  } catch {}
+}
+
 // The Save & Close recovery, unchanged - lifted out of the submit branch so the
 // AI-failure path can reuse the SAME workflow instead of duplicating it:
 // find Save and close -> click it -> wait for the Save dialog -> click the blue
@@ -7564,7 +7589,7 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
     const dir = path.join(process.cwd(), 'screenshots');
     try { fs.mkdirSync(dir, { recursive: true }); } catch {}
     const fname = path.join(dir, (properName(cl.name) || 'app') + '-' + Date.now() + '.png');
-    await (at || wt).screenshot({ path: fname }).catch(() => {});
+    await (at || wt).screenshot({ path: fname }).then(() => { _lastShot = fname; }).catch(() => {});
     await wt.evaluate(() => window.scrollTo(0,0)).catch(()=>{});
   } catch {}
 

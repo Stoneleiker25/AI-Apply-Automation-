@@ -2402,6 +2402,14 @@ are you a veteran | No"></textarea>
             : k === 'saved' ? 'Saved as a draft on ' + siteOf(a.source) + ' - open it there to finish.' : '';
           if (why.textContent) left.appendChild(why);
         }
+        if (a.screenshot_path) {
+          const shot = document.createElement('a');
+          shot.href = '/api/screenshots/' + encodeURIComponent(a.screenshot_path);
+          shot.target = '_blank'; shot.rel = 'noopener';
+          shot.textContent = '\u{1F4F7} View screenshot';
+          shot.style.cssText = 'display:inline-block;margin-top:4px;font-size:13px;color:#8fb4ff;text-decoration:underline';
+          left.appendChild(shot);
+        }
         left.appendChild(when);
         const badge = document.createElement('span'); badge.className = 'cr-badge';
         badge.style.color = look.colour; badge.style.background = look.bg;
@@ -2727,6 +2735,31 @@ app.post("/api/upload-resume", upload.single("resume"), async (req, res) => {
     res.json({ success: false, error: e.message });
   }
 });
+
+// --- Screenshots of applications that did not go through ---
+// Taken by the engine (screenshots/<client>-<time>.png) and linked to the
+// application; shown from the Dashboard's results. Kept 14 days.
+const SHOT_DIR = path.join(process.cwd(), "screenshots");
+app.get("/api/screenshots/:file", (req, res) => {
+  const f = path.basename(String(req.params.file || ""));
+  if (!/^[\w .()-]+\.png$/i.test(f) || f.startsWith(".")) return res.status(400).json({ error: "bad name" });
+  const full = path.join(SHOT_DIR, f);
+  if (!fs.existsSync(full)) return res.status(404).send("This screenshot is no longer available (kept 14 days).");
+  // The name is checked above; "allow" only lets a parent folder whose name
+  // starts with a dot (a local checkout under .claude/) be served.
+  res.sendFile(full, { dotfiles: "allow" });
+});
+function pruneScreenshots() {
+  try {
+    const cutoff = Date.now() - 14 * 24 * 3600 * 1000;
+    for (const f of fs.readdirSync(SHOT_DIR)) {
+      const p = path.join(SHOT_DIR, f);
+      try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch {}
+    }
+  } catch {}
+}
+pruneScreenshots();
+setInterval(pruneScreenshots, 12 * 3600 * 1000).unref();
 
 // --- Resume autofill (Claude) ---
 // The Dashboard sends its own field list; Claude returns values only for what

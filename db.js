@@ -411,7 +411,7 @@ export function clientResults(user, name, recent = 500) {
       "SELECT status, source, COUNT(*) AS n FROM applications WHERE user = ? AND lower(client) = ? GROUP BY status, source"
     ).all(user, n);
     const apps = db.prepare(
-      "SELECT job_title, company, job_url, source, status, last_error, last_step, updated_at FROM applications " +
+      "SELECT job_title, company, job_url, source, status, last_error, last_step, screenshot_path, updated_at FROM applications " +
       "WHERE user = ? AND lower(client) = ? AND status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow') ORDER BY updated_at DESC LIMIT ?"
     ).all(user, n, recent);
     const runs = db.prepare(`
