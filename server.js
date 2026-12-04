@@ -298,7 +298,9 @@ function spawnDisplay(display, vncPort) {
   // their Chrome - and their viewer - are fully isolated from each other.
   if (process.platform === "win32") return;      // local dev: no X server
   try {
-    childProc.spawn("Xvfb", [display, "-screen", "0", "1920x1080x24", "-nolisten", "tcp"],
+    // Same size as the Dockerfile's display (SCREEN_SIZE): smaller than full HD
+    // so the live viewer streams fewer pixels and Chrome fills the screen.
+    childProc.spawn("Xvfb", [display, "-screen", "0", (process.env.SCREEN_SIZE || "1440x900") + "x24", "-nolisten", "tcp"],
       { stdio: "ignore", detached: true }).unref();
     setTimeout(() => {
       try {

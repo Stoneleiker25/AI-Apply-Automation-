@@ -30,6 +30,10 @@ EXPOSE 3000
 # Remove any stale lock/socket left by a killed Xvfb after a container
 # restart, or the new Xvfb aborts with "Server is already active".
 ENV DISPLAY=:99
+# Virtual screen size. Smaller than full HD so the live viewer streams fewer
+# pixels (smoother) and the robot's Chrome fills it edge to edge (it opens at
+# this size - see automation.js). server.js uses the same value for workers.
+ENV SCREEN_SIZE=1440x900
 # x11vnc flags:
 #   -xkb -add_keysyms  correct keysym->keycode mapping for shifted keys
 #                      (@ ! # $ % ...) and add any keysym missing from the
@@ -40,4 +44,4 @@ ENV DISPLAY=:99
 #   -wait 5 -defer 5   poll/coalesce at 5ms instead of ~20-30ms defaults:
 #                      higher frame rate + lower input latency (-nap still
 #                      idles the poller when nothing changes)
-CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop -xkb -add_keysyms -clear_mods -skip_dups -noxrecord -wait 5 -defer 5 >/dev/null 2>&1 & exec node --experimental-sqlite server.js"]
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99; Xvfb :99 -screen 0 ${SCREEN_SIZE}x24 -nolisten tcp & sleep 1; fluxbox -display :99 >/dev/null 2>&1 & x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -nopw -quiet -loop -xkb -add_keysyms -clear_mods -skip_dups -noxrecord -wait 5 -defer 5 >/dev/null 2>&1 & exec node --experimental-sqlite server.js"]

@@ -7398,6 +7398,18 @@ export async function runAutomation(cl, cfg, onLog){
     viewport: { width: 1280, height: 900 },
     args: ["--disable-blink-features=AutomationControlled", "--no-first-run", "--force-device-scale-factor=0.9"]
   };
+  // On the server (Linux virtual display, watched through the live viewer):
+  // Chrome fills the whole virtual screen instead of a 1280x900 window in a
+  // big black desktop, and without the "Chrome is being controlled by
+  // automated test software" bar (Playwright's --enable-automation switch,
+  // which also tells sites like Indeed and Cloudflare that a robot is driving).
+  // A laptop run keeps its normal window.
+  if (process.platform !== "win32" && process.env.DISPLAY) {
+    const [sw, sh] = String(process.env.SCREEN_SIZE || "1440x900").split("x").map(n => parseInt(n, 10) || 0);
+    launchOptions.viewport = null;
+    launchOptions.args.push("--window-position=0,0", "--window-size=" + (sw || 1440) + "," + (sh || 900));
+    launchOptions.ignoreDefaultArgs = ["--enable-automation"];
+  }
   resetPeakRss();
   logMemory("Before browser launch");
   console.log("Launching browser...");
