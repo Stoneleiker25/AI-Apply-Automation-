@@ -711,12 +711,13 @@ app.post("/c/api/start", async (req, res) => {
     client: { name, role, searchQuery: fields.searchQuery || role, location: fields.location || "",
               resumeText: resumeInfo.text, resumePath: resumeInfo.path, profile: portalProfileFrom(fields) },
     cfg: { apiKey: process.env.OPENAI_API_KEY || "", maxJobs: 50, sources: ["indeed"], speed: "normal",
-           // Not set up for applying yet (no Job Role saved): sign-in only.
-           signInOnly: !role, skipUrls: db.appliedUrls(owner, name) },
+           // Not set up for applying yet (no Job Role or no resume saved): the
+           // client just signs in, and the team starts the applications later.
+           signInOnly: !role || !resumeInfo.path, skipUrls: db.appliedUrls(owner, name) },
     queuedAt: Date.now()
   };
   S.logs.push("=== Started by the client from the sign-in page ===");
-  console.log("[client page] " + name + " signed in with their code - run " + job.runId + (job.cfg.signInOnly ? " (sign-in only: no Job Role saved)" : ""));
+  console.log("[client page] " + name + " signed in with their code - run " + job.runId + (job.cfg.signInOnly ? " (sign-in only: no Job Role or resume saved yet)" : ""));
   runIndex.set(job.runId, { user: key, workerId: null, state: "queued", name, queuedAt: job.queuedAt, startedAt: null, endedAt: null });
   jobQueue.push(job);
   dispatchQueue();
