@@ -682,6 +682,8 @@ app.post("/c/api/start", async (req, res) => {
     return res.status(401).json({ error: "That code doesn't match. Check it and try again." });
   }
   portalTries.delete(ip);
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY)
+    return res.status(503).json({ error: "Sign-in is not available right now. Please contact your coordinator." });
   const name = hit.client, owner = hit.user, key = "client:" + clientKey(name);
   const S = sess(key);
 
