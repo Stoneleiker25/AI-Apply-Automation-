@@ -6,6 +6,8 @@ import zlib from "zlib";
 import { config } from "dotenv";
 import TwoCaptcha from "@2captcha/captcha-solver";
 import { logMemory, resetPeakRss } from "./memlog.js";
+// Claude suggests closely related job titles when a search comes up short.
+import { suggestSimilarRoles, available as similarRolesAvailable } from "./similar_roles.js";
 
 config();
 
@@ -640,7 +642,7 @@ async function confirmDraftSaved(wt, shotPage, log){
 
 // Test-only handles (no runtime behavior change)
 export const __testables = {
-  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot, widenSearch, withRadius, radiusMiles,
+  btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot, widenSearch, withRadius, radiusMiles, expandRoles,
   // Answer-context helpers + a setter so the real prompt path can be exercised
   // with a real resume and a real posting. Test-only; no runtime behavior change.
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
@@ -6318,6 +6320,33 @@ async function widenSearch(jobs, { goal, keep, location, log, search, current })
   }
   return jobs;
 }
+
+// Similar roles: when the client's own roles - even widened to 50 miles -
+// still have too few Easy Apply postings, search a few closely related job
+// titles too (suggested by Claude, see similar_roles.js). Only new postings
+// are added; the log names every extra role it searched.
+// suggest(searched) -> titles; search(role, keepNew) -> postings.
+async function expandRoles(jobs, { goal, keep, terms, log, suggest, search }){
+  keep = keep || (() => true);
+  const usable = () => { const s = new Set(); for (const j of jobs) if (keep(j) && (j.easyApply || j.quickApply)) s.add(jobKeyOf(j)); return s.size; };
+  const have = usable();
+  if (have >= goal) return jobs;
+  let roles = [];
+  try { roles = await suggest(terms) || []; } catch (e) { log("  (Could not get similar roles: " + String((e && e.message) || e).slice(0, 80) + ")"); return jobs; }
+  if (!roles.length) return jobs;
+  log("  Still only " + have + " Easy Apply job(s) - also searching similar roles: " + roles.join(", "));
+  const known = new Set(jobs.map(jobKeyOf));
+  for (const role of roles) {
+    if (usable() >= goal) break;
+    const fresh = (await search(role, j => keep(j) && !known.has(jobKeyOf(j))) || []).filter(j => {
+      const k = jobKeyOf(j); if (known.has(k)) return false; known.add(k); return true;
+    });
+    fresh.forEach(j => { j.similarRole = role; });
+    jobs.push(...fresh);
+  }
+  log("  Now " + usable() + " Easy Apply job(s) after adding similar roles.");
+  return jobs;
+}
 async function doSearch(p, st, loc, log){
   const q = encodeURIComponent(st), l = encodeURIComponent(loc) + (radiusMiles() ? "&radius=" + radiusMiles() : "");
   log("  Indeed: '" + st + "'" + (radiusMiles() ? " within " + radiusMiles() + " miles of " + loc : "") + "...");
@@ -7473,6 +7502,12 @@ export async function runAutomation(cl, cfg, onLog){
             for (const term of terms) out.push(...await getIndeed(pg, term, cl.location, perTerm, log, keepNew));
             return out;
           }) });
+        // Still short: closely related job titles, in the client's own area.
+        if (similarRolesAvailable()) {
+          await expandRoles(jobs, { goal: mx, keep: keepJob, terms, log,
+            suggest: searched => suggestSimilarRoles({ searched, resumeText: _rt, max: 4 }),
+            search: (role, keepNew) => getIndeed(pg, role, cl.location, perTerm, log, keepNew) });
+        }
       }
       // The client's skip lists (DataAnnotation by default): left out before
       // the run spends a slot on them.
