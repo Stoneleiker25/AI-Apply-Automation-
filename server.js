@@ -1561,7 +1561,7 @@ are you a veteran | No"></textarea>
 
       <div class="section-title">Sex Offender Check</div>
       <div style="font-size:12px;color:#888;margin-bottom:8px">Searches every US sex offender registry using Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.</div>
-      <button class="btn btn-view" id="bgcBtn" onclick="runBgCheck()">&#128269; Run Sex Offender Check</button>
+      <button class="btn btn-view" id="bgcBtn" style="display:block" onclick="runBgCheck()">&#128269; Run Sex Offender Check</button>
       <div id="bgcResult" style="margin-top:8px"></div>
 
       <div class="section-title">Settings</div>
