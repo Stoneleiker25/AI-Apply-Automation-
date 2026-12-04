@@ -10,6 +10,8 @@ import { logMemory, resetPeakRss } from "./memlog.js";
 import { suggestSimilarRoles, available as similarRolesAvailable } from "./similar_roles.js";
 // Claude explains, in one plain sentence, why an application did not go through.
 import { explainFailure, available as explainAvailable } from "./failure_explain.js";
+// Claude behind the engine's existing AI interface, for form answers.
+import { claudeChat } from "./ai_claude.js";
 
 config();
 
@@ -7321,7 +7323,11 @@ async function cleanup(mp){ try { for (const p of mp.context().pages()) if (p !=
 
 export async function runAutomation(cl, cfg, onLog){
   const log = m => { console.log(m); if (onLog) onLog(m); };
-  _ai = new OpenAI({ apiKey: cfg.apiKey }); _rt = cl.resumeText || ""; _rp = cl.resumePath || null; _pr = cl.profile || {}; _cn = cl.name || "";
+  // Form answers: Claude Haiku when the server has a Claude key (the owner's
+  // choice), otherwise OpenAI as before. Same prompts either way - see ai_claude.js.
+  _ai = process.env.ANTHROPIC_API_KEY ? claudeChat({ model: "claude-haiku-5-5" }) : new OpenAI({ apiKey: cfg.apiKey });
+  log("Answers by: " + (process.env.ANTHROPIC_API_KEY ? "Claude Haiku 5.5" : "OpenAI gpt-4o-mini"));
+  _rt = cl.resumeText || ""; _rp = cl.resumePath || null; _pr = cl.profile || {}; _cn = cl.name || "";
   _resumeLinks = _rp ? extractPdfLinks(_rp) : [];
   {
     const cd = contactDetails(_pr), src = k => cd[k] ? (cd.fromDashboard[k] ? "Dashboard" : "resume") : "none";

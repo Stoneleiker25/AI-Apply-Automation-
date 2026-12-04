@@ -1568,9 +1568,11 @@ are you a veteran | No"></textarea>
       ['state', 'State? (e.g. TX)'],
       ['usCitizen', 'Is the client a US citizen?', true],
       ['sponsorship', 'Will they need visa sponsorship?', true],
-      ['driversLicense', "Do they have a driver's license?", true],
-      ['criminalHistory', 'Any felony / criminal conviction?', true],
-      ['drugUse', 'Any illegal drug use?', true]
+      // Asked only while still unanswered ("Decline" / blank): a saved Yes or No is never asked again.
+      ['driversLicense', "Do they have a driver's license?"],
+      ['canLift', 'Can the client lift 50 lbs?'],
+      ['criminalHistory', 'Any felony / criminal conviction?'],
+      ['drugUse', 'Any illegal drug use?']
     ];
 
     function fieldLabelOf(el) {
@@ -2985,8 +2987,11 @@ app.post("/api/start", async (req, res) => {
     try { db.saveClient(dataOwner(req.user), name, fields); } catch {}
   }
   if (!name || (!role && !signInOnly)) return res.status(400).json({ error: signInOnly ? "Type the Client Name first." : "Missing required fields" });
-  const ak = process.env.OPENAI_API_KEY;
-  if (!ak || ak.includes("yourkey")) return res.status(400).json({ error: "Set your OpenAI key in .env!" });
+  // Form answers use Claude when ANTHROPIC_API_KEY is set; OpenAI is only the
+  // fallback, so either key is enough to start a run.
+  const ak = process.env.OPENAI_API_KEY || "";
+  if (!process.env.ANTHROPIC_API_KEY && (!ak || ak.includes("yourkey")))
+    return res.status(400).json({ error: "Set ANTHROPIC_API_KEY (or OPENAI_API_KEY) on the server." });
 
   const key = clientKey(name);
   const resumeInfo = await resumeFor(S, dataOwner(req.user), name);
