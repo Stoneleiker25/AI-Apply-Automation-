@@ -647,6 +647,8 @@ async function confirmDraftSaved(wt, shotPage, log){
 // Test-only handles (no runtime behavior change)
 export const __testables = {
   btn, tryClick, clickWithRecovery, clickSolePrimaryButton, confirmDraftSaved, attachScreenshot, widenSearch, withRadius, radiusMiles, expandRoles,
+  get lastShot(){ return _lastShot; }, __resetShots(){ _lastShot = null; _formPage = null; _failShotPending = false; },
+  logValidationFailure, noteFormPage,
   // Answer-context helpers + a setter so the real prompt path can be exercised
   // with a real resume and a real posting. Test-only; no runtime behavior change.
   buildResumeContext, buildJobContext, captureJobDescription, pickRelevantResume,
@@ -1395,6 +1397,28 @@ function logValidationFailure(log, company, step, reason, field){
   try {
     log("[VALIDATION FAILED]\n\nCompany: " + (company || "") + "\nStep: " + (step || "") + "\n\nReason:\n" + (reason || "") + "\n\nField:\n" + (field || "") );
   } catch {}
+  shootFirstFailure();
+}
+
+// The form being filled, so the FIRST failure of a job can be photographed
+// while the form is still on screen. A picture taken after the job ended
+// showed Indeed's home page instead ("the screen only shows a different job").
+let _formPage = null, _failShotPending = false;
+function noteFormPage(t){
+  try { _formPage = typeof t.screenshot === "function" ? t : (t && t.page ? t.page() : null); } catch { _formPage = null; }
+}
+function shootFirstFailure(){
+  try {
+    if (!_formPage || _lastShot || _failShotPending || _formPage.isClosed()) return;
+    _failShotPending = true;
+    const dir = path.join(process.cwd(), "screenshots");
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, (properName(_cn) || "app") + "-" + Date.now() + ".png");
+    _formPage.screenshot({ path: f, timeout: 6000 })
+      .then(() => { if (!_lastShot) _lastShot = f; })
+      .catch(() => {})
+      .finally(() => { _failShotPending = false; });
+  } catch { _failShotPending = false; }
 }
 
 async function captureApplicationState(wt, at) {
@@ -3895,6 +3919,7 @@ async function formFingerprint(t){
 // MAX_DYNAMIC_PASSES times.
 async function fillFormWithRescan(t, clientName, profile, log, maxPasses){
   const cap = Math.max(1, Math.min(maxPasses || MAX_DYNAMIC_PASSES, MAX_DYNAMIC_PASSES));
+  noteFormPage(t);
   const seenKeys = new Set();
   let ok = true;
   for (let pass = 1; pass <= cap; pass++) {
@@ -7630,8 +7655,10 @@ export async function runAutomation(cl, cfg, onLog){
         }
         log(""); log("[" + (counted + 1) + "/" + goal + "] " + jobs[i].title);
         const _t0 = Date.now();
-        _lastShot = null;
+        _lastShot = null; _formPage = null;
         const _r = await apply(pg, jobs[i], cl, log);
+        // A first-failure picture may still be writing: give it a moment.
+        for (let w = 0; w < 30 && _failShotPending; w++) await new Promise(r => setTimeout(r, 100));
         _r.durationMs = Date.now() - _t0;      // how long this application took
         await attachScreenshot(pg, _r, cl);
         // Verification left undone: stop - every later job would hit the same
@@ -7723,7 +7750,8 @@ async function saveAndCloseRecovery(wt, mp, at, r, job, cl, log, stage){
     const dir = path.join(process.cwd(), 'screenshots');
     try { fs.mkdirSync(dir, { recursive: true }); } catch {}
     const fname = path.join(dir, (properName(cl.name) || 'app') + '-' + Date.now() + '.png');
-    await (at || wt).screenshot({ path: fname }).then(() => { _lastShot = fname; }).catch(() => {});
+    // Kept only when no earlier failure was photographed: that one shows the problem.
+    await (at || wt).screenshot({ path: fname }).then(() => { if (!_lastShot) _lastShot = fname; }).catch(() => {});
     await wt.evaluate(() => window.scrollTo(0,0)).catch(()=>{});
   } catch {}
 
