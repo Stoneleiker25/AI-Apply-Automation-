@@ -122,6 +122,9 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS idx_events_app  ON events(application_id, ts);
     CREATE INDEX IF NOT EXISTS idx_runs_user   ON runs(user, started_at DESC);
   `);
+  // Added later: Claude's one-sentence explanation of a failed application.
+  const appCols = db.prepare("PRAGMA table_info(applications)").all().map(c => c.name);
+  if (!appCols.includes("ai_note")) db.exec("ALTER TABLE applications ADD COLUMN ai_note TEXT");
 }
 
 /** True when the store is usable. Callers keep their JSON fallback for false. */
@@ -183,8 +186,8 @@ export function recordResult(user, runDbId, r) {
       INSERT INTO applications
         (user, client, job_url, job_title, company, source, status, retry_count,
          last_error, last_step, last_selector, screenshot_path, duration_ms,
-         run_db_id, first_seen, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+         run_db_id, first_seen, updated_at, ai_note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user, client, job_url) DO UPDATE SET
         status          = excluded.status,
         job_title       = COALESCE(excluded.job_title, applications.job_title),
@@ -193,6 +196,9 @@ export function recordResult(user, runDbId, r) {
         last_step       = COALESCE(excluded.last_step, applications.last_step),
         last_selector   = COALESCE(excluded.last_selector, applications.last_selector),
         screenshot_path = COALESCE(excluded.screenshot_path, applications.screenshot_path),
+        ai_note         = CASE WHEN excluded.status = applications.status
+                               THEN COALESCE(excluded.ai_note, applications.ai_note)
+                               ELSE excluded.ai_note END,
         duration_ms     = excluded.duration_ms,
         run_db_id       = excluded.run_db_id,
         -- A second sighting from a DIFFERENT run is a genuine retry. A repeat
@@ -207,7 +213,8 @@ export function recordResult(user, runDbId, r) {
       user, r.client || "", r.url, r.jobTitle || null, r.company || null,
       r.source || null, r.status || "unknown", r.error || null,
       r.lastStep || null, r.lastSelector || null, r.screenshotPath || null,
-      r.durationMs == null ? null : Number(r.durationMs), runDbId || null, now, now
+      r.durationMs == null ? null : Number(r.durationMs), runDbId || null, now, now,
+      r.aiNote || null
     );
     const row = db.prepare(
       "SELECT id FROM applications WHERE user = ? AND client = ? AND job_url = ?"
@@ -411,7 +418,7 @@ export function clientResults(user, name, recent = 500) {
       "SELECT status, source, COUNT(*) AS n FROM applications WHERE user = ? AND lower(client) = ? GROUP BY status, source"
     ).all(user, n);
     const apps = db.prepare(
-      "SELECT job_title, company, job_url, source, status, last_error, last_step, screenshot_path, updated_at FROM applications " +
+      "SELECT job_title, company, job_url, source, status, last_error, last_step, screenshot_path, ai_note, updated_at FROM applications " +
       "WHERE user = ? AND lower(client) = ? AND status NOT IN ('not_easy_apply','already_applied','no_apply_button','job_closed','interrupted','left_application_flow','left_apply_flow') ORDER BY updated_at DESC LIMIT ?"
     ).all(user, n, recent);
     const runs = db.prepare(`

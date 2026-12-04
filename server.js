@@ -2402,6 +2402,13 @@ are you a veteran | No"></textarea>
             : k === 'saved' ? 'Saved as a draft on ' + siteOf(a.source) + ' - open it there to finish.' : '';
           if (why.textContent) left.appendChild(why);
         }
+        if (a.ai_note && (k === 'problem' || k === 'saved')) {
+          const note = document.createElement('div');
+          note.textContent = '\u{1F916} ' + a.ai_note;
+          note.title = 'Explained by Claude from the screenshot';
+          note.style.cssText = 'margin-top:4px;font-size:13px;color:#d6c8ff;line-height:1.4';
+          left.appendChild(note);
+        }
         if (a.screenshot_path) {
           const shot = document.createElement('a');
           shot.href = '/api/screenshots/' + encodeURIComponent(a.screenshot_path);

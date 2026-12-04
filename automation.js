@@ -8,6 +8,8 @@ import TwoCaptcha from "@2captcha/captcha-solver";
 import { logMemory, resetPeakRss } from "./memlog.js";
 // Claude suggests closely related job titles when a search comes up short.
 import { suggestSimilarRoles, available as similarRolesAvailable } from "./similar_roles.js";
+// Claude explains, in one plain sentence, why an application did not go through.
+import { explainFailure, available as explainAvailable } from "./failure_explain.js";
 
 config();
 
@@ -7654,6 +7656,12 @@ async function attachScreenshot(pg, r, cl){
       await top.screenshot({ path: f, timeout: 8000 }).then(() => { shot = f; }).catch(() => {});
     }
     if (shot) r.screenshotPath = path.basename(shot);
+    // One plain sentence for the Dashboard: what the form wanted, and what to do.
+    if (explainAvailable()) {
+      const note = await explainFailure({ imagePath: shot, status: r.status, error: r.error,
+        step: r.lastStep, jobTitle: r.jobTitle, company: r.company });
+      if (note) r.aiNote = note;
+    }
   } catch {}
 }
 

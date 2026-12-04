@@ -37,17 +37,19 @@ try {
   process.env.APPDB_PATH = DB;
   const store = await import("./db.js");
   const NAME = "Shot Test";
-  store.recordResult("stone", null, { ...stuck, client: NAME, jobTitle: "Senior Appraiser", company: "Newmark", source: "indeed" });
+  store.recordResult("stone", null, { ...stuck, client: NAME, jobTitle: "Senior Appraiser", company: "Newmark", source: "indeed", aiNote: "Indeed needed the End date year, and the robot could not pick it." });
   await fetch(base + "/api/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: NAME, fields: { phone: "5125550100" } }) });
   const r = await (await fetch(base + "/api/clients/" + encodeURIComponent(NAME) + "/results")).json();
   const row = (r.recent || []).find(a => a.job_title === "Senior Appraiser");
   check("results include the screenshot", row && row.screenshot_path === stuck.screenshotPath, row && row.screenshot_path);
+  check("results include the AI note (new column added to the table)", row && /End date year/.test(row.ai_note || ""), row && row.ai_note);
 
   const p = await b.newPage(); const errors = []; p.on("pageerror", e => errors.push(e.message));
   await p.goto(base); await p.waitForTimeout(1000);
   await p.evaluate(n => loadClientDetails(n), NAME); await p.waitForTimeout(1500);
   const link = await p.$("a:has-text('View screenshot')");
   check("Dashboard shows a View screenshot link", !!link);
+  check("Dashboard shows Claude's sentence", /Indeed needed the End date year/.test(await p.textContent("#clientResults")));
   if (link) check("link points at the screenshot", (await link.getAttribute("href")).endsWith(encodeURIComponent(stuck.screenshotPath)));
   check("no script errors", errors.length === 0, errors);
   await fetch(base + "/api/clients/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: NAME }) });
