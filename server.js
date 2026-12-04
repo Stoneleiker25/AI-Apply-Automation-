@@ -391,6 +391,7 @@ function onWorkerMessage(id, msg) {
       break;
     }
     case "error": {
+      if (String(S.user).startsWith("client:")) console.log("[client page] run for " + S.user + " ended: " + msg.message);
       if (msg.message === "Stopped by user") { S.logs.push("! Stopping..."); S.logs.push("=== STOPPED ==="); }
       else S.logs.push("Fatal error: " + msg.message);
       finishRun(S, null);
@@ -713,6 +714,7 @@ app.post("/c/api/start", async (req, res) => {
     queuedAt: Date.now()
   };
   S.logs.push("=== Started by the client from the sign-in page ===");
+  console.log("[client page] " + name + " signed in with their code - run " + job.runId + (job.cfg.signInOnly ? " (sign-in only: no Job Role saved)" : ""));
   runIndex.set(job.runId, { user: key, workerId: null, state: "queued", name, queuedAt: job.queuedAt, startedAt: null, endedAt: null });
   jobQueue.push(job);
   dispatchQueue();
