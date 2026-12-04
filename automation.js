@@ -7407,7 +7407,12 @@ export async function runAutomation(cl, cfg, onLog){
   if (process.platform !== "win32" && process.env.DISPLAY) {
     const [sw, sh] = String(process.env.SCREEN_SIZE || "1440x900").split("x").map(n => parseInt(n, 10) || 0);
     launchOptions.viewport = null;
-    launchOptions.args.push("--window-position=0,0", "--window-size=" + (sw || 1440) + "," + (sh || 900));
+    // --test-type: without the automation switch Chrome shows "unsupported
+    // command-line flag: --no-sandbox" (needed as root in Docker) instead.
+    // The window size is in zoomed units: at --force-device-scale-factor=0.9 a
+    // 1440x900 window covers only 1296x810 real pixels, so divide by 0.9.
+    launchOptions.args.push("--window-position=0,0",
+      "--window-size=" + Math.ceil((sw || 1440) / 0.9) + "," + Math.ceil((sh || 900) / 0.9), "--test-type");
     launchOptions.ignoreDefaultArgs = ["--enable-automation"];
   }
   resetPeakRss();
