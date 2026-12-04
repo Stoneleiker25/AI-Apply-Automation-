@@ -10,6 +10,7 @@ import { WebSocketServer } from "ws";
 // The engine itself now runs inside worker.js child processes; the API server
 // only needs the profile helpers.
 import { listProfiles, deleteProfile, contactFromResume, extractPdfLinks } from "./automation.js"; // Pointing exactly to core engine file name
+import { bgcEnabled, bgcTestMode, runCheck, listChecks, allowsApply, blockMessage, decideCheck } from "./backgroundcheck.js";
 import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 // Durable run/application store. Every function is a no-op when SQLite is
 // unavailable, so the JSON-file paths below stay as the fallback.
@@ -704,6 +705,23 @@ app.post("/c/api/start", async (req, res) => {
   const fields = (row && row.data) || {};
   const role = String(fields.role || "").trim();
   const resumeInfo = await resumeFor(S, owner, name);
+
+  // Sex offender check: a rejected client cannot use this page; any other
+  // non-clear result (possible match awaiting review, check failed) still lets
+  // the client sign in to Indeed, but nothing is applied to. The page never
+  // says why - the team reviews it on the Dashboard.
+  let bgcHold = false;
+  if (bgcEnabled()) {
+    const chk = await runCheck({ user: owner, clientKey: clientKey(name), name, dob: fields.dateOfBirth });
+    if (chk.status === "rejected") {
+      console.log("[client page] " + name + ": refused - sex offender check rejected");
+      return res.status(403).json({ error: "Sign-in is not available for this code. Please contact your coordinator." });
+    }
+    if (!allowsApply(chk)) {
+      bgcHold = true;
+      console.log("[client page] " + name + ": sex offender check " + chk.status + " - sign-in only, no applications");
+    }
+  }
   resetRunState(S, name);
   S.cloudRun = true;
   const job = {
@@ -713,7 +731,7 @@ app.post("/c/api/start", async (req, res) => {
     cfg: { apiKey: process.env.OPENAI_API_KEY || "", maxJobs: 50, sources: ["indeed"], speed: "normal",
            // Not set up for applying yet (no Job Role or no resume saved): the
            // client just signs in, and the team starts the applications later.
-           signInOnly: !role || !resumeInfo.path, skipUrls: db.appliedUrls(owner, name) },
+           signInOnly: bgcHold || !role || !resumeInfo.path, skipUrls: db.appliedUrls(owner, name) },
     queuedAt: Date.now()
   };
   S.logs.push("=== Started by the client from the sign-in page ===");
@@ -1541,6 +1559,11 @@ are you a veteran | No"></textarea>
       <button class="btn" id="aiFillBtn" onclick="aiFillFromResume()" style="display:none;width:100%;margin-top:10px;background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff" title="Claude reads this client's resume and fills in the form. Nothing is saved until you press Yes, save.">&#10024; Fill the form from the resume (Claude)</button>
       <div id="aiFillPanel" style="display:none;margin-top:12px;padding:16px;background:#151026;border:1px solid #3d2d6b;border-radius:12px;font-size:14px;color:#e6e0f5;line-height:1.5"></div>
 
+      <div class="section-title">Sex Offender Check</div>
+      <div style="font-size:12px;color:#888;margin-bottom:8px">Searches every US sex offender registry using Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.</div>
+      <button class="btn btn-view" id="bgcBtn" onclick="runBgCheck()">&#128269; Run Sex Offender Check</button>
+      <div id="bgcResult" style="margin-top:8px"></div>
+
       <div class="section-title">Settings</div>
       <label>Job Boards</label>
       <div class="checkbox-row"><label class="checkbox-label"><input type="checkbox" id="cbIndeed" checked> Indeed</label><label class="checkbox-label"><input type="checkbox" id="cbSimplyHired"> SimplyHired</label></div>
@@ -1597,6 +1620,11 @@ are you a veteran | No"></textarea>
     <div class="form-section">
       <div class="section-title">Saved Clients <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadProfiles()">refresh</span></div>
       <div id="profileList" style="font-size:13px;color:#888">Loading...</div>
+    </div>
+
+    <div class="form-section">
+      <div class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadBgChecks()">refresh</span></div>
+      <div id="bgcList" style="font-size:13px;color:#888">Loading...</div>
     </div>
 
     <div class="form-section">
@@ -1969,7 +1997,7 @@ are you a veteran | No"></textarea>
               transcriptPath: transPath
             }
           }) });
-        if (!r.ok) { uiMsg(r.error); resetUI(); return; }
+        if (!r.ok) { uiMsg(r.error); resetUI(); if (r.status === 403) loadBgChecks(true); return; }
         poll = setInterval(pollLogs, 800);
       } catch(e) { uiMsg(e.message); resetUI(); }
     }
@@ -2244,6 +2272,128 @@ are you a veteran | No"></textarea>
       if (l.includes('===') || l.includes('Indeed') || l.includes('Collected') || l.includes('GO') || l.includes('Logged') || l.includes('Waiting') || l.includes('detected')) return '<span class="info">' + esc(l) + '</span>';
       return esc(l);
     }
+
+    // --- Sex offender check (Offenders.io) ---------------------------------
+    let BGC_ME = null, BGC_ADMIN = false, BGC_CHECKS = [];
+    const BGC_LABEL = {
+      clear: ['Clear - no registry match', '#4caf50'],
+      cleared: ['Cleared by admin', '#4caf50'],
+      review: ['Possible match - needs review', '#ffb74d'],
+      rejected: ['Rejected', '#ff4444'],
+      error: ['Check failed - blocked', '#ff4444'],
+      incomplete: ['Needs first and last name', '#ffb74d']
+    };
+    function bgcEl(tag, css, text) {
+      const e = document.createElement(tag);
+      if (css) e.style.cssText = css;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+    function bgcLink(url, text) {
+      const u = String(url || '');
+      if (u.indexOf('https://') !== 0 && u.indexOf('http://') !== 0) return null;
+      const a = bgcEl('a', 'color:#4f8fff;margin-right:10px', text);
+      a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      return a;
+    }
+    function bgcKey(name) { return String(name || '').trim().replace(/[^a-zA-Z0-9]/g,'_').toLowerCase(); }
+    function renderBgc(c) {
+      const box = bgcEl('div', 'padding:10px;border:1px solid #2a2a3a;border-radius:8px;margin:6px 0;font-size:13px;color:#bbb');
+      const lab = BGC_LABEL[c.status] || [c.status, '#bbb'];
+      const head = bgcEl('div', 'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap');
+      const who = bgcEl('span');
+      who.appendChild(bgcEl('b', 'color:#ddd', c.name));
+      who.appendChild(bgcEl('span', 'color:#666;font-size:11px', ' DOB ' + (c.dob || 'not given') +
+        (BGC_ADMIN && c.user !== BGC_ME ? ' - user ' + c.user : '') +
+        ' - checked ' + (c.checkedAt ? new Date(c.checkedAt).toLocaleString() : '?')));
+      head.appendChild(who);
+      head.appendChild(bgcEl('b', 'color:' + lab[1], lab[0]));
+      box.appendChild(head);
+      if (c.testMode) box.appendChild(bgcEl('div', 'color:#ff9800;font-size:11px;margin-top:4px', 'TEST KEY - these are fake records, not real registry data.'));
+      if (c.error) box.appendChild(bgcEl('div', 'color:#ff6666;margin-top:4px', c.error));
+      if (c.note) box.appendChild(bgcEl('div', 'color:#ffb74d;margin-top:4px', c.note));
+      if (c.capped) box.appendChild(bgcEl('div', 'color:#888;font-size:11px;margin-top:4px', 'Common name: the registry returned its maximum of 50 records for this name.'));
+      if (c.decidedBy) box.appendChild(bgcEl('div', 'color:#888;font-size:11px;margin-top:4px', 'Decided by ' + c.decidedBy + ' on ' + new Date(c.decidedAt).toLocaleString() + (c.decisionNote ? ' - ' + c.decisionNote : '')));
+      const ms = c.matches || [];
+      if (ms.length) {
+        box.appendChild(bgcEl('div', 'color:#888;margin-top:6px', 'Possible matches (' + (c.matchCount || ms.length) + ') - confirm on the official state registry before deciding:'));
+        for (const m of ms) {
+          const row = bgcEl('div', 'border-left:3px solid #ffb74d;padding:4px 8px;margin:4px 0');
+          row.appendChild(bgcEl('div', 'color:#ddd', m.name + ' - DOB ' + (m.dob || 'unknown') + (m.dobPrecision && m.dobPrecision !== 'exact' ? ' (' + m.dobPrecision + ')' : '') +
+            ' - ' + [m.city, m.state || m.jurisdiction].filter(Boolean).join(', ')));
+          if (m.crime) row.appendChild(bgcEl('div', 'color:#aaa;font-size:12px', m.crime));
+          if (m.riskLevel) row.appendChild(bgcEl('div', 'color:#888;font-size:11px', 'Risk level: ' + m.riskLevel));
+          const links = bgcEl('div', 'font-size:12px');
+          const l1 = bgcLink(m.offenderUrl, 'Record'); if (l1) links.appendChild(l1);
+          for (const src of (m.sources || [])) { const l = bgcLink(src.url, src.name || 'Source'); if (l) links.appendChild(l); }
+          row.appendChild(links);
+          box.appendChild(row);
+        }
+      }
+      if (BGC_ADMIN && c.status !== 'clear') {
+        const btns = bgcEl('div', 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap');
+        const mk = function (txt, bg, fg, decision) {
+          const b = bgcEl('button', 'background:' + bg + ';color:' + fg + ';border:none;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:11px', txt);
+          b.addEventListener('click', function () { decideBgc(c, decision); });
+          btns.appendChild(b);
+        };
+        if (c.status !== 'cleared' && c.status !== 'incomplete') mk('Not the same person - clear', '#1a3a2a', '#4caf50', 'cleared');
+        if (c.status !== 'rejected' && c.status !== 'incomplete') mk('Confirmed match - reject', '#3a1a1a', '#ff6666', 'rejected');
+        mk('Reset (check again)', '#1a2a3a', '#4f8fff', 'reset');
+        box.appendChild(btns);
+      }
+      return box;
+    }
+    function showBgcResult(c) {
+      const out = document.getElementById('bgcResult');
+      out.innerHTML = '';
+      if (c) out.appendChild(renderBgc(c));
+    }
+    async function runBgCheck() {
+      const name = document.getElementById('clientName').value.trim();
+      const dob = document.getElementById('dateOfBirth').value.trim();
+      if (!name) { alert('Fill in Client Name first.'); return; }
+      if (!dob && !confirm('No Date of Birth entered. Without it, anyone on a registry with the same name counts as a possible match. Run anyway?')) return;
+      const btn = document.getElementById('bgcBtn');
+      btn.disabled = true; btn.textContent = 'Checking...';
+      const r = await api('/api/background-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, dateOfBirth: dob }) });
+      btn.disabled = false; btn.innerHTML = '&#128269; Run Sex Offender Check';
+      if (!r.ok) { uiMsg(r.error); return; }
+      showBgcResult(r.data.check);
+      loadBgChecks();
+    }
+    async function decideBgc(c, decision) {
+      const words = { cleared: 'CLEAR ' + c.name + ' (not the same person as the registry record)', rejected: 'REJECT ' + c.name + ' (confirmed registry match)', reset: 'reset the check for ' + c.name };
+      if (!confirm('Confirm: ' + words[decision] + '?')) return;
+      let note = null;
+      if (decision !== 'reset') note = prompt('Optional note (e.g. how you confirmed it):', '') || null;
+      const r = await api('/api/background-check/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: c.user, clientKey: c.clientKey, decision: decision, note: note }) });
+      if (!r.ok) { uiMsg(r.error); return; }
+      await loadBgChecks(true);
+    }
+    async function loadBgChecks(showCurrent) {
+      const box = document.getElementById('bgcList');
+      const r = await api('/api/background-checks');
+      if (!r.ok) { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; return; }
+      const d = r.data;
+      BGC_ADMIN = !!d.admin; BGC_ME = d.me || BGC_ME; BGC_CHECKS = d.checks || [];
+      box.innerHTML = '';
+      if (!d.enabled) {
+        box.appendChild(bgcEl('span', 'color:#888', 'Check is OFF - set OFFENDERS_IO_API_KEY on the server to turn it on.'));
+        document.getElementById('bgcBtn').style.display = 'none';
+        return;
+      }
+      if (d.testMode) box.appendChild(bgcEl('div', 'color:#ff9800;font-size:12px;margin-bottom:6px', 'Using an Offenders.io TEST key: results are fake.'));
+      if (!BGC_CHECKS.length) box.appendChild(bgcEl('span', 'color:#555', 'No checks yet.'));
+      const order = { review: 0, error: 1, incomplete: 2, rejected: 3, cleared: 4, clear: 5 };
+      const sorted = BGC_CHECKS.slice().sort(function (a, b) { return (order[a.status] ?? 9) - (order[b.status] ?? 9); });
+      for (const c of sorted) box.appendChild(renderBgc(c));
+      const curKey = bgcKey(document.getElementById('clientName').value);
+      const cur = BGC_CHECKS.find(function (c) { return c.clientKey === curKey && c.user === BGC_ME; });
+      if (showCurrent || (cur && document.getElementById('bgcResult').children.length)) showBgcResult(cur || null);
+    }
+
+
 
     function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
@@ -2840,7 +2990,7 @@ are you a veteran | No"></textarea>
       } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
     }
 
-    loadProfiles(); loadHistory(); loadHealth(); loadSavedClients();
+    loadProfiles(); loadHistory(); loadHealth(); loadSavedClients(); loadBgChecks();
 
     // Typing a name that has saved details OFFERS them - it never overwrites
     // what is on screen by itself. Restoring the moment the box lost focus
@@ -3152,6 +3302,39 @@ app.post("/api/applications/import-legacy", (req, res) => {
 });
 
 // --- Start automation ---
+// --- Sex offender check (Offenders.io) ---
+// Checks are stored under dataOwner(), so with SHARED_CLIENTS the whole team
+// sees the same results. Only admins can clear or reject a client.
+app.get("/api/background-checks", (req, res) => {
+  try {
+    const me = dataOwner(req.user);
+    res.json({ enabled: bgcEnabled(), testMode: bgcTestMode(), admin: !!req.user.admin, me,
+               checks: listChecks(me, { all: !!req.user.admin }) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post("/api/background-check", async (req, res) => {
+  if (!bgcEnabled()) return res.status(400).json({ error: "Sex offender check is off: set OFFENDERS_IO_API_KEY on the server." });
+  const S = sess(req.user);
+  const { name, dateOfBirth } = req.body || {};
+  if (!name || !String(name).trim()) return res.status(400).json({ error: "Enter the client's name first." });
+  if (S.bgcChecking) return res.status(400).json({ error: "A check is already running - wait a moment." });
+  S.bgcChecking = true;
+  try {
+    const chk = await runCheck({ user: dataOwner(req.user), clientKey: clientKey(name), name, dob: dateOfBirth, force: true });
+    res.json({ check: chk, allowed: allowsApply(chk), message: allowsApply(chk) ? null : blockMessage(chk) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+  finally { S.bgcChecking = false; }
+});
+
+app.post("/api/background-check/decide", (req, res) => {
+  if (!req.user.admin) return res.status(403).json({ error: "Only an admin can clear or reject a client." });
+  const { user, clientKey: ck, decision, note } = req.body || {};
+  if (!user || !ck || !decision) return res.status(400).json({ error: "Missing user, clientKey or decision" });
+  try { res.json({ ok: true, check: decideCheck({ user, clientKey: ck, decision, by: req.user.user, note }) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 app.post("/api/start", async (req, res) => {
   const S = sess(req.user);
   if (S.isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
@@ -3175,6 +3358,20 @@ app.post("/api/start", async (req, res) => {
 
   const key = clientKey(name);
   const resumeInfo = await resumeFor(S, dataOwner(req.user), name);
+
+  // Sex offender registry check (backgroundcheck.js). Only active when
+  // OFFENDERS_IO_API_KEY is set; blocks applying unless the client is clear.
+  // "Sign in to Indeed" applies to nothing, so it is not checked.
+  if (bgcEnabled() && !signInOnly) {
+    if (S.bgcChecking) return res.status(400).json({ error: "Sex offender check already running - wait a moment." });
+    S.bgcChecking = true;
+    let chk;
+    try { chk = await runCheck({ user: dataOwner(req.user), clientKey: key, name, dob: (profile || {}).dateOfBirth }); }
+    finally { S.bgcChecking = false; }
+    if (S.isRunning) return res.status(400).json({ error: "Already running! Wait for current job to finish." });
+    if (!allowsApply(chk)) return res.status(403).json({ error: blockMessage(chk), backgroundCheck: chk });
+    S.logs.push("Sex offender check: " + chk.status + (chk.testMode ? " (TEST key - synthetic data)" : "") + ".");
+  }
 
   const client = {
     name, role,
