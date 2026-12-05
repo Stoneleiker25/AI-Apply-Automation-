@@ -26,9 +26,9 @@ const full = iwp.cleanValues({
   en_name: "EN", en_address: "1 St", en_phone: "512-555-0100", en_model: "traditional",
   th_name: "Pat Doe", th_street: "1 Main", th_city: "Austin", th_state: "TX", th_zip: "78701", th_phone: "512-555-0199", target_roles: "Cashier, Stocker",
   disc_date: "2026-12-05", disc_modality: "face", disc_location: "Office", disc_duration: "1 hour", disc_interviewer: "Chris",
-  wh_current: "1", h1_employer: "Shop", h1_title: "Cashier", h1_start: "01/2025", h1_end: "Present", h1_wage: "15", h1_hours: "30",
+  wh_current: "1", h1_employer: "Shop", h1_title: "Cashier", h1_start: "01/06/2025", h1_end: "Present", h1_wage: "15", h1_hours: "30",
   goal_short: "Get a job", goal_long: "Lead", exp_short: "no", exp_long: "no", sup_short: "no", sup_long: "no",
-  lt_followup: "1", lt_followup_why: "Monthly", direct: "yes", coord: "no", terms_other: "no",
+  lt_followup: "1", lt_followup_why: "Monthly", svc_search: "1", svc_search_why: "Weekly job search", direct: "yes", coord: "no", terms_other: "no",
 });
 check("nothing missing once all filled + SSN", iwp.missing(full, { ssnGiven: true }).length === 0, iwp.missing(full, { ssnGiven: true }));
 check("SSN alone keeps it incomplete", iwp.missing(full).map(m => m.id).join() === "ssn");
@@ -49,7 +49,7 @@ check("address composed", form.getTextField("ticketholder_address").getText() ==
 check("date as MM/DD/YYYY", form.getTextField("discussion_date").getText() === "12/05/2026");
 check("business model ticked", form.getCheckBox("employment_model-1").isChecked() && !form.getCheckBox("employment_model-2").isChecked());
 check("yes/no ticks the right box", form.getCheckBox("goals_achieve1-2").isChecked() && !form.getCheckBox("goals_achieve1-1").isChecked());
-check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_hours1").getText() === "30");
+check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_wage1").getText() === "$15" && form.getTextField("history_hours1").getText() === "30");
 
 // --- Hand-off to Apply ---
 const a = iwp.applyFields(full);
@@ -65,7 +65,7 @@ iwp._setClientForTest({ beta: { messages: { create: async req => {
   const isExtract = req.system.includes("prepare Form SSA-1370");
   const out = isExtract
     ? { fields: [{ id: "th_name", value: "Pat Doe" }, { id: "th_street", value: "123-45-6789" }, { id: "ssn", value: "123-45-6789" }, { id: "h1_wage", value: "99" }] }
-    : { reply: "Thanks. Her SSN is 123-45-6789?", updates: [{ id: "th_zip", value: "78701" }, { id: "ssn", value: "1" }] };
+    : { fields: [{ id: "th_zip", value: "78701" }, { id: "ssn", value: "1" }] };
   return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(out) }] };
 } } } });
 const tmp = path.join(os.tmpdir(), "iwp_test_resume_" + Date.now() + ".txt");
@@ -75,10 +75,40 @@ fs.unlinkSync(tmp);
 check("extract keeps what the resume supports", ex.th_name === "Pat Doe");
 check("extract drops SSN-looking values and the ssn field", !("th_street" in ex) && !("ssn" in ex));
 check("extract never fills wages (asked instead)", !("h1_wage" in ex));
-const as = await iwp.assist({ th_name: "Pat Doe" }, [{ role: "user", text: "zip is 78701" }]);
-check("assistant updates recorded", as.updates.th_zip === "78701" && !("ssn" in as.updates));
-check("assistant reply never repeats an SSN", !/\d{3}-\d{2}-\d{4}/.test(as.reply), as.reply);
+const ans = await iwp.readAnswer({ th_name: "Pat Doe" }, ["th_zip"], "zip is 78701");
+check("answer read into the asked field", ans.th_zip === "78701" && !("ssn" in ans));
 check("what is sent to Claude has no ssn field listed", !sent.some(s => /- ssn: /.test(s)));
+
+
+// --- Formats the form asks for ---
+const t = iwp.cleanValues({ h1_start: "4/1/2025", h1_end: "current", h1_wage: "$15.50/hr", h1_hours: "40 hours a week", th_phone: "(512) 555 0199", th_state: "tx" });
+check("dates tidied to MM/DD/YYYY", t.h1_start === "04/01/2025" && t.h1_end === "Present", t);
+check("wage and hours tidied to numbers", t.h1_wage === "15.50" && t.h1_hours === "40", t);
+check("phone tidied", t.th_phone === "512-555-0199" && t.th_state === "TX");
+const monthOnly = iwp.missing({ ...full, h1_start: "04/2025" }, { ssnGiven: true });
+check("month/year start date flagged: form needs the day", monthOnly.some(m => m.id === "h1_start" && /exact day/.test(m.problem)), monthOnly);
+check("bad wage flagged", iwp.missing({ ...full, h1_wage: "lots" }, { ssnGiven: true }).some(m => m.id === "h1_wage" && /hourly wage/.test(m.problem)));
+check("bad phone flagged", iwp.missing({ ...full, th_phone: "555-0199" }, { ssnGiven: true }).some(m => m.id === "th_phone"));
+check("bad state flagged", iwp.missing({ ...full, th_state: "Texas" }, { ssnGiven: true }).some(m => m.id === "th_state"));
+check("at least one short-term service needed", iwp.missing({ ...full, svc_search: "" }, { ssnGiven: true }).some(m => m.id === "svc_search"));
+
+// --- Questions in form order ---
+const q1 = iwp.nextQuestion({ ...full, th_street: "", th_zip: "" }, { ssnGiven: true });
+check("asks street + ZIP together, with the form location", q1.ids.join() === "th_street,th_zip" && /Part One, item 2/.test(q1.text), q1);
+const q2 = iwp.nextQuestion({ ...full, h1_wage: "", h1_hours: "" }, { ssnGiven: true });
+check("asks Job 1's wage and hours by employer name", q2.ids.join() === "h1_wage,h1_hours" && /Shop/.test(q2.text) && /hourly wage/.test(q2.text), q2.text);
+const q3 = iwp.nextQuestion({ ...full, coord: "" }, { ssnGiven: true });
+check("yes/no question offers Yes/No buttons", q3.ids.join() === "coord" && q3.options && q3.options.length === 2, q3);
+check("earlier items asked first", iwp.nextQuestion({ ...full, th_zip: "", coord: "" }, { ssnGiven: true }).ids[0] === "th_zip");
+check("when only the SSN is left, says so", /SSN/.test(iwp.nextQuestion(full).text) && iwp.nextQuestion(full).ids.length === 0);
+
+// --- Earnings boxes from the job chart ---
+const e1 = iwp.deriveEarnings({ h1_employer: "A", h1_start: "04/01/2025", h1_end: "Present", h2_employer: "B", h2_start: "04/01/2024", h2_end: "03/31/2025" }, "2026-12-05");
+check("current job -> currently working + 3/6, 6/12, 12/18", e1.wh_current === "1" && e1.wh_3of6 === "1" && e1.wh_6of12 === "1" && e1.wh_12of18 === "1" && e1.wh_none === "", e1);
+const e2 = iwp.deriveEarnings({ h1_employer: "A", h1_start: "01/01/2026", h1_end: "03/31/2026" }, "2026-12-05");
+check("3-month job ending in March -> none of 3/6, 6/12", e2.wh_current === "" && e2.wh_3of6 === "" && e2.wh_6of12 === "" && e2.wh_12of18 === "" && e2.wh_none === "", e2);
+check("old job only -> no earnings in 18 months", iwp.deriveEarnings({ h1_employer: "A", h1_start: "01/01/2020", h1_end: "01/01/2021" }, "2026-12-05").wh_none === "1");
+check("unreadable date -> not guessed", iwp.deriveEarnings({ h1_employer: "A", h1_start: "spring", h1_end: "Present" }, "2026-12-05") === null);
 
 console.log(fails ? "\n" + fails + " FAILED" : "\nALL PASSED");
 process.exit(fails ? 1 : 0);

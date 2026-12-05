@@ -117,6 +117,18 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     res.download(rec.resume.file, rec.resume.originalName, { dotfiles: "allow" });
   });
 
+  // Section 2, item 1 boxes worked out from the job chart: only when none is
+  // ticked yet (force: replace them - the "Tick from the job chart" button).
+  function applyEarnings(rec, force) {
+    const wh = ["wh_current", "wh_none", "wh_3of6", "wh_6of12", "wh_12of18"];
+    if (!force && ["wh_prior_month", ...wh].some(id => rec.values[id] === "1")) return [];
+    const d = iwp.deriveEarnings(rec.values);
+    if (!d) return [];
+    const changed = [];
+    for (const id of wh) if ((rec.values[id] || "") !== d[id]) { rec.values[id] = d[id]; changed.push(id); }
+    return changed;
+  }
+
   // Claude drafts the plan from the resume. Only EMPTY fields are filled -
   // anything already typed is kept.
   app.post("/api/iwp/:id/ai-fill", async (req, res) => {
@@ -126,6 +138,8 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     applyValues(req, rec, (req.body || {}).values);
     try {
       const found = await iwp.extractFromResume({ path: rec.resume.file, text: rec.resumeText || "" });
+      // Section 2 boxes nobody has ticked yet are worked out from the chart below.
+      const whUntouched = !Object.keys(rec.values).some(id => /^wh_/.test(id) && rec.values[id] === "1");
       const filledIds = [];
       for (const [id, v] of Object.entries(found)) {
         if (!v) continue;
@@ -133,43 +147,91 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
         if (cur != null && String(cur).trim() !== "") continue;
         rec.values[id] = v; filledIds.push(id);
       }
+      if (whUntouched) for (const id of applyEarnings(rec, true)) if (rec.values[id] === "1") filledIds.push(id);
       rec.aiFilled = Array.from(new Set([...(rec.aiFilled || []), ...filledIds]));
       iwp.log(rec, who(req), "Claude filled " + filledIds.length + " field(s) from the resume");
       iwp.save(rec);
-      res.json({ ...view(rec, !!(req.body || {}).ssnGiven), filled: filledIds });
+      res.json({ ...view(rec, !!(req.body || {}).ssnGiven), filled: Array.from(new Set(filledIds)) });
     } catch (e) {
       console.error("[iwp ai-fill] " + e.message);
       res.status(500).json({ error: e.message });
     }
   });
 
-  // The assistant asks for what is still missing and records the answers.
+  app.post("/api/iwp/:id/earnings", (req, res) => {
+    const rec = get(req, res); if (!rec) return;
+    applyValues(req, rec, (req.body || {}).values);
+    if (!iwp.deriveEarnings(rec.values)) return res.status(400).json({ error: "Fill each job's start and end date first (MM/DD/YYYY, or Present)." });
+    const changed = applyEarnings(rec, true);
+    iwp.save(rec);
+    res.json({ ...view(rec, !!(req.body || {}).ssnGiven), changed });
+  });
+
+  // The assistant. WHAT to ask is decided by iwp.nextQuestion() - the exact
+  // missing items in form order. Claude only reads the typed answer.
+  //   { message } a typed answer      { choice: {id, value} } a Yes/No button
+  //   neither: just ask the next question
   app.post("/api/iwp/:id/assist", async (req, res) => {
     const rec = get(req, res); if (!rec) return;
-    if (!iwp.aiAvailable()) return res.status(503).json({ error: "Claude is not set up on this server (no ANTHROPIC_API_KEY)." });
     const body = req.body || {};
+    const ssnGiven = !!body.ssnGiven;
     applyValues(req, rec, body.values);
     const msg = String(body.message || "").trim().slice(0, 4000);
     rec.chat = Array.isArray(rec.chat) ? rec.chat : [];
+    const asked = (rec.lastAsk && rec.lastAsk.ids) || [];
+    const finish = (lead, updates) => {
+      const q = iwp.nextQuestion(rec.values, { ssnGiven });
+      rec.lastAsk = { ids: q.ids, t: Date.now() };
+      const NL = String.fromCharCode(10);
+      const reply = (lead ? lead + NL + NL : "") + q.text + (q.total > 1 ? NL + "(" + q.total + " items left)" : "");
+      rec.chat.push({ role: "assistant", text: reply, t: Date.now() });
+      rec.chat = rec.chat.slice(-60);
+      iwp.save(rec);
+      res.json({ ...view(rec, ssnGiven), reply, updates: updates || {}, ask: q });
+    };
+    const named = ids => ids.map(id => { const f = iwp.fieldById(id) || {}; return f.hist ? f.label : (f.ask || f.label || id); }).join(", ");
+
+    if (body.choice && body.choice.id) {
+      const upd = iwp.cleanValues({ [body.choice.id]: body.choice.value });
+      if (!Object.keys(upd).length) return res.status(400).json({ error: "That answer does not fit this question." });
+      Object.assign(rec.values, upd);
+      const f = iwp.fieldById(body.choice.id);
+      rec.chat.push({ role: "user", text: (f && f.options ? (f.options.find(o => o[0] === upd[body.choice.id]) || [])[1] : null) || (upd[body.choice.id] === "yes" ? "Yes" : "No"), t: Date.now(), who: who(req) });
+      iwp.log(rec, who(req), "assistant recorded: " + body.choice.id);
+      return finish("Recorded.", upd);
+    }
+    if (!msg) return finish("", {});
+
     // An SSN never goes to Claude and is never kept in the chat.
     if (iwp.looksLikeSSN(msg)) {
       iwp.save(rec);
-      return res.json({ ...view(rec, !!body.ssnGiven), reply: "That looks like a Social Security Number. For privacy it is not sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.", updates: {}, blocked: true });
+      return res.json({ ...view(rec, ssnGiven), reply: "That looks like a Social Security Number. For privacy it is not sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.", updates: {}, blocked: true });
     }
-    if (msg) rec.chat.push({ role: "user", text: msg, t: Date.now(), who: who(req) });
+    if (!iwp.aiAvailable()) return res.status(503).json({ error: "Claude is not set up on this server, so typed answers cannot be read. Fill the highlighted boxes instead." });
+    rec.chat.push({ role: "user", text: msg, t: Date.now(), who: who(req) });
     try {
-      const r = await iwp.assist(rec.values, rec.chat, { ssnGiven: !!body.ssnGiven });
-      for (const [id, v] of Object.entries(r.updates)) rec.values[id] = v;
-      if (Object.keys(r.updates).length) iwp.log(rec, who(req), "assistant recorded: " + Object.keys(r.updates).join(", "));
-      rec.chat.push({ role: "assistant", text: r.reply, t: Date.now() });
-      rec.chat = rec.chat.slice(-60);
-      iwp.save(rec);
-      res.json({ ...view(rec, !!body.ssnGiven), reply: r.reply, updates: r.updates });
+      const updates = await iwp.readAnswer(rec.values, asked, msg);
+      Object.assign(rec.values, updates);
+      // A job date just answered: the Section 2 boxes follow the chart.
+      const datesChanged = Object.keys(updates).some(id => /^h\d_(start|end)$/.test(id));
+      for (const id of applyEarnings(rec, datesChanged)) updates[id] = rec.values[id];
+      const got = Object.keys(updates);
+      if (got.length) iwp.log(rec, who(req), "assistant recorded: " + got.join(", "));
+      const still = asked.filter(id => iwp.missing(rec.values, { ssnGiven }).some(m => m.id === id));
+      let lead = got.length ? "Recorded: " + named(got.filter(id => !/^wh_/.test(id))) + (got.some(id => /^wh_/.test(id)) ? " (and the Section 2 earnings boxes from the job chart)" : "") + "." : "";
+      if (still.length && still.length === asked.length) lead = (lead ? lead + " " : "") + "I could not find " + named(still) + " in that answer.";
+      finish(lead.trim(), updates);
     } catch (e) {
       console.error("[iwp assist] " + e.message);
       iwp.save(rec);
       res.status(500).json({ error: e.message });
     }
+  });
+
+  // The blank official form, for comparison with the export.
+  app.get("/api/iwp-form/blank", (req, res) => {
+    res.setHeader("Content-Disposition", 'inline; filename="form-ssa-1370.pdf"');
+    res.sendFile(iwp.FORM_PATH, { dotfiles: "allow" });
   });
 
   // --- Export: the official SSA-1370, filled. Only when EVERYTHING is filled,

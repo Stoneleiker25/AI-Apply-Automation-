@@ -29,6 +29,11 @@
   .sub{margin:2px 0 0 24px}
   .ai{box-shadow:0 0 0 2px #8f6cf0 !important;border-radius:8px}
   .upd{box-shadow:0 0 0 2px #5fd38d !important;border-radius:8px}
+  .asking{box-shadow:0 0 0 2px #f0c24f !important;border-radius:8px}
+  .card h3{font-size:15px;color:#fff;margin:2px 0 6px}
+  table.jobs{table-layout:fixed;min-width:760px}
+  .missing .why{color:#e0b85a;font-size:12px}
+  .choices{display:flex;gap:6px;flex-wrap:wrap;align-self:flex-start}
   .miss{border-left:3px solid #ff6b6b;padding-left:8px}
   .btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
   .btn:hover{filter:brightness(1.2)}
@@ -140,6 +145,7 @@
             <button class="btn" onclick="saveNow(true)">&#128190; Save draft</button>
             <button class="btn primary" id="exportBtn" onclick="exportPdf()">&#11015; Export SSA-1370 PDF</button>
             <div class="muted" id="exportHint"></div>
+            <div class="muted">Exports the official <b>Form SSA-1370 (03-2017)</b> from ssa.gov - all 9 pages, every box filled in its place. <a href="/api/iwp-form/blank" target="_blank" style="color:#4f8fff">View the blank form</a></div>
             <button class="btn" id="sentBtn" onclick="markSent()">&#9993; I emailed the PDF to the admin</button>
             <button class="btn green hidden" id="approveBtn" onclick="approve()">&#10003; Approve this IWP (admin / CEO)</button>
             <button class="btn green" id="transferBtn" onclick="transfer()">&#10140; Send IWP + resume to Apply</button>
@@ -247,7 +253,7 @@ function renderForm() {
   const host = $('form'); host.innerHTML = '';
   for (const s of SCHEMA.sections) {
     const card = document.createElement('div'); card.className = 'card';
-    card.innerHTML = '<h2>' + esc(s.title) + '</h2>' + (s.note ? '<p class="note">' + esc(s.note) + '</p>' : '');
+    card.innerHTML = '<h2>' + esc(s.title) + '</h2>' + (s.sub ? '<h3>' + esc(s.sub) + '</h3>' : '') + (s.note ? '<p class="note">' + esc(s.note) + '</p>' : '');
     const grid = document.createElement('div'); grid.className = 'grid';
     for (const f of s.fields) grid.appendChild(field(f));
     card.appendChild(grid);
@@ -257,17 +263,26 @@ function renderForm() {
       b.onclick = async () => { const r = await api('/api/iwp-en-defaults', json({ values: collect() })); say(r.ok ? 'EN details saved as the default for new IWPs.' : r.error, r.ok ? 'info' : 'err'); };
       card.appendChild(b);
     }
-    if (s.history) card.appendChild(historyTable());
+    if (s.history) {
+      const b = document.createElement('button'); b.className = 'btn small'; b.style.marginTop = '10px';
+      b.textContent = 'Tick these boxes from the job chart below';
+      b.title = 'Works out Currently working / No earnings / 3 of 6 / 6 of 12 / 12 of 18 months from the start and end dates. "Month prior to the month Ticket assigned" is left to you.';
+      b.onclick = tickEarnings;
+      card.appendChild(b);
+      card.appendChild(historyTable());
+    }
     host.appendChild(card);
   }
 }
 function historyTable() {
   const box = document.createElement('div'); box.style.marginTop = '14px';
-  let h = '<label class="l">Work and earnings in the last 18 months (most recent first)</label><div style="overflow-x:auto"><table><tr><th>#</th>' +
+  const W = { employer: '22%', title: '24%', start: '15%', end: '15%', wage: '9%', hours: '9%' };
+  let h = '<label class="l">2. List all work and earnings during the last 18 months (most recent employer first)</label><div style="overflow-x:auto"><table class="jobs"><colgroup><col style="width:4%">' +
+    SCHEMA.historyCols.map(c => '<col style="width:' + W[c.col] + '">').join('') + '</colgroup><tr><th>#</th>' +
     SCHEMA.historyCols.map(c => '<th>' + esc(c.label) + '</th>').join('') + '</tr>';
   for (let n = 1; n <= SCHEMA.maxJobs; n++) {
     h += '<tr data-row="' + n + '"><td class="muted">' + n + '</td>' + SCHEMA.historyCols.map(c =>
-      '<td data-wrap="h' + n + '_' + c.col + '"><input type="text" data-id="h' + n + '_' + c.col + '" autocomplete="off"' + (c.col === 'wage' || c.col === 'hours' ? ' style="max-width:90px"' : '') + '></td>').join('') + '</tr>';
+      '<td data-wrap="h' + n + '_' + c.col + '"><input type="text" data-id="h' + n + '_' + c.col + '" autocomplete="off" placeholder="' + ({ start: 'MM/DD/YYYY', end: 'MM/DD/YYYY or Present', wage: '$ / hour', hours: 'hrs / week' }[c.col] || '') + '"></td>').join('') + '</tr>';
   }
   box.innerHTML = h + '</table></div><button class="btn small" style="margin-top:8px" onclick="showMoreRows()">+ Add another job</button>';
   return box;
@@ -345,7 +360,7 @@ async function saveNow(announce) {
 function localMissing() {
   // Server list (from the last save) + the SSN box state, which only the browser knows.
   const list = (REC.missing || []).filter(m => m.id !== 'ssn');
-  if (!ssnOK()) list.unshift({ id: 'ssn', label: 'Social Security Number (typed by the person - never by AI)', section: 'Part 1 - Ticketholder (client)' });
+  if (!ssnOK()) list.unshift({ id: 'ssn', label: 'SSN', ref: 'Part One, item 2', problem: 'must be typed by the person - never by AI' });
   return list;
 }
 function refreshLocal() { if (REC) renderMissing(localMissing()); }
@@ -354,10 +369,10 @@ function renderMissing(list) {
   document.querySelectorAll('.miss').forEach(e => e.classList.remove('miss'));
   if (!list.length) { box.innerHTML = '<span class="ok">&#10003; Everything is filled in.</span> <span class="muted">Export the PDF.</span>'; }
   else {
-    box.innerHTML = '<div class="muted" style="color:#ffb4b4;cursor:default">' + list.length + ' item(s) still missing - the IWP cannot be completed until all are filled.</div>';
+    box.innerHTML = '<div class="muted" style="color:#ffb4b4;cursor:default">' + list.length + ' item(s) still missing or not in the form\'s format - the IWP cannot be completed until all are fixed. Click one to go to it.</div>';
     for (const m of list) {
       const d = document.createElement('div');
-      d.innerHTML = esc(m.label) + '<br><span class="sec">' + esc(m.section || '') + '</span>';
+      d.innerHTML = esc(m.label) + (m.problem && m.problem !== 'missing' ? '<br><span class="why">' + esc(m.problem) + '</span>' : '') + '<br><span class="sec">' + esc(m.ref || '') + '</span>';
       d.onclick = () => goTo(m.id);
       box.appendChild(d);
       const w = document.querySelector('[data-wrap="' + m.id + '"]'); if (w) w.classList.add('miss');
@@ -423,28 +438,60 @@ async function aiFill() {
 }
 function renderChat() {
   const box = $('chat'); box.innerHTML = '';
-  if (!SCHEMA.aiAvailable) { box.innerHTML = '<div class="msg w">Claude is not set up on this server (ANTHROPIC_API_KEY), so the assistant is off. Fill the form by hand - the "Still missing" list shows what is left.</div>'; $('chatBtn').disabled = $('askBtn').disabled = $('chatIn').disabled = true; return; }
   for (const m of (REC.chat || [])) addMsg(m.role === 'assistant' ? 'a' : 'u', m.text);
-  if (!(REC.chat || []).length) addMsg('a', 'Hi! Upload the resume and I will fill in what it says, then ask you for anything missing (address, wages, goals...). Press "Ask me the next questions" any time.');
+  if (!(REC.chat || []).length) addMsg('a', 'Hi! I go through the SSA-1370 in order and ask for exactly what is still missing or not in the form\'s format. Upload the resume first so Claude can fill in what it says, then press "Ask me the next questions".');
+  if (!SCHEMA.aiAvailable) { addMsg('w', 'Claude is not set up on this server, so typed answers cannot be read - fill the boxes highlighted in yellow, then press "Ask me the next questions".'); $('chatBtn').disabled = $('chatIn').disabled = true; }
 }
-function addMsg(kind, text) { const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; $('chat').appendChild(d); $('chat').scrollTop = 1e9; }
-async function sendChat(askOnly) {
+function addMsg(kind, text) { const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; $('chat').appendChild(d); $('chat').scrollTop = 1e9; return d; }
+// Outline the boxes the assistant is asking about; Yes/No and option buttons.
+function showAsk(ask) {
+  document.querySelectorAll('.asking').forEach(e => e.classList.remove('asking'));
+  document.querySelectorAll('#chat .choices').forEach(e => e.remove());
+  if (!ask || !ask.ids) return;
+  for (const id of ask.ids) {
+    const w = document.querySelector('[data-wrap="' + id + '"]');
+    if (w) { w.classList.add('asking'); const tr = w.closest('tr'); if (tr) tr.classList.remove('hidden'); w.classList.remove('hidden'); }
+  }
+  if (ask.options && ask.ids.length === 1) {
+    const row = document.createElement('div'); row.className = 'choices';
+    for (const [v, label] of ask.options) {
+      const b = document.createElement('button'); b.className = 'btn small purple'; b.textContent = label;
+      b.onclick = () => sendChat(false, { id: ask.ids[0], value: v });
+      row.appendChild(b);
+    }
+    $('chat').appendChild(row); $('chat').scrollTop = 1e9;
+  }
+}
+async function tickEarnings() {
+  const r = await api('/api/iwp/' + REC.id + '/earnings', json({ values: collect(), ssnGiven: ssnOK() }));
+  if (!r.ok) { say(r.error, 'err'); return; }
+  REC = r.data;
+  setValues(REC.values, r.data.changed || [], 'upd');
+  refresh(REC);
+  say((r.data.changed || []).length ? 'Section 2 boxes updated from the job chart (outlined in green). Tick "Earnings in the month prior to the month Ticket assigned" yourself if it applies.' : 'The boxes already match the job chart.', 'info');
+}
+async function sendChat(askOnly, choice) {
   if (!REC || busy) return;
-  const inp = $('chatIn'); const text = askOnly ? '' : inp.value.trim();
-  if (!askOnly && !text) return;
+  const inp = $('chatIn'); const text = askOnly || choice ? '' : inp.value.trim();
+  if (!askOnly && !choice && !text) return;
   if (SSN_RE.test(text)) { inp.value = ''; addMsg('w', 'That looks like a Social Security Number. For privacy it is never sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.'); return; }
   if (text) addMsg('u', text);
+  if (choice) document.querySelectorAll('#chat .choices').forEach(e => e.remove());
   inp.value = '';
   busy = true; $('chatBtn').disabled = true;
   const thinking = document.createElement('div'); thinking.className = 'msg a'; thinking.textContent = '...'; $('chat').appendChild(thinking);
-  const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, values: collect(), ssnGiven: ssnOK() }));
+  await saveNow();
+  const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, choice: choice || null, values: collect(), ssnGiven: ssnOK() }));
   thinking.remove(); busy = false; $('chatBtn').disabled = false;
   if (!r.ok) { addMsg('w', r.error); return; }
   REC = r.data;
   const upd = Object.keys(r.data.updates || {});
   if (upd.length) setValues(r.data.updates, upd, 'upd');
+  else if (choice) setValues(REC.values, []);
   refresh(REC);
+  if (choice) { const last = (REC.chat || []).filter(m => m.role === 'user').pop(); if (last) addMsg('u', last.text); }
   addMsg(r.data.blocked ? 'w' : 'a', r.data.reply || '');
+  if (!r.data.blocked) showAsk(r.data.ask);
   inp.focus();
 }
 

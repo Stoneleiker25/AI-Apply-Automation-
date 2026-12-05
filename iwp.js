@@ -1,12 +1,17 @@
-// Individual Work Plan (IWP) - Form SSA-1370, Ticket to Work.
+// Individual Work Plan (IWP) - Form SSA-1370 (03-2017), Ticket to Work.
 //
 // The IWP comes BEFORE any job applications: the EN meets the Ticketholder,
 // fills this plan in, exports the official SSA-1370 PDF and emails it to the
 // admin. Once the admin approves it, the plan and the resume are handed to
 // Apply (the Saved Clients store) and the RPA run can start.
 //
-// - Claude reads the resume and drafts what the resume supports.
-// - Claude then asks for what is still missing (address, wages, goals...).
+// - Every field mirrors the form: its Part / Section / item number and the
+//   form's own wording, and maps to its box on the official PDF (all 140).
+// - "Missing" is decided HERE, in form order, by the form's rules: required
+//   items, "If yes, explain", and formats the form asks for (MM/DD/YYYY,
+//   hourly wage, weekly hours, telephone...). Claude never decides it.
+// - Claude drafts from the resume and reads the staff member's answers. The
+//   assistant's questions are the exact missing items, asked in form order.
 // - The SSN is NEVER stored, never sent to Claude, and never filled by AI:
 //   the person types it into the SSN box, and it goes only into the PDF
 //   they download. The plan cannot be completed without it.
@@ -34,27 +39,33 @@ export const aiAvailable = () => !!getClient();
 export function _setClientForTest(c) { client = c; }
 
 // ---------------------------------------------------------------------------
-// The form. One flat list of fields; each knows its SSA-1370 PDF field(s).
+// The form, in the form's own order and words.
 //   type: text | email | tel | date | textarea | radio | yesno | check | ssn
+//   ref:  where it is on SSA-1370
 //   pdf:  PDF text field name, or for radio/yesno { option: checkboxName }
 //   req:  needed before the plan can be completed
-//   why:  id of the explanation field that becomes required (yesno: when the
+//   why:  id of the explanation that becomes required (yesno: when the
 //         answer equals whyOn; check: when ticked)
+//   ask:  the assistant's plain-language question
+//   grp:  items asked together in one question
 //   ai:   Claude may draft this from the resume
 //   en:   Employment Network detail, remembered as the team default
+//   fmt:  format rule (see FORMATS)
 // ---------------------------------------------------------------------------
+const P1 = "Part One", S1 = "Part Two, Section 1", S2 = "Part Two, Section 2", S3 = "Part Two, Section 3", S4 = "Part Two, Section 4", P3 = "Part Three";
 const yes = (y, n) => ({ yes: y, no: n });
+
 const SERVICES_SHORT = [
-  ["svc_benefits", "Career planning: Benefits counseling", "supports_career1-1"],
-  ["svc_goals", "Career planning: Goal setting", "supports_career2-1"],
-  ["svc_coaching", "Career planning: Job coaching", "supports_career3-1"],
-  ["svc_development", "Career planning: Job development", "supports_career4-1"],
-  ["svc_training", "Career planning: Training (specify)", "supports_career5-1"],
-  ["svc_career_other", "Career planning: Other (specify)", "supports_career6-1"],
-  ["svc_search", "Job placement assistance: Job search", "supports_placement1-1"],
-  ["svc_accommodation", "Job placement assistance: Job accommodation", "supports_placement2-1"],
-  ["svc_placement", "Job placement assistance: Job placement", "supports_placement3-1"],
-  ["svc_placement_other", "Job placement assistance: Other (specify)", "supports_placement4-1"],
+  ["svc_benefits", "Career Planning: Benefits counseling", "supports_career1-1"],
+  ["svc_goals", "Career Planning: Goal setting", "supports_career2-1"],
+  ["svc_coaching", "Career Planning: Job coaching", "supports_career3-1"],
+  ["svc_development", "Career Planning: Job development", "supports_career4-1"],
+  ["svc_training", "Career Planning: Training (specify)", "supports_career5-1"],
+  ["svc_career_other", "Career Planning: Other (specify)", "supports_career6-1"],
+  ["svc_search", "Job Placement Assistance: Job search", "supports_placement1-1"],
+  ["svc_accommodation", "Job Placement Assistance: Job accommodation", "supports_placement2-1"],
+  ["svc_placement", "Job Placement Assistance: Job placement", "supports_placement3-1"],
+  ["svc_placement_other", "Job Placement Assistance: Other (specify)", "supports_placement4-1"],
 ];
 const SERVICES_LONG = [
   ["lt_followup", "Regular follow-up with Ticketholder (mandatory)", "supports_long1-1"],
@@ -62,140 +73,149 @@ const SERVICES_LONG = [
   ["lt_advancement", "Career advancement counseling", "supports_long3-1"],
   ["lt_other", "Other (specify)", "supports_long4-1"],
 ];
-const svc = ([id, label, pdf], extra = {}) => [
-  { id, label, type: "check", pdf, why: id + "_why", ...extra },
-  { id: id + "_why", label: "Explain: " + label, type: "textarea", pdf: pdf + "-1", sub: true },
+const svc = ([id, label, pdf], ref, group, extra = {}) => [
+  { id, label, type: "check", pdf, why: id + "_why", ref, group, ...extra },
+  { id: id + "_why", label: "Explain how \"" + label.replace(/^.*: /, "") + "\" helps the " + (group === "lt" ? "long" : "short") + "-term goal", type: "textarea", pdf: pdf + "-1", sub: true, ref,
+    ask: "How will \"" + label.replace(/^.*: /, "") + "\" help the Ticketholder's " + (group === "lt" ? "long" : "short") + "-term goal? (for the staff member)", grp: id },
 ];
 
 export const MAX_JOBS = 9;
 const HISTORY_COLS = [
   ["employer", "Employer", "history_employer"],
-  ["title", "Job title", "history_title"],
-  ["start", "Start date (MM/DD/YYYY)", "history_start"],
-  ["end", "End date (MM/DD/YYYY or Present)", "history_date"],
-  ["wage", "Hourly wage ($)", "history_wage"],
-  ["hours", "Weekly hours", "history_hours"],
+  ["title", "Job Title", "history_title"],
+  ["start", "Start Date (MM/DD/YYYY)", "history_start"],
+  ["end", "End Date (MM/DD/YYYY or Present)", "history_date"],
+  ["wage", "Hourly Wage ($)", "history_wage"],
+  ["hours", "Weekly Hours", "history_hours"],
 ];
 export const historyId = (n, col) => "h" + n + "_" + col;
 
 export const SECTIONS = [
   {
-    title: "Part 1 - Employment Network (EN)",
-    note: "Your organization's details. Saved once as the team default.",
+    title: "Part One: Employment Network and Ticketholder Contact Information",
+    sub: "1. Employment Network",
+    note: "Your organization's details (the EN). Saved once as the team default.",
     fields: [
-      { id: "en_name", label: "Employment Network name", type: "text", pdf: "en_name", req: true, en: true },
-      { id: "en_duns", label: "DUNS / UEI", type: "text", pdf: "employment_duns", en: true },
-      { id: "en_address", label: "EN address", type: "text", pdf: "employment_address", req: true, en: true },
-      { id: "en_phone", label: "EN telephone", type: "tel", pdf: "employment_phone", req: true, en: true },
-      { id: "en_email", label: "EN email", type: "email", pdf: "employment_email", en: true },
-      { id: "en_model", label: "Business model (select one)", type: "radio", req: true, en: true,
+      { id: "en_name", ref: P1 + ", item 1", label: "1. Employment Network Name", type: "text", pdf: "en_name", req: true, en: true, grp: "en", ask: "the Employment Network (EN) name" },
+      { id: "en_duns", ref: P1 + ", item 1", label: "DUNS", type: "text", pdf: "employment_duns", en: true },
+      { id: "en_address", ref: P1 + ", item 1", label: "Address (EN)", type: "text", pdf: "employment_address", req: true, en: true, grp: "en", ask: "the EN's address" },
+      { id: "en_phone", ref: P1 + ", item 1", label: "Telephone (EN, including area code)", type: "tel", pdf: "employment_phone", req: true, en: true, fmt: "phone", grp: "en", ask: "the EN's telephone number" },
+      { id: "en_email", ref: P1 + ", item 1", label: "Email (EN)", type: "email", pdf: "employment_email", en: true, fmt: "email" },
+      { id: "en_model", ref: P1 + ", item 1", label: "Business Model (Select one Ticketholder service model)", type: "radio", req: true, en: true, grp: "en", ask: "the EN's business model",
         options: [["traditional", "Traditional Services"], ["consumer", "Consumer Directed Services"], ["employer", "Employer or Employer Agent"], ["administrative", "Administrative"]],
         pdf: { traditional: "employment_model-1", consumer: "employment_model-2", employer: "employment_model-3", administrative: "employment_model-4" } },
     ],
   },
   {
-    title: "Part 1 - Ticketholder (client)",
+    title: "Part One: Employment Network and Ticketholder Contact Information",
+    sub: "2. Ticketholder",
     fields: [
-      { id: "th_name", label: "Ticketholder's full name", type: "text", pdf: "ticketholder_name", req: true, ai: true },
-      { id: "ssn", label: "Social Security Number", type: "ssn", pdf: "ticketholder_ssn", req: true },
-      { id: "th_street", label: "Street address", type: "text", req: true, ai: true },
-      { id: "th_city", label: "City", type: "text", req: true, ai: true },
-      { id: "th_state", label: "State (2 letters)", type: "text", req: true, ai: true },
-      { id: "th_zip", label: "ZIP code", type: "text", req: true, ai: true },
-      { id: "th_phone", label: "Telephone", type: "tel", pdf: "ticketholder_phone", req: true, ai: true },
-      { id: "th_email", label: "Email", type: "email", pdf: "ticketholder_email", ai: true },
-      { id: "target_roles", label: "Jobs to apply for (comma separated - used by Apply)", type: "text", req: true, ai: true, app: true },
+      { id: "th_name", ref: P1 + ", item 2", label: "2. Ticketholder's Name", type: "text", pdf: "ticketholder_name", req: true, ai: true, grp: "th", ask: "the Ticketholder's full name" },
+      { id: "ssn", ref: P1 + ", item 2", label: "SSN", type: "ssn", pdf: "ticketholder_ssn", req: true },
+      { id: "th_street", ref: P1 + ", item 2", label: "Address - street", type: "text", req: true, ai: true, grp: "th_addr", ask: "street address" },
+      { id: "th_city", ref: P1 + ", item 2", label: "Address - city", type: "text", req: true, ai: true, grp: "th_addr", ask: "city" },
+      { id: "th_state", ref: P1 + ", item 2", label: "Address - state (2 letters)", type: "text", req: true, ai: true, fmt: "state", grp: "th_addr", ask: "state" },
+      { id: "th_zip", ref: P1 + ", item 2", label: "Address - ZIP code", type: "text", req: true, ai: true, fmt: "zip", grp: "th_addr", ask: "ZIP code" },
+      { id: "th_phone", ref: P1 + ", item 2", label: "Telephone (including area code)", type: "tel", pdf: "ticketholder_phone", req: true, ai: true, fmt: "phone", grp: "th", ask: "the Ticketholder's telephone number" },
+      { id: "th_email", ref: P1 + ", item 2", label: "Email", type: "email", pdf: "ticketholder_email", ai: true, fmt: "email" },
+      { id: "target_roles", ref: "Used by Apply (not on the form)", label: "Jobs to apply for (comma separated - used by Apply, not printed on the form)", type: "text", req: true, ai: true, app: true, grp: "target", ask: "which jobs to apply for (1-3 job titles)" },
     ],
   },
   {
-    title: "Part 1 - Alternate contact (optional)",
+    title: "Part One: Employment Network and Ticketholder Contact Information",
+    sub: "3. Ticketholder's Alternate Contact (optional)",
     fields: [
-      { id: "alt_name", label: "Alternate contact name", type: "text", pdf: "ticketholder_alternate_name" },
-      { id: "alt_relation", label: "Relationship to Ticketholder", type: "text", pdf: "ticketholder_alternate_relation" },
-      { id: "alt_address", label: "Address", type: "text", pdf: "ticketholder_alternate_address" },
-      { id: "alt_phone", label: "Telephone", type: "tel", pdf: "ticketholder_alternate_phone" },
-      { id: "alt_email", label: "Email", type: "email", pdf: "ticketholder_alternate_email" },
+      { id: "alt_name", ref: P1 + ", item 3", label: "3. Ticketholder's Alternate Contact Name", type: "text", pdf: "ticketholder_alternate_name" },
+      { id: "alt_relation", ref: P1 + ", item 3", label: "Relationship to Ticketholder", type: "text", pdf: "ticketholder_alternate_relation" },
+      { id: "alt_address", ref: P1 + ", item 3", label: "Address", type: "text", pdf: "ticketholder_alternate_address" },
+      { id: "alt_phone", ref: P1 + ", item 3", label: "Telephone (including area code)", type: "tel", pdf: "ticketholder_alternate_phone", fmt: "phone" },
+      { id: "alt_email", ref: P1 + ", item 3", label: "Email", type: "email", pdf: "ticketholder_alternate_email", fmt: "email" },
     ],
   },
   {
-    title: "Part 2, Section 1 - Discussion arrangement",
+    title: "Part Two: Documentation of EN-Ticketholder Discussion",
+    sub: "Section 1: Discussion Arrangement",
     fields: [
-      { id: "disc_date", label: "Date of discussion", type: "date", pdf: "discussion_date", req: true },
-      { id: "disc_modality", label: "Discussion modality", type: "radio", req: true,
-        options: [["face", "Face to face"], ["phone", "Telephone"], ["other", "Other"]],
+      { id: "disc_date", ref: S1 + ", item 1", label: "1. Date of Discussion", type: "date", pdf: "discussion_date", req: true, grp: "disc", ask: "the date of this discussion" },
+      { id: "disc_modality", ref: S1 + ", item 2", label: "2. Discussion Modality", type: "radio", req: true, grp: "disc", ask: "how the discussion happened",
+        options: [["face", "Face to Face"], ["phone", "Telephone"], ["other", "Other (Explain)"]],
         pdf: { face: "discussion_modality-1", phone: "discussion_modality-2", other: "discussion_modality-3" },
         why: "disc_other", whyOn: "other" },
-      { id: "disc_other", label: "Other modality - explain", type: "text", pdf: "discussion_modality-3-1", sub: true },
-      { id: "disc_location", label: "Location", type: "text", pdf: "discussion_location", req: true },
-      { id: "disc_duration", label: "Duration (e.g. 1 hour)", type: "text", pdf: "discussion_duration", req: true },
-      { id: "disc_interviewer", label: "Name and position of EN interviewer", type: "text", pdf: "discussion_interviewer", req: true },
+      { id: "disc_other", ref: S1 + ", item 2", label: "Other - explain", type: "text", pdf: "discussion_modality-3-1", sub: true, grp: "disc", ask: "how the discussion happened (Other)" },
+      { id: "disc_location", ref: S1 + ", item 3", label: "3. Location", type: "text", pdf: "discussion_location", req: true, grp: "disc2", ask: "where the discussion took place" },
+      { id: "disc_duration", ref: S1 + ", item 4", label: "4. Duration", type: "text", pdf: "discussion_duration", req: true, grp: "disc2", ask: "how long the discussion lasted" },
+      { id: "disc_interviewer", ref: S1 + ", item 5", label: "5. Name and Position of EN Interviewer", type: "text", pdf: "discussion_interviewer", req: true, grp: "disc2", ask: "the EN interviewer's name and position" },
     ],
   },
   {
-    title: "Part 2, Section 2 - Recent work history",
-    note: "Tick everything that applies (at least one). Then list all work in the last 18 months, most recent first.",
+    title: "Part Two: Documentation of EN-Ticketholder Discussion",
+    sub: "Section 2: Ticketholder's Recent Work History",
+    note: "1. Check all that apply. 2. List all work and earnings during the last 18 months (most recent employer first). Dates MM/DD/YYYY.",
     fields: [
-      { id: "wh_current", label: "Currently working", type: "check", pdf: "history_earnings1", group: "wh", ai: true },
-      { id: "wh_none", label: "No earnings in the past 18 months", type: "check", pdf: "history_earnings2", group: "wh" },
-      { id: "wh_prior_month", label: "Earnings in the month prior to the month Ticket assigned", type: "check", pdf: "history_earnings3", group: "wh" },
-      { id: "wh_3of6", label: "Earnings in 3 of the past 6 months", type: "check", pdf: "history_earnings4", group: "wh" },
-      { id: "wh_6of12", label: "Earnings in 6 of the past 12 months", type: "check", pdf: "history_earnings5", group: "wh" },
-      { id: "wh_12of18", label: "Earnings in 12 of the past 18 months", type: "check", pdf: "history_earnings6", group: "wh" },
+      { id: "wh_current", ref: S2 + ", item 1", label: "Currently working", type: "check", pdf: "history_earnings1", group: "wh", ai: true },
+      { id: "wh_none", ref: S2 + ", item 1", label: "No earnings in the past 18 months", type: "check", pdf: "history_earnings2", group: "wh" },
+      { id: "wh_prior_month", ref: S2 + ", item 1", label: "Earnings in the month prior to the month Ticket assigned", type: "check", pdf: "history_earnings3", group: "wh" },
+      { id: "wh_3of6", ref: S2 + ", item 1", label: "Earnings in 3 of the past 6 months", type: "check", pdf: "history_earnings4", group: "wh" },
+      { id: "wh_6of12", ref: S2 + ", item 1", label: "Earnings in 6 of the past 12 months", type: "check", pdf: "history_earnings5", group: "wh" },
+      { id: "wh_12of18", ref: S2 + ", item 1", label: "Earnings in 12 of the past 18 months", type: "check", pdf: "history_earnings6", group: "wh" },
     ],
     history: true,
   },
   {
-    title: "Part 2, Section 3 - Employment goals",
+    title: "Part Two: Documentation of EN-Ticketholder Discussion",
+    sub: "Section 3: Ticketholder's Employment Goals",
     fields: [
-      { id: "goal_short", label: "Short-term goal (next 3-18 months)", type: "textarea", pdf: "goals_short", req: true, ai: true },
-      { id: "goal_long", label: "Long-term goal", type: "textarea", pdf: "goals_long", req: true, ai: true },
-      { id: "exp_short", label: "Has previous employment given experience toward the SHORT-term goal?", type: "yesno", req: true, ai: true,
-        pdf: yes("goals_achieve1-1", "goals_achieve1-2"), why: "exp_short_why", whyOn: "yes" },
-      { id: "exp_short_why", label: "If yes, explain (short-term)", type: "textarea", pdf: "goals_achieve1-1-1", sub: true, ai: true },
-      { id: "exp_long", label: "Has previous employment given experience toward the LONG-term goal?", type: "yesno", req: true, ai: true,
-        pdf: yes("goals_achieve2-1", "goals_achieve2-2"), why: "exp_long_why", whyOn: "yes" },
-      { id: "exp_long_why", label: "If yes, explain (long-term)", type: "textarea", pdf: "goals_achieve2-1-1", sub: true, ai: true },
-      { id: "sup_short", label: "Does the Ticketholder need additional supports/services for the SHORT-term goal?", type: "yesno", req: true,
-        pdf: yes("goals_support1-1", "goals_support1-2"), why: "sup_short_why", whyOn: "yes" },
-      { id: "sup_short_why", label: "If yes, explain (short-term supports)", type: "textarea", pdf: "goals_support1-1-1", sub: true },
-      { id: "sup_long", label: "Does the Ticketholder need additional supports/services for the LONG-term goal?", type: "yesno", req: true,
-        pdf: yes("goals_support2-1", "goals_support2-2"), why: "sup_long_why", whyOn: "yes" },
-      { id: "sup_long_why", label: "If yes, explain (long-term supports)", type: "textarea", pdf: "goals_support2-1-1", sub: true },
+      { id: "goal_short", ref: S3 + ", item 1", label: "1. Describe short-term goal (next 3-18 months)", type: "textarea", pdf: "goals_short", req: true, ai: true, grp: "goals", ask: "the short-term goal (next 3-18 months)" },
+      { id: "goal_long", ref: S3 + ", item 2", label: "2. Describe long-term goal", type: "textarea", pdf: "goals_long", req: true, ai: true, grp: "goals", ask: "the long-term goal" },
+      { id: "exp_short", ref: S3 + ", item 3", label: "3. Has the Ticketholder's previous employment provided any experience relative to the achievement of the Short-term goal above?", type: "yesno", req: true, ai: true,
+        pdf: yes("goals_achieve1-1", "goals_achieve1-2"), why: "exp_short_why", whyOn: "yes", grp: "exp_short", ask: "Has previous employment given experience toward the SHORT-term goal? (Yes/No)" },
+      { id: "exp_short_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (short-term goal)", type: "textarea", pdf: "goals_achieve1-1-1", sub: true, ai: true, grp: "exp_short", ask: "what experience helps the short-term goal" },
+      { id: "exp_long", ref: S3 + ", item 3", label: "...relative to the achievement of the Long-term goal above?", type: "yesno", req: true, ai: true,
+        pdf: yes("goals_achieve2-1", "goals_achieve2-2"), why: "exp_long_why", whyOn: "yes", grp: "exp_long", ask: "Has previous employment given experience toward the LONG-term goal? (Yes/No)" },
+      { id: "exp_long_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (long-term goal)", type: "textarea", pdf: "goals_achieve2-1-1", sub: true, ai: true, grp: "exp_long", ask: "what experience helps the long-term goal" },
+      { id: "sup_short", ref: S3 + ", item 4", label: "4. Does the Ticketholder require additional supports and services to achieve the Short-term goal above?", type: "yesno", req: true,
+        pdf: yes("goals_support1-1", "goals_support1-2"), why: "sup_short_why", whyOn: "yes", grp: "sup_short", ask: "Does the Ticketholder need additional supports and services for the SHORT-term goal? (Yes/No)" },
+      { id: "sup_short_why", ref: S3 + ", item 4", label: "If \"Yes\" please explain (short-term supports)", type: "textarea", pdf: "goals_support1-1-1", sub: true, grp: "sup_short", ask: "which supports are needed for the short-term goal" },
+      { id: "sup_long", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above?", type: "yesno", req: true,
+        pdf: yes("goals_support2-1", "goals_support2-2"), why: "sup_long_why", whyOn: "yes", grp: "sup_long", ask: "Does the Ticketholder need additional supports and services for the LONG-term goal? (Yes/No)" },
+      { id: "sup_long_why", ref: S3 + ", item 4", label: "If \"Yes\" please explain (long-term supports)", type: "textarea", pdf: "goals_support2-1-1", sub: true, grp: "sup_long", ask: "which supports are needed for the long-term goal" },
     ],
   },
   {
-    title: "Part 2, Section 4 - EN supports and services",
-    note: "Short-term (initial job acquisition): tick all that apply and explain how each helps the short-term goal.",
+    title: "Part Two: Documentation of EN-Ticketholder Discussion",
+    sub: "Section 4: EN Supports and Services",
+    note: "1. Short-term (Initial Job Acquisition) and 2. Long-term (Ongoing Employment Support): check all blocks that apply and explain how each service contributes to the goal.",
     fields: [
-      ...SERVICES_SHORT.flatMap(s => svc(s)),
-      ...SERVICES_LONG.flatMap(s => svc(s, s[0] === "lt_followup" ? { mandatory: true } : {})),
-      { id: "direct", label: "Will the EN directly provide the supports and services above?", type: "yesno", req: true,
-        pdf: yes("supports_direct1-1", "supports_direct1-2"), why: "providers", whyOn: "no" },
-      { id: "providers", label: "If no: provider(s) you will refer the Ticketholder to, and their services", type: "textarea", pdf: "supports_direct1-2-1", sub: true },
-      { id: "coord", label: "Will the EN coordinate or arrange medical and/or related health services?", type: "yesno", req: true,
-        pdf: yes("supports_coordinate1-1", "supports_coordinate1-2"), why: "coord_why", whyOn: "yes" },
-      { id: "coord_why", label: "If yes, explain", type: "textarea", pdf: "supports_coordinate1-1-1", sub: true },
+      ...SERVICES_SHORT.flatMap(s => svc(s, S4 + ", item 1", "svc")),
+      ...SERVICES_LONG.flatMap(s => svc(s, S4 + ", item 2", "lt", s[0] === "lt_followup" ? { mandatory: true } : {})),
+      { id: "direct", ref: S4 + ", item 3", label: "3. Will the EN directly provide the supports and services above?", type: "yesno", req: true,
+        pdf: yes("supports_direct1-1", "supports_direct1-2"), why: "providers", whyOn: "no", grp: "direct", ask: "Will the EN directly provide the supports and services above? (Yes/No - for the staff member)" },
+      { id: "providers", ref: S4 + ", item 4", label: "4. If known, list the names of the provider(s) to whom you will refer the Ticketholder, along with the services provided", type: "textarea", pdf: "supports_direct1-2-1", sub: true, grp: "direct", ask: "the provider(s) the Ticketholder will be referred to, and their services" },
+      { id: "coord", ref: S4 + ", item 5", label: "5. Will the EN coordinate or arrange for medical and/or related health services to the Ticketholder?", type: "yesno", req: true,
+        pdf: yes("supports_coordinate1-1", "supports_coordinate1-2"), why: "coord_why", whyOn: "yes", grp: "coord", ask: "Will the EN coordinate or arrange medical and/or related health services? (Yes/No - for the staff member)" },
+      { id: "coord_why", ref: S4 + ", item 5", label: "If \"Yes,\" please explain", type: "textarea", pdf: "supports_coordinate1-1-1", sub: true, grp: "coord", ask: "which medical/health services the EN will coordinate" },
     ],
   },
   {
-    title: "Part 3 - Terms and conditions",
-    note: "Terms 1-14 are printed on the form. Signatures are signed by hand on the printed/exported PDF.",
+    title: "Part Three: IWP Terms and Conditions",
+    note: "Terms 1-14 are printed on the form. The Ticketholder and the EN Representative sign by hand on the exported PDF.",
     fields: [
-      { id: "terms_other", label: "Any other terms and conditions for this IWP?", type: "yesno", req: true,
-        pdf: yes("terms_other-1", "terms_other-2"), why: "terms_text", whyOn: "yes" },
-      { id: "terms_text", label: "If yes, list the additional terms", type: "textarea", pdf: "terms_other-1-1", sub: true },
-      { id: "th_sign_date", label: "Date signed by Ticketholder (optional - can be written by hand)", type: "date", pdf: "ticketholder_date" },
-      { id: "rep_sign_date", label: "Date signed by EN representative (optional)", type: "date", pdf: "representative_date" },
+      { id: "terms_other", ref: P3 + ", item 15", label: "15. Are there any other terms and conditions relating to the implementation and administration of this IWP?", type: "yesno", req: true,
+        pdf: yes("terms_other-1", "terms_other-2"), why: "terms_text", whyOn: "yes", grp: "terms", ask: "Are there any other terms and conditions for this IWP? (Yes/No)" },
+      { id: "terms_text", ref: P3 + ", item 15", label: "If \"Yes,\" list additional terms and conditions", type: "textarea", pdf: "terms_other-1-1", sub: true, grp: "terms", ask: "the additional terms and conditions" },
+      { id: "th_sign_date", ref: P3 + ", signatures", label: "Date signed by Ticketholder (optional - can be written by hand)", type: "date", pdf: "ticketholder_date" },
+      { id: "rep_sign_date", ref: P3 + ", signatures", label: "Date signed by EN Representative (optional - can be written by hand)", type: "date", pdf: "representative_date" },
     ],
   },
 ];
 
 const ALL = SECTIONS.flatMap(s => s.fields);
 const BY_ID = new Map(ALL.map(f => [f.id, f]));
+const HIST_FMT = { start: "date", end: "enddate", wage: "money", hours: "hours" };
 const HISTORY_FIELDS = [];
 for (let n = 1; n <= MAX_JOBS; n++) {
   for (const [col, label, pdf] of HISTORY_COLS) {
-    HISTORY_FIELDS.push({ id: historyId(n, col), label: "Job " + n + " - " + label, type: "text", pdf: pdf + n, hist: n, col });
+    HISTORY_FIELDS.push({ id: historyId(n, col), ref: S2 + ", item 2", label: "Job " + n + " - " + label, type: "text", pdf: pdf + n, hist: n, col, fmt: HIST_FMT[col], grp: "job" + n });
   }
 }
 for (const f of HISTORY_FIELDS) BY_ID.set(f.id, f);
@@ -219,6 +239,48 @@ export function normalizeSSN(s) {
   return d.slice(0, 3) + "-" + d.slice(3, 5) + "-" + d.slice(5);
 }
 
+// ---------------------------------------------------------------------------
+// Formats the form asks for. tidy() fixes what can be fixed safely (it never
+// invents a missing part, e.g. a day); check() says what is still wrong.
+// ---------------------------------------------------------------------------
+const STATES = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI AS MP".split(" "));
+const MDY_RE = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/;
+const pad = n => String(n).padStart(2, "0");
+function validMDY(m, d, y) {
+  const dt = new Date(+y, +m - 1, +d);
+  return dt.getFullYear() === +y && dt.getMonth() === +m - 1 && dt.getDate() === +d;
+}
+const FORMATS = {
+  phone: {
+    tidy: v => { let d = v.replace(/\D/g, ""); if (d.length === 11 && d[0] === "1") d = d.slice(1); return d.length === 10 ? d.slice(0, 3) + "-" + d.slice(3, 6) + "-" + d.slice(6) : v; },
+    check: v => /^\d{3}-\d{3}-\d{4}$/.test(v) ? null : "needs a 10-digit phone number with area code",
+  },
+  email: { tidy: v => v, check: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? null : "is not a valid email address" },
+  state: { tidy: v => v.toUpperCase(), check: v => STATES.has(v) ? null : "needs the 2-letter state (e.g. TX)" },
+  zip: { tidy: v => v, check: v => /^\d{5}(-\d{4})?$/.test(v) ? null : "needs a 5-digit ZIP code" },
+  date: {
+    tidy: v => { const m = MDY_RE.exec(v); return m ? pad(m[1]) + "/" + pad(m[2]) + "/" + m[3] : v; },
+    check: v => { const m = MDY_RE.exec(v); if (m && validMDY(m[1], m[2], m[3])) return null; return /^\d{1,2}\/\d{4}$/.test(v) ? "needs the exact day - the form asks for MM/DD/YYYY" : "needs a date as MM/DD/YYYY"; },
+  },
+  enddate: {
+    tidy: v => /^(present|current|now|ongoing|today)$/i.test(v) ? "Present" : FORMATS.date.tidy(v),
+    check: v => v === "Present" ? null : FORMATS.date.check(v),
+  },
+  money: {
+    tidy: v => { const m = /^\$?\s*(\d+(?:\.\d{1,2})?)\s*(\/\s*(hr|hour)|per hour|an hour|hourly)?$/i.exec(v.replace(/,/g, "")); return m ? m[1] : v; },
+    check: v => /^\d+(\.\d{1,2})?$/.test(v) && +v > 0 && +v < 1000 ? null : "needs an hourly wage in dollars (e.g. 15.50)",
+  },
+  hours: {
+    tidy: v => { const m = /^(\d+(?:\.\d+)?)\s*(hrs?|hours?)?(\s*(per|a|\/)\s*(week|wk))?$/i.exec(v); return m ? m[1] : v; },
+    check: v => /^\d+(\.\d+)?$/.test(v) && +v > 0 && +v <= 168 ? null : "needs the number of hours per week (e.g. 40)",
+  },
+};
+export function formatProblem(id, v) {
+  const f = BY_ID.get(id);
+  if (!f || !f.fmt || v == null || String(v).trim() === "") return null;
+  return FORMATS[f.fmt].check(String(v).trim());
+}
+
 // Cleans values coming from the browser or from Claude. Unknown ids, the SSN,
 // and anything that looks like an SSN in free text are dropped.
 export function cleanValues(obj) {
@@ -233,9 +295,14 @@ export function cleanValues(obj) {
       v = v.toLowerCase();
       if (v && !opts.includes(v)) continue;
     } else if (f.type === "date") {
+      const m = MDY_RE.exec(v);
+      if (m && validMDY(m[1], m[2], m[3])) v = m[3] + "-" + pad(m[1]) + "-" + pad(m[2]);
       if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
-    } else if (looksLikeSSN(v) && !/^h\d_(start|end)$/.test(id) && !(id === "th_zip" && /^\d{5}-\d{4}$/.test(v))) {
-      continue;   // an SSN typed into the wrong box is not saved
+    } else {
+      if (f.fmt && v) v = FORMATS[f.fmt].tidy(v);
+      // An SSN typed into the wrong box is not saved (dates, ZIP+4 and
+      // phone numbers can look alike, so those are checked by format).
+      if (looksLikeSSN(v) && !["date", "enddate", "phone"].includes(f.fmt) && !(f.fmt === "zip" && /^\d{5}-\d{4}$/.test(v))) continue;
     }
     out[id] = v.slice(0, 3000);
   }
@@ -243,36 +310,125 @@ export function cleanValues(obj) {
 }
 
 // ---------------------------------------------------------------------------
-// What is still missing. ssnGiven: whether the SSN box is filled (browser).
+// Earnings boxes (Section 2, item 1) worked out from the job chart.
+// "Earnings in the month prior to the month Ticket assigned" needs the Ticket
+// assignment date, which is not on the form, so it is never ticked here.
+// Returns null when a date in the chart cannot be read.
+// ---------------------------------------------------------------------------
+function monthIndex(s) {
+  let m = MDY_RE.exec(s || "");
+  if (m) return +m[3] * 12 + (+m[1] - 1);
+  m = /^(\d{1,2})\/(\d{4})$/.exec(s || "");
+  return m ? +m[2] * 12 + (+m[1] - 1) : null;
+}
+export function deriveEarnings(v, refISO) {
+  const ref = /^\d{4}-\d{2}-\d{2}$/.test(refISO || "") ? refISO : (/^\d{4}-\d{2}-\d{2}$/.test(v.disc_date || "") ? v.disc_date : new Date().toISOString().slice(0, 10));
+  const now = +ref.slice(0, 4) * 12 + (+ref.slice(5, 7) - 1);
+  const worked = new Set();
+  let current = false, rows = 0;
+  for (let n = 1; n <= MAX_JOBS; n++) {
+    if (!v[historyId(n, "employer")]) continue;
+    rows++;
+    const s = monthIndex(v[historyId(n, "start")]);
+    const endRaw = v[historyId(n, "end")];
+    const e = endRaw === "Present" ? now : monthIndex(endRaw);
+    if (s == null || e == null) return null;
+    if (endRaw === "Present") current = true;
+    for (let k = Math.max(s, now - 18); k <= Math.min(e, now); k++) worked.add(k);
+  }
+  const past = k => { let c = 0; for (let i = 1; i <= k; i++) if (worked.has(now - i)) c++; return c; };
+  return {
+    wh_current: current ? "1" : "",
+    wh_none: rows === 0 || past(18) === 0 && !current ? "1" : "",
+    wh_3of6: past(6) >= 3 ? "1" : "",
+    wh_6of12: past(12) >= 6 ? "1" : "",
+    wh_12of18: past(18) >= 12 ? "1" : "",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// What is still missing, in form order. ssnGiven: whether the SSN box is
+// filled (only the browser knows). Each item: { id, label, ref, section, problem }
 // ---------------------------------------------------------------------------
 const filled = (v, id) => v[id] != null && String(v[id]).trim() !== "";
 export function missing(v, { ssnGiven = false } = {}) {
   const out = [];
-  const add = (id, label, section) => out.push({ id, label: label || (BY_ID.get(id) || {}).label || id, section });
+  const add = (id, problem, label) => {
+    const f = BY_ID.get(id) || {};
+    out.push({ id, label: label || f.label || id, ref: f.ref || "", problem: problem || "missing", section: f.ref || "" });
+  };
+  const fmt = id => { const p = formatProblem(id, v[id]); if (p) add(id, p); };
   for (const s of SECTIONS) {
     for (const f of s.fields) {
-      if (f.type === "ssn") { if (!ssnGiven) add(f.id, f.label + " (typed by the person - never by AI)", s.title); continue; }
-      if (f.req && !filled(v, f.id)) add(f.id, f.label, s.title);
-      if (f.mandatory && v[f.id] !== "1") add(f.id, f.label + " - must be ticked", s.title);
+      if (f.type === "ssn") { if (!ssnGiven) add(f.id, "must be typed by the person - never by AI"); continue; }
+      if (f.req && !filled(v, f.id)) add(f.id);
+      else fmt(f.id);
+      if (f.mandatory && v[f.id] !== "1") add(f.id, "must be ticked (mandatory on the form)");
       if (f.why) {
         const on = f.type === "check" ? v[f.id] === "1" : (v[f.id] || "") === f.whyOn;
-        if (on && !filled(v, f.why)) add(f.why, BY_ID.get(f.why).label, s.title);
+        if (on && !filled(v, f.why)) add(f.why);
       }
     }
+    if (s.fields.some(f => f.group === "svc") && !s.fields.some(f => f.group === "svc" && v[f.id] === "1")) {
+      add("svc_search", "tick at least one short-term service", "Section 4, item 1: Short-term (Initial Job Acquisition) services");
+    }
     if (s.fields.some(f => f.group === "wh") && !s.fields.some(f => f.group === "wh" && v[f.id] === "1")) {
-      add("wh_current", "Recent work history: tick at least one box", s.title);
+      add("wh_current", "tick at least one box", "Section 2, item 1: Check all that apply");
     }
     if (s.history) {
       const rows = [];
       for (let n = 1; n <= MAX_JOBS; n++) if (HISTORY_COLS.some(([c]) => filled(v, historyId(n, c)))) rows.push(n);
-      if (!rows.length && v.wh_none !== "1") add(historyId(1, "employer"), "Work in the last 18 months (or tick \"No earnings in the past 18 months\")", s.title);
+      if (!rows.length && v.wh_none !== "1") add(historyId(1, "employer"), "list each job in the last 18 months, or tick \"No earnings in the past 18 months\"", "Section 2, item 2: Work and earnings in the last 18 months");
       for (const n of rows) for (const [c, label] of HISTORY_COLS) {
-        if (!filled(v, historyId(n, c))) add(historyId(n, c), "Job " + n + " (" + (v[historyId(n, "employer")] || "?") + ") - " + label, s.title);
+        const id = historyId(n, c), who = "Job " + n + " (" + (v[historyId(n, "employer")] || "employer?") + ") - " + label;
+        if (!filled(v, id)) add(id, "missing", who);
+        else { const p = formatProblem(id, v[id]); if (p) add(id, p, who); }
       }
+      const d = deriveEarnings(v);
+      if (d && v.wh_none === "1" && rows.length && (d.wh_3of6 || d.wh_current)) add("wh_none", "is ticked, but the chart shows earnings in the past 18 months");
+      if (d && v.wh_current === "1" && !d.wh_current && rows.length) add("wh_current", "is ticked, but no job in the chart ends \"Present\"");
     }
   }
   return out;
 }
+
+// The next question: the first missing item and the other missing items of
+// the same group (up to 4), in form order.
+export function nextQuestion(v, { ssnGiven = false } = {}) {
+  const miss = missing(v, { ssnGiven }).filter(m => m.id !== "ssn");
+  if (!miss.length) {
+    return { ids: [], total: 0, text: ssnGiven ? "Everything on the SSA-1370 is filled in. Export the PDF."
+      : "Everything is filled in except the SSN. Please have the Ticketholder type it themselves into the SSN box - then export the PDF." };
+  }
+  const first = miss[0], f0 = BY_ID.get(first.id) || {};
+  const grp = f0.grp;
+  const group = grp ? miss.filter(m => (BY_ID.get(m.id) || {}).grp === grp).slice(0, 4) : [first];
+  if (!group.includes(first)) group.unshift(first);
+  const fs0 = group.map(m => BY_ID.get(m.id) || {});
+  const ask = (m, f) => {
+    const base = f.hist ? f.label.replace(/^Job \d+ - /, "").replace(/\s*\(.*\)$/, "").toLowerCase() : (f.ask || m.label);
+    return m.problem && m.problem !== "missing" ? base + " (" + m.problem + ")" : base;
+  };
+  let text;
+  if (f0.hist) {
+    const n = f0.hist, emp = v[historyId(n, "employer")];
+    const parts = group.map((m, i) => ask(m, fs0[i]));
+    text = (emp ? "Job " + n + " - " + emp + (v[historyId(n, "title")] ? " (" + v[historyId(n, "title")] + ")" : "") + ": what is the " : "Job " + n + ": what is the ") + join(parts) + "?";
+  } else if (group.length === 1 && (f0.type === "yesno" || f0.type === "radio") && first.problem === "missing") {
+    text = f0.ask.replace(/\s*\(Yes\/No[^)]*\)/, "") + (f0.type === "radio" ? ": " + f0.options.map(o => o[1]).join(", ") + "?" : "");
+    if (!/\?$/.test(text)) text += "?";
+  } else if (group.length === 1 && /\?/.test(f0.ask || "")) {
+    text = ask(first, f0);
+  } else {
+    text = "Please give " + join(group.map((m, i) => ask(m, fs0[i]))) + ".";
+  }
+  return {
+    ids: group.map(m => m.id), total: miss.length, ref: first.ref,
+    text: first.ref ? "[" + first.ref + "] " + text : text,
+    options: group.length === 1 && (f0.type === "yesno" || f0.type === "radio") ? (f0.type === "yesno" ? [["yes", "Yes"], ["no", "No"]] : f0.options) : null,
+  };
+}
+const join = a => a.length <= 1 ? (a[0] || "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 
 // ---------------------------------------------------------------------------
 // Storage
@@ -352,7 +508,7 @@ export async function fillPdf(values, ssn) {
     if (f.type === "check") { if (val === "1") tick(f.pdf); continue; }
     if (f.type === "radio" || f.type === "yesno") { if (val && f.pdf[val]) tick(f.pdf[val]); continue; }
     if (!val) continue;
-    setText(f.pdf, f.type === "date" ? toMDY(val) : val);
+    setText(f.pdf, f.type === "date" ? toMDY(val) : (f.fmt === "money" ? "$" + val : val));
   }
   const addr = [v.th_street, [v.th_city, [v.th_state, v.th_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(Boolean).join(", ");
   if (addr) setText("ticketholder_address", addr);
@@ -371,12 +527,14 @@ Rules:
 - Use only what the resume says. Never guess contact details, dates, employers or titles.
 - Never output a Social Security Number or any part of one, even if the resume contains one.
 - Leave out any field the resume does not support.
-- Work history (h1_..h9_): ONLY jobs that overlap the 18 months before today's date, most recent first. Dates as MM/DD/YYYY; when the resume gives only month and year use MM/YYYY; a current job ends "Present". Leave out wages and hours.
+- Work history (h1_..h9_): ONLY jobs that overlap the 18 months before today's date, most recent first (h1 = most recent). Write each job title in full.
+- Job dates: MM/DD/YYYY when the resume gives the day. When it gives only month and year, write MM/YYYY (the staff member will ask for the day). A current job ends "Present". Never invent a day.
+- Leave out wages and hours (the staff member asks the Ticketholder).
 - "wh_current": "1" only when a job is marked current/present.
-- "th_state": two-letter US state abbreviation.
+- "th_state": two-letter US state abbreviation. "th_phone": 10 digits as 512-555-0100.
 - "target_roles": 1-3 realistic job titles to search for, comma separated, based on the resume's most recent and strongest experience.
-- "goal_short"/"goal_long": a short, plain first draft the staff member will review with the Ticketholder (short-term: the kind of job to get in the next 3-18 months; long-term: where that leads). Write them in the third person ("Obtain ...").
-- "exp_short"/"exp_long": "yes" or "no" - whether past jobs on the resume give relevant experience for that goal; when "yes", explain in one sentence in "exp_short_why"/"exp_long_why".
+- "goal_short"/"goal_long": a short, plain first draft the staff member will review with the Ticketholder (short-term: the kind of job to get in the next 3-18 months; long-term: where that leads). Third person ("Obtain ...").
+- "exp_short"/"exp_long": "yes" or "no" - whether past jobs on the resume give relevant experience for that goal; when "yes", explain in one sentence in "exp_short_why"/"exp_long_why", naming the jobs.
 - Keep values short and plain - no commentary.`;
 
 const FIELDS_SCHEMA = {
@@ -412,6 +570,11 @@ function describe(f) {
   else if (f.type === "yesno") s += '  ["yes" or "no"]';
   else if (f.type === "check") s += '  ["1" = ticked, "" = not ticked]';
   else if (f.type === "date") s += "  [YYYY-MM-DD]";
+  else if (f.fmt === "date") s += "  [MM/DD/YYYY]";
+  else if (f.fmt === "enddate") s += '  [MM/DD/YYYY or "Present"]';
+  else if (f.fmt === "money") s += "  [dollars per hour, number only, e.g. 15.50]";
+  else if (f.fmt === "hours") s += "  [hours per week, number only, e.g. 40]";
+  else if (f.fmt === "phone") s += "  [10-digit phone, 512-555-0100]";
   return s;
 }
 
@@ -434,47 +597,32 @@ export async function extractFromResume(resume) {
 }
 
 // ---------------------------------------------------------------------------
-// Claude: the assistant that asks for what is missing.
-//   values: current form (no SSN); chat: [{role:'user'|'assistant', text}]
-// Returns { reply, updates }
+// Claude reads the staff member's answer to the question just asked.
+// Returns { updates } - which questions to ask next is decided by
+// nextQuestion(), not by Claude.
 // ---------------------------------------------------------------------------
-const ASSIST_SYSTEM = `You are the IWP assistant. An Employment Network staff member is completing Form SSA-1370 (Ticket to Work Individual Work Plan) together with the Ticketholder (client), and you help them finish it.
+const READ_SYSTEM = `You record answers on Form SSA-1370 (Ticket to Work Individual Work Plan). An Employment Network staff member was asked a question about specific form fields and typed an answer (usually the Ticketholder's own words).
 
-Each turn you get: the form fields, the current values, the list of fields still missing, and the conversation so far. Do two things:
-1. "updates": take values ONLY from what the staff member wrote in their latest message (the client's answers). Never invent values. Use the field ids given. Radio/yes-no fields take the exact option value. Dates: YYYY-MM-DD for date fields; MM/DD/YYYY (or MM/YYYY, or "Present") for job start/end dates. Wages: a number only (e.g. 15.50). Hours: a number only.
-2. "reply": a short, friendly message. Briefly confirm what you recorded, then ask about the NEXT one to three missing items (group related ones, e.g. street, city, state and ZIP together). Plain language the client understands. If nothing is missing except the SSN, say the form is complete apart from the SSN.
+Return "fields": values for the fields the answer actually gives - mainly the fields that were just asked, plus any other listed field the answer clearly states.
+- Never invent anything the answer does not say. Never complete a date's missing day. If the answer is unclear, leave the field out.
+- Use the exact format in [brackets] for each field. Yes/no fields: "yes" or "no". Radio fields: the option value. Checkboxes: "1" to tick, "" to untick.
+- Never record a Social Security Number.`;
 
-Never ask for, repeat, or record a Social Security Number. If the SSN comes up, say: the person must type it themselves into the SSN box on the form. For EN-only items (services, business model) address the staff member, not the client. Do not give legal or benefits advice.`;
-
-const ASSIST_SCHEMA = {
-  type: "object",
-  properties: {
-    reply: { type: "string" },
-    updates: FIELDS_SCHEMA.properties.fields,
-  },
-  required: ["reply", "updates"], additionalProperties: false,
-};
-
-export async function assist(values, chat, { ssnGiven = false } = {}) {
-  const miss = missing(values, { ssnGiven }).filter(m => m.id !== "ssn");
-  const fields = [...ALL.filter(f => f.type !== "ssn"), ...HISTORY_FIELDS];
+export async function readAnswer(values, askedIds, message) {
+  const asked = (askedIds || []).map(id => BY_ID.get(id)).filter(Boolean);
+  const others = [...ALL.filter(f => f.type !== "ssn"), ...HISTORY_FIELDS].filter(f => !asked.includes(f));
   const shown = {};
   for (const [k, v] of Object.entries(values || {})) if (v) shown[k] = v;
-  const convo = (Array.isArray(chat) ? chat : []).slice(-16)
-    .map(m => (m.role === "assistant" ? "ASSISTANT: " : "STAFF: ") + String(m.text || "").slice(0, 2000)).join("\n");
   const text =
-    "Today's date: " + today() + "\n\nFORM FIELDS:\n" + fields.map(describe).join("\n") +
-    "\n\nCURRENT VALUES:\n" + JSON.stringify(shown, null, 1) +
-    "\n\nSTILL MISSING (in form order):\n" + (miss.length ? miss.map(m => "- " + m.id + ": " + m.label).join("\n") : "(nothing)") +
-    (ssnGiven ? "" : "\n\n(The SSN box is still empty - only the person may type it there.)") +
-    "\n\nCONVERSATION:\n" + (convo || "(none yet - start by asking for the first missing items)");
-  const parsed = await callClaude({ system: ASSIST_SYSTEM, content: [{ type: "text", text }], schema: ASSIST_SCHEMA, maxTokens: 4000 });
+    "Today's date: " + today() +
+    "\n\nJUST ASKED ABOUT:\n" + (asked.length ? asked.map(describe).join("\n") : "(nothing specific)") +
+    "\n\nOTHER FIELDS:\n" + others.map(describe).join("\n") +
+    "\n\nCURRENT VALUES:\n" + JSON.stringify(shown) +
+    "\n\nSTAFF MEMBER'S ANSWER:\n" + String(message || "").slice(0, 4000);
+  const parsed = await callClaude({ system: READ_SYSTEM, content: [{ type: "text", text }], schema: FIELDS_SCHEMA, maxTokens: 4000 });
   const raw = {};
-  for (const it of (parsed && Array.isArray(parsed.updates) ? parsed.updates : [])) if (it && it.id) raw[it.id] = it.value;
-  const updates = cleanValues(raw);
-  let reply = String((parsed && parsed.reply) || "").trim();
-  if (looksLikeSSN(reply)) reply = "Noted. (Reminder: the SSN is typed by the person into the SSN box - never here.)";
-  return { reply, updates };
+  for (const it of (parsed && Array.isArray(parsed.fields) ? parsed.fields : [])) if (it && it.id) raw[it.id] = it.value;
+  return cleanValues(raw);
 }
 
 // ---------------------------------------------------------------------------
