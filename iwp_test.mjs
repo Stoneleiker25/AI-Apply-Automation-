@@ -22,12 +22,14 @@ check("radio outside its options dropped", !("en_model" in cleaned));
 check("checkbox normalized", cleaned.wh_current === "1");
 
 // --- Completeness ---
+const PARA_S = "Pat needs help with resume writing, interview practice and a bus pass so that Pat can get to interviews and the first weeks of work.";
+const PARA_L = "Pat needs ongoing job coaching and a monthly check-in with the EN so that Pat can keep the job, ask for accommodations and move up.";
 const full = iwp.cleanValues({
   en_name: "EN", en_address: "1 St", en_phone: "512-555-0100", en_model: "traditional",
   th_name: "Pat Doe", th_street: "1 Main", th_city: "Austin", th_state: "TX", th_zip: "78701", th_phone: "512-555-0199", target_roles: "Cashier, Stocker",
   disc_date: "2026-12-05", disc_modality: "face", disc_location: "Office", disc_duration: "1 hour", disc_interviewer: "Chris",
   wh_current: "1", h1_employer: "Shop", h1_title: "Cashier", h1_start: "01/06/2025", h1_end: "Present", h1_wage: "15", h1_hours: "30",
-  goal_short: "Get a job", goal_long: "Lead", exp_short: "no", exp_long: "no", sup_short: "no", sup_long: "no",
+  goal_short: "Get a job", goal_long: "Lead", exp_short: "no", exp_long: "no", sup_short_why: PARA_S, sup_long_why: PARA_L,
   lt_followup: "1", lt_followup_why: "Monthly", svc_search: "1", svc_search_why: "Weekly job search", direct: "yes", coord: "no", terms_other: "no",
 });
 check("nothing missing once all filled + SSN", iwp.missing(full, { ssnGiven: true }).length === 0, iwp.missing(full, { ssnGiven: true }));
@@ -40,6 +42,11 @@ const noWork = { ...full, wh_current: "", h1_employer: "", h1_title: "", h1_star
 check("no work and no box ticked is missing", iwp.missing(noWork, { ssnGiven: true }).length > 0);
 check("'No earnings' box covers an empty chart", iwp.missing({ ...noWork, wh_none: "1" }, { ssnGiven: true }).length === 0);
 
+check("supports item 4 is a required paragraph", iwp.missing({ ...full, sup_short_why: "" }, { ssnGiven: true }).some(m => m.id === "sup_short_why" && m.problem === "missing"));
+check("a one-word answer is not a paragraph", iwp.missing({ ...full, sup_long_why: "yes" }, { ssnGiven: true }).some(m => m.id === "sup_long_why" && /paragraph/.test(m.problem)));
+const qs = iwp.nextQuestion({ ...full, sup_short_why: "" }, { ssnGiven: true });
+check("supports question asks for a paragraph, no Yes/No buttons", /write a paragraph/.test(qs.text) && !qs.options && !/Please give Please/.test(qs.text), qs);
+
 // --- PDF ---
 const pdf = await iwp.fillPdf(full, "123-45-6789");
 const { PDFDocument } = await import("pdf-lib");
@@ -49,6 +56,7 @@ check("address composed", form.getTextField("ticketholder_address").getText() ==
 check("date as MM/DD/YYYY", form.getTextField("discussion_date").getText() === "12/05/2026");
 check("business model ticked", form.getCheckBox("employment_model-1").isChecked() && !form.getCheckBox("employment_model-2").isChecked());
 check("yes/no ticks the right box", form.getCheckBox("goals_achieve1-2").isChecked() && !form.getCheckBox("goals_achieve1-1").isChecked());
+check("supports paragraph written and its Yes ticked", form.getTextField("goals_support1-1-1").getText() === PARA_S && form.getCheckBox("goals_support1-1").isChecked() && !form.getCheckBox("goals_support1-2").isChecked() && form.getCheckBox("goals_support2-1").isChecked());
 check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_wage1").getText() === "$15" && form.getTextField("history_hours1").getText() === "30");
 
 // --- Hand-off to Apply ---

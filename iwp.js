@@ -173,12 +173,15 @@ export const SECTIONS = [
       { id: "exp_long", ref: S3 + ", item 3", label: "...relative to the achievement of the Long-term goal above?", type: "yesno", req: true, ai: true,
         pdf: yes("goals_achieve2-1", "goals_achieve2-2"), why: "exp_long_why", whyOn: "yes", grp: "exp_long", ask: "Has previous employment given experience toward the LONG-term goal? (Yes/No)" },
       { id: "exp_long_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (long-term goal)", type: "textarea", pdf: "goals_achieve2-1-1", sub: true, ai: true, grp: "exp_long", ask: "what experience helps the long-term goal" },
-      { id: "sup_short", ref: S3 + ", item 4", label: "4. Does the Ticketholder require additional supports and services to achieve the Short-term goal above?", type: "yesno", req: true,
-        pdf: yes("goals_support1-1", "goals_support1-2"), why: "sup_short_why", whyOn: "yes", grp: "sup_short", ask: "Does the Ticketholder need additional supports and services for the SHORT-term goal? (Yes/No)" },
-      { id: "sup_short_why", ref: S3 + ", item 4", label: "If \"Yes\" please explain (short-term supports)", type: "textarea", pdf: "goals_support1-1-1", sub: true, grp: "sup_short", ask: "which supports are needed for the short-term goal" },
-      { id: "sup_long", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above?", type: "yesno", req: true,
-        pdf: yes("goals_support2-1", "goals_support2-2"), why: "sup_long_why", whyOn: "yes", grp: "sup_long", ask: "Does the Ticketholder need additional supports and services for the LONG-term goal? (Yes/No)" },
-      { id: "sup_long_why", ref: S3 + ", item 4", label: "If \"Yes\" please explain (long-term supports)", type: "textarea", pdf: "goals_support2-1-1", sub: true, grp: "sup_long", ask: "which supports are needed for the long-term goal" },
+      // Item 4 is always answered with a written paragraph (no Yes/No in the
+      // app). On the PDF the paragraph goes in the explanation box and "Yes"
+      // is ticked for it.
+      { id: "sup_short_why", ref: S3 + ", item 4", label: "4. Additional supports and services the Ticketholder requires to achieve the Short-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph",
+        pdf: "goals_support1-1-1", tickWhenFilled: "goals_support1-1", grp: "sup_short_why",
+        ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the SHORT-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
+      { id: "sup_long_why", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph",
+        pdf: "goals_support2-1-1", tickWhenFilled: "goals_support2-1", grp: "sup_long_why",
+        ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the LONG-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
     ],
   },
   {
@@ -269,6 +272,10 @@ const FORMATS = {
   money: {
     tidy: v => { const m = /^\$?\s*(\d+(?:\.\d{1,2})?)\s*(\/\s*(hr|hour)|per hour|an hour|hourly)?$/i.exec(v.replace(/,/g, "")); return m ? m[1] : v; },
     check: v => /^\d+(\.\d{1,2})?$/.test(v) && +v > 0 && +v < 1000 ? null : "needs an hourly wage in dollars (e.g. 15.50)",
+  },
+  paragraph: {
+    tidy: v => v.replace(/[ \t]+/g, " ").trim(),
+    check: v => v.split(/\s+/).filter(Boolean).length >= 15 ? null : "needs a written paragraph (a few full sentences), not a short answer",
   },
   hours: {
     tidy: v => { const m = /^(\d+(?:\.\d+)?)\s*(hrs?|hours?)?(\s*(per|a|\/)\s*(week|wk))?$/i.exec(v); return m ? m[1] : v; },
@@ -417,7 +424,7 @@ export function nextQuestion(v, { ssnGiven = false } = {}) {
   } else if (group.length === 1 && (f0.type === "yesno" || f0.type === "radio") && first.problem === "missing") {
     text = f0.ask.replace(/\s*\(Yes\/No[^)]*\)/, "") + (f0.type === "radio" ? ": " + f0.options.map(o => o[1]).join(", ") + "?" : "");
     if (!/\?$/.test(text)) text += "?";
-  } else if (group.length === 1 && /\?/.test(f0.ask || "")) {
+  } else if (group.length === 1 && /\?|^Please /.test(f0.ask || "")) {
     text = ask(first, f0);
   } else {
     text = "Please give " + join(group.map((m, i) => ask(m, fs0[i]))) + ".";
@@ -508,6 +515,7 @@ export async function fillPdf(values, ssn) {
     if (f.type === "check") { if (val === "1") tick(f.pdf); continue; }
     if (f.type === "radio" || f.type === "yesno") { if (val && f.pdf[val]) tick(f.pdf[val]); continue; }
     if (!val) continue;
+    if (f.tickWhenFilled) tick(f.tickWhenFilled);
     setText(f.pdf, f.type === "date" ? toMDY(val) : (f.fmt === "money" ? "$" + val : val));
   }
   const addr = [v.th_street, [v.th_city, [v.th_state, v.th_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(Boolean).join(", ");
@@ -572,6 +580,7 @@ function describe(f) {
   else if (f.type === "date") s += "  [YYYY-MM-DD]";
   else if (f.fmt === "date") s += "  [MM/DD/YYYY]";
   else if (f.fmt === "enddate") s += '  [MM/DD/YYYY or "Present"]';
+  else if (f.fmt === "paragraph") s += "  [a written paragraph, in the staff member's full words]";
   else if (f.fmt === "money") s += "  [dollars per hour, number only, e.g. 15.50]";
   else if (f.fmt === "hours") s += "  [hours per week, number only, e.g. 40]";
   else if (f.fmt === "phone") s += "  [10-digit phone, 512-555-0100]";
@@ -606,6 +615,7 @@ const READ_SYSTEM = `You record answers on Form SSA-1370 (Ticket to Work Individ
 Return "fields": values for the fields the answer actually gives - mainly the fields that were just asked, plus any other listed field the answer clearly states.
 - Never invent anything the answer does not say. Never complete a date's missing day. If the answer is unclear, leave the field out.
 - Use the exact format in [brackets] for each field. Yes/no fields: "yes" or "no". Radio fields: the option value. Checkboxes: "1" to tick, "" to untick.
+- Paragraph fields: keep the staff member's full wording as one paragraph (fix only obvious typos); never shorten it or add to it.
 - Never record a Social Security Number.`;
 
 export async function readAnswer(values, askedIds, message) {
