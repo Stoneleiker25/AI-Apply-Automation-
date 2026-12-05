@@ -57,7 +57,16 @@ check("date as MM/DD/YYYY", form.getTextField("discussion_date").getText() === "
 check("business model ticked", form.getCheckBox("employment_model-1").isChecked() && !form.getCheckBox("employment_model-2").isChecked());
 check("yes/no ticks the right box", form.getCheckBox("goals_achieve1-2").isChecked() && !form.getCheckBox("goals_achieve1-1").isChecked());
 check("supports paragraph written and its Yes ticked", form.getTextField("goals_support1-1-1").getText() === PARA_S && form.getCheckBox("goals_support1-1").isChecked() && !form.getCheckBox("goals_support1-2").isChecked() && form.getCheckBox("goals_support2-1").isChecked());
+check("EN name and address are always Deaf Employment & Advocacy Firm", form.getTextField("en_name").getText() === "Deaf Employment & Advocacy Firm" && form.getTextField("employment_address").getText() === "2141 Country Brook Drive, Weatherford, Texas 76086");
 check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_wage1").getText() === "$15" && form.getTextField("history_hours1").getText() === "30");
+
+// --- Less typing: fixed EN, meeting defaults, fill meter ---
+check("a typed EN name/address is ignored (fixed for every client)", !("en_name" in iwp.cleanValues({ en_name: "Other EN", en_address: "x" })));
+const d0 = iwp.cleanValues(iwp.newPlanDefaults("nobody_" + Date.now()));
+check("new plan starts with today, face to face, at the EN office", d0.disc_date === new Date().toISOString().slice(0, 10) && d0.disc_modality === "face" && /Weatherford/.test(d0.disc_location), d0);
+check("new plan starts with the usual answers", d0.lt_followup === "1" && d0.direct === "yes" && d0.coord === "no" && d0.terms_other === "no");
+const st = iwp.fillStats({ values: full, aiFilled: ["th_name", "goal_short", "goal_long"], prefilled: ["disc_date", "disc_modality", "disc_location", "lt_followup", "direct", "coord", "terms_other"] });
+check("fill meter counts what was filled for staff", st.auto >= 12 && st.left === 0 && st.pct > 0 && st.pct <= 100, st);
 
 // --- Hand-off to Apply ---
 const a = iwp.applyFields(full);
@@ -83,6 +92,7 @@ fs.unlinkSync(tmp);
 check("extract keeps what the resume supports", ex.th_name === "Pat Doe");
 check("extract drops SSN-looking values and the ssn field", !("th_street" in ex) && !("ssn" in ex));
 check("extract never fills wages (asked instead)", !("h1_wage" in ex));
+check("Claude is asked to draft supports paragraphs and Section 4 services", /sup_short_why/.test(sent[0]) && /svc_search_why/.test(sent[0]) && /lt_followup_why/.test(sent[0]) && /Deaf Employment & Advocacy Firm/.test(sent[0]));
 const ans = await iwp.readAnswer({ th_name: "Pat Doe" }, ["th_zip"], "zip is 78701");
 check("answer read into the asked field", ans.th_zip === "78701" && !("ssn" in ans));
 check("what is sent to Claude has no ssn field listed", !sent.some(s => /- ssn: /.test(s)));

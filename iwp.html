@@ -28,6 +28,10 @@
   .opts input,.chk input{width:17px;height:17px;accent-color:#4f8fff}
   .sub{margin:2px 0 0 24px}
   .ai{box-shadow:0 0 0 2px #8f6cf0 !important;border-radius:8px}
+  .fillstat{margin:-4px 0 10px;font-size:13px}
+  .fillstat .bar{height:8px;border-radius:4px;background:#2a2f45;overflow:hidden;margin:4px 0}
+  .fillstat .bar i{display:block;height:100%;background:#8f6cf0}
+  input[readonly]{opacity:.85;cursor:default}
   .upd{box-shadow:0 0 0 2px #5fd38d !important;border-radius:8px}
   .asking{box-shadow:0 0 0 2px #f0c24f !important;border-radius:8px}
   .card h3{font-size:15px;color:#fff;margin:2px 0 6px}
@@ -127,6 +131,7 @@
       <div class="side">
         <div class="card">
           <h2>Still missing</h2>
+          <div id="fillStat" class="fillstat"></div>
           <div id="missing" class="missing"></div>
         </div>
         <div class="card" id="assistCard">
@@ -215,7 +220,7 @@ async function openPlan(id, data) {
   say('');
   REC = data; extraRows = 0;
   renderForm();
-  setValues(REC.values || {}, REC.aiFilled || []);
+  setValues(REC.values || {}, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   renderChat();
   refresh(REC);
   window.scrollTo({ top: 0 });
@@ -242,6 +247,8 @@ function field(f) {
     const opts = f.type === 'yesno' ? [['yes', 'Yes'], ['no', 'No']] : f.options;
     wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label><div class="opts">' +
       opts.map(o => '<label><input type="radio" name="r_' + f.id + '" value="' + o[0] + '" data-id="' + f.id + '"> ' + esc(o[1]) + '</label>').join('') + '</div>';
+  } else if (f.fixed) {
+    wrap.innerHTML = '<label class="l">' + esc(f.label) + ' <span class="muted">(same for every client)</span></label><input type="text" readonly value="' + esc(f.fixed) + '">';
   } else {
     const tag = f.type === 'textarea' ? 'textarea' : 'input';
     wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label>' +
@@ -364,7 +371,14 @@ function localMissing() {
   return list;
 }
 function refreshLocal() { if (REC) renderMissing(localMissing()); }
+function renderFill() {
+  const f = REC && REC.fill; const box = $('fillStat'); if (!box) return;
+  if (!f) { box.innerHTML = ''; return; }
+  box.innerHTML = '<b>' + f.pct + '% filled for you</b> <span class="muted">(' + f.auto + ' from the resume, EN details and meeting defaults - outlined in purple, check them with the client)</span>' +
+    '<div class="bar"><i style="width:' + f.pct + '%"></i></div><span class="muted">Typed by you: ' + f.typed + ' &middot; still to do: ' + f.left + ' + the SSN</span>';
+}
 function renderMissing(list) {
+  renderFill();
   const box = $('missing');
   document.querySelectorAll('.miss').forEach(e => e.classList.remove('miss'));
   if (!list.length) { box.innerHTML = '<span class="ok">&#10003; Everything is filled in.</span> <span class="muted">Export the PDF.</span>'; }
@@ -431,9 +445,9 @@ async function aiFill() {
   busy = false; b.disabled = false; b.textContent = '✨ Fill the IWP from the resume (Claude)';
   if (!r.ok) { say(r.error, 'err'); return; }
   REC = r.data;
-  setValues(REC.values, r.data.filled || []);
+  setValues(REC.values, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   refresh(REC);
-  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume (outlined in purple) - review them with the client. The assistant will now ask for what is missing.', 'info');
+  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume - ' + ((r.data.fill || {}).pct || 0) + '% of the form is now filled for you (outlined in purple). Check them with the client; the assistant will now ask for what is left.', 'info');
   sendChat(true);
 }
 function renderChat() {

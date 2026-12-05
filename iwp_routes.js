@@ -27,6 +27,7 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     resume: rec.resume ? { originalName: rec.resume.originalName, pages: rec.resume.pages, uploadedAt: rec.resume.uploadedAt } : null,
     missing: iwp.missing(rec.values || {}, { ssnGiven }),
     summary: iwp.summary(rec),
+    fill: iwp.fillStats(rec),
   });
   // Merge the browser's form into the record; back to draft if a finished plan changed.
   function applyValues(req, rec, values) {
@@ -54,9 +55,11 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
 
   app.post("/api/iwp", (req, res) => {
     const now = Date.now();
+    const start = iwp.cleanValues(iwp.newPlanDefaults(who(req)));
     const rec = {
       id: iwp.newId(), owner: dataOwner(req.user), createdBy: who(req), createdAt: now,
-      status: "draft", values: iwp.cleanValues({ ...iwp.enDefaults(), lt_followup: "1" }), aiFilled: [], chat: [], log: [],
+      status: "draft", values: iwp.cleanValues({ ...iwp.enDefaults(), ...start }), aiFilled: [],
+      prefilled: Object.keys(start).filter(id => start[id]), chat: [], log: [],
     };
     iwp.log(rec, who(req), "created");
     iwp.save(rec);
@@ -72,6 +75,7 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     const rec = get(req, res); if (!rec) return;
     const body = req.body || {};
     if (applyValues(req, rec, body.values)) iwp.save(rec);
+    iwp.rememberStaff(who(req), rec.values);
     res.json(view(rec, !!body.ssnGiven));
   });
 

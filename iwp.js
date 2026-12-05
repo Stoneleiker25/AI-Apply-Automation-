@@ -52,6 +52,9 @@ export function _setClientForTest(c) { client = c; }
 //   en:   Employment Network detail, remembered as the team default
 //   fmt:  format rule (see FORMATS)
 // ---------------------------------------------------------------------------
+// The Employment Network never changes: every IWP is for this EN.
+export const FIXED_EN = { en_name: "Deaf Employment & Advocacy Firm", en_address: "2141 Country Brook Drive, Weatherford, Texas 76086" };
+
 const P1 = "Part One", S1 = "Part Two, Section 1", S2 = "Part Two, Section 2", S3 = "Part Two, Section 3", S4 = "Part Two, Section 4", P3 = "Part Three";
 const yes = (y, n) => ({ yes: y, no: n });
 
@@ -74,8 +77,8 @@ const SERVICES_LONG = [
   ["lt_other", "Other (specify)", "supports_long4-1"],
 ];
 const svc = ([id, label, pdf], ref, group, extra = {}) => [
-  { id, label, type: "check", pdf, why: id + "_why", ref, group, ...extra },
-  { id: id + "_why", label: "Explain how \"" + label.replace(/^.*: /, "") + "\" helps the " + (group === "lt" ? "long" : "short") + "-term goal", type: "textarea", pdf: pdf + "-1", sub: true, ref,
+  { id, label, type: "check", pdf, why: id + "_why", ref, group, ai: true, ...extra },
+  { id: id + "_why", label: "Explain how \"" + label.replace(/^.*: /, "") + "\" helps the " + (group === "lt" ? "long" : "short") + "-term goal", type: "textarea", pdf: pdf + "-1", sub: true, ref, ai: true,
     ask: "How will \"" + label.replace(/^.*: /, "") + "\" help the Ticketholder's " + (group === "lt" ? "long" : "short") + "-term goal? (for the staff member)", grp: id },
 ];
 
@@ -94,11 +97,11 @@ export const SECTIONS = [
   {
     title: "Part One: Employment Network and Ticketholder Contact Information",
     sub: "1. Employment Network",
-    note: "Your organization's details (the EN). Saved once as the team default.",
+    note: "Your organization's details (the EN). Name and address are the same for every client; the rest is saved once as the team default.",
     fields: [
-      { id: "en_name", ref: P1 + ", item 1", label: "1. Employment Network Name", type: "text", pdf: "en_name", req: true, en: true, grp: "en", ask: "the Employment Network (EN) name" },
+      { id: "en_name", ref: P1 + ", item 1", label: "1. Employment Network Name", type: "text", pdf: "en_name", req: true, en: true, fixed: FIXED_EN.en_name, grp: "en", ask: "the Employment Network (EN) name" },
       { id: "en_duns", ref: P1 + ", item 1", label: "DUNS", type: "text", pdf: "employment_duns", en: true },
-      { id: "en_address", ref: P1 + ", item 1", label: "Address (EN)", type: "text", pdf: "employment_address", req: true, en: true, grp: "en", ask: "the EN's address" },
+      { id: "en_address", ref: P1 + ", item 1", label: "Address (EN)", type: "text", pdf: "employment_address", req: true, en: true, fixed: FIXED_EN.en_address, grp: "en", ask: "the EN's address" },
       { id: "en_phone", ref: P1 + ", item 1", label: "Telephone (EN, including area code)", type: "tel", pdf: "employment_phone", req: true, en: true, fmt: "phone", grp: "en", ask: "the EN's telephone number" },
       { id: "en_email", ref: P1 + ", item 1", label: "Email (EN)", type: "email", pdf: "employment_email", en: true, fmt: "email" },
       { id: "en_model", ref: P1 + ", item 1", label: "Business Model (Select one Ticketholder service model)", type: "radio", req: true, en: true, grp: "en", ask: "the EN's business model",
@@ -176,10 +179,10 @@ export const SECTIONS = [
       // Item 4 is always answered with a written paragraph (no Yes/No in the
       // app). On the PDF the paragraph goes in the explanation box and "Yes"
       // is ticked for it.
-      { id: "sup_short_why", ref: S3 + ", item 4", label: "4. Additional supports and services the Ticketholder requires to achieve the Short-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph",
+      { id: "sup_short_why", ref: S3 + ", item 4", label: "4. Additional supports and services the Ticketholder requires to achieve the Short-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph", ai: true,
         pdf: "goals_support1-1-1", tickWhenFilled: "goals_support1-1", grp: "sup_short_why",
         ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the SHORT-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
-      { id: "sup_long_why", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph",
+      { id: "sup_long_why", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph", ai: true,
         pdf: "goals_support2-1-1", tickWhenFilled: "goals_support2-1", grp: "sup_long_why",
         ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the LONG-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
     ],
@@ -294,7 +297,7 @@ export function cleanValues(obj) {
   const out = {};
   for (const [id, raw] of Object.entries(obj || {})) {
     const f = BY_ID.get(id);
-    if (!f || f.type === "ssn") continue;
+    if (!f || f.type === "ssn" || f.fixed) continue;
     let v = raw == null ? "" : String(raw).trim();
     if (f.type === "check") v = /^(1|true|yes|on)$/i.test(v) ? "1" : "";
     else if (f.type === "radio" || f.type === "yesno") {
@@ -367,6 +370,7 @@ export function missing(v, { ssnGiven = false } = {}) {
   const fmt = id => { const p = formatProblem(id, v[id]); if (p) add(id, p); };
   for (const s of SECTIONS) {
     for (const f of s.fields) {
+      if (f.fixed) continue;
       if (f.type === "ssn") { if (!ssnGiven) add(f.id, "must be typed by the person - never by AI"); continue; }
       if (f.req && !filled(v, f.id)) add(f.id);
       else fmt(f.id);
@@ -481,6 +485,19 @@ export function summary(r) {
     missing: missing(r.values || {}, { ssnGiven: true }).length,
   };
 }
+// How much of the form was filled for the staff member (resume, saved EN
+// details, meeting defaults) versus typed by hand or still to do.
+export function fillStats(rec) {
+  const v = rec.values || {};
+  const has = id => v[id] != null && String(v[id]).trim() !== "";
+  const auto = new Set([...(rec.aiFilled || []), ...(rec.prefilled || []), ...EN_IDS].filter(has));
+  for (const id of Object.keys(FIXED_EN)) auto.add(id);
+  const answered = Object.keys(v).filter(id => has(id) && BY_ID.has(id));
+  const typed = answered.filter(id => !auto.has(id)).length;
+  const left = missing(v, { ssnGiven: true }).length;
+  const total = auto.size + typed + left;
+  return { auto: auto.size, typed, left, pct: total ? Math.round(100 * auto.size / total) : 0 };
+}
 export function log(rec, who, event) {
   rec.log = rec.log || [];
   rec.log.push({ t: Date.now(), who, event });
@@ -488,7 +505,38 @@ export function log(rec, who, event) {
 }
 
 export function enDefaults() {
-  try { return JSON.parse(fs.readFileSync(EN_FILE, "utf8")) || {}; } catch { return {}; }
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(EN_FILE, "utf8")) || {}; } catch {}
+  return { ...saved, ...FIXED_EN };
+}
+
+// What every new IWP starts with, so staff do not type it each time. Each
+// one is outlined for the staff member to check with the client.
+//   - meeting: today, face to face, at the EN office
+//   - the staff member's own name/position and usual meeting length (from
+//     their last IWP)
+//   - the answers almost every IWP has (EN provides the services itself, no
+//     medical coordination, no extra terms, mandatory follow-up ticked)
+const STAFF_FILE = path.join(DIR, "_staff_defaults.json");
+const STAFF_IDS = ["disc_interviewer", "disc_duration"];
+function readStaff() { try { return JSON.parse(fs.readFileSync(STAFF_FILE, "utf8")) || {}; } catch { return {}; } }
+export function rememberStaff(user, values) {
+  if (!user || !values) return;
+  const all = readStaff(), mine = { ...(all[user] || {}) };
+  let changed = false;
+  for (const id of STAFF_IDS) if (values[id] && values[id] !== mine[id]) { mine[id] = values[id]; changed = true; }
+  if (!changed) return;
+  all[user] = mine;
+  ensureDir();
+  fs.writeFileSync(STAFF_FILE, JSON.stringify(all, null, 1));
+}
+export function newPlanDefaults(user) {
+  const mine = readStaff()[user] || {};
+  return {
+    disc_date: today(), disc_modality: "face", disc_location: FIXED_EN.en_name + ", " + FIXED_EN.en_address,
+    ...mine,
+    lt_followup: "1", direct: "yes", coord: "no", terms_other: "no",
+  };
 }
 export function saveEnDefaults(values) {
   ensureDir();
@@ -511,7 +559,7 @@ export async function fillPdf(values, ssn) {
   const v = values || {};
   for (const f of [...ALL, ...HISTORY_FIELDS]) {
     if (!f.pdf) continue;
-    const val = f.type === "ssn" ? ssn : v[f.id];
+    const val = f.fixed || (f.type === "ssn" ? ssn : v[f.id]);
     if (f.type === "check") { if (val === "1") tick(f.pdf); continue; }
     if (f.type === "radio" || f.type === "yesno") { if (val && f.pdf[val]) tick(f.pdf[val]); continue; }
     if (!val) continue;
@@ -543,7 +591,10 @@ Rules:
 - "target_roles": 1-3 realistic job titles to search for, comma separated, based on the resume's most recent and strongest experience.
 - "goal_short"/"goal_long": a short, plain first draft the staff member will review with the Ticketholder (short-term: the kind of job to get in the next 3-18 months; long-term: where that leads). Third person ("Obtain ...").
 - "exp_short"/"exp_long": "yes" or "no" - whether past jobs on the resume give relevant experience for that goal; when "yes", explain in one sentence in "exp_short_why"/"exp_long_why", naming the jobs.
-- Keep values short and plain - no commentary.`;
+- "sup_short_why"/"sup_long_why": a first-draft paragraph (3-5 full sentences) for each goal on the additional supports and services the Ticketholder requires - what is needed, who provides it (the EN is Deaf Employment & Advocacy Firm) and how it helps reach that goal. Base it on the resume and the goals.
+- Section 4 services: tick ("1") the short-term services that fit this person - always "svc_search" (job search), plus any others the resume and goals point to (e.g. "svc_training" when the goal needs a credential the resume lacks, "svc_development"/"svc_placement" for a career change). Tick "lt_retention" and "lt_advancement" when they fit the long-term goal. For every service you tick, AND for "lt_followup" (always ticked), write one or two sentences in its "_why" field on how that service helps the goal.
+- Never assume a disability, diagnosis, health need or accommodation the resume does not state; leave "svc_accommodation" and "svc_benefits" for the staff member unless the resume clearly calls for them.
+- Keep values plain - no commentary.`;
 
 const FIELDS_SCHEMA = {
   type: "object",
