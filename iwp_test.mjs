@@ -22,19 +22,18 @@ check("radio outside its options dropped", !("en_model" in cleaned));
 check("checkbox normalized", cleaned.wh_current === "1");
 
 // --- Completeness ---
-const PARA_S = "Pat needs help with resume writing, interview practice and a bus pass so that Pat can get to interviews and the first weeks of work.";
 const PARA_L = "Pat needs ongoing job coaching and a monthly check-in with the EN so that Pat can keep the job, ask for accommodations and move up.";
 const full = iwp.cleanValues({
   en_name: "EN", en_address: "1 St", en_phone: "512-555-0100", en_model: "traditional",
   th_name: "Pat Doe", th_street: "1 Main", th_city: "Austin", th_state: "TX", th_zip: "78701", th_phone: "512-555-0199", target_roles: "Cashier, Stocker",
   disc_date: "2026-12-05", disc_modality: "face", disc_location: "Office", disc_duration: "1 hour", disc_interviewer: "Chris",
   wh_current: "1", h1_employer: "Shop", h1_title: "Cashier", h1_start: "01/06/2025", h1_end: "Present", h1_wage: "15", h1_hours: "30",
-  goal_short: "Get a job", goal_long: "Lead", exp_short: "no", exp_long: "no", sup_short_why: PARA_S, sup_long_why: PARA_L,
+  goal_long: "Lead", exp_long: "no", sup_long_why: PARA_L,
   lt_followup: "1", lt_followup_why: "Monthly", svc_search: "1", svc_search_why: "Weekly job search", direct: "yes", coord: "no", terms_other: "no",
 });
 check("nothing missing once all filled + SSN", iwp.missing(full, { ssnGiven: true }).length === 0, iwp.missing(full, { ssnGiven: true }));
 check("SSN alone keeps it incomplete", iwp.missing(full).map(m => m.id).join() === "ssn");
-check("'Yes' needs its explanation", iwp.missing({ ...full, exp_short: "yes" }, { ssnGiven: true }).some(m => m.id === "exp_short_why"));
+check("'Yes' needs its explanation", iwp.missing({ ...full, exp_long: "yes" }, { ssnGiven: true }).some(m => m.id === "exp_long_why"));
 check("'No' to direct services needs providers", iwp.missing({ ...full, direct: "no" }, { ssnGiven: true }).some(m => m.id === "providers"));
 check("mandatory follow-up must be ticked", iwp.missing({ ...full, lt_followup: "" }, { ssnGiven: true }).some(m => m.id === "lt_followup"));
 check("a job row needs wage and hours", iwp.missing({ ...full, h1_wage: "" }, { ssnGiven: true }).some(m => m.id === "h1_wage"));
@@ -42,10 +41,13 @@ const noWork = { ...full, wh_current: "", h1_employer: "", h1_title: "", h1_star
 check("no work and no box ticked is missing", iwp.missing(noWork, { ssnGiven: true }).length > 0);
 check("'No earnings' box covers an empty chart", iwp.missing({ ...noWork, wh_none: "1" }, { ssnGiven: true }).length === 0);
 
-check("supports item 4 is a required paragraph", iwp.missing({ ...full, sup_short_why: "" }, { ssnGiven: true }).some(m => m.id === "sup_short_why" && m.problem === "missing"));
+check("supports item 4 is a required paragraph", iwp.missing({ ...full, sup_long_why: "" }, { ssnGiven: true }).some(m => m.id === "sup_long_why" && m.problem === "missing"));
 check("a one-word answer is not a paragraph", iwp.missing({ ...full, sup_long_why: "yes" }, { ssnGiven: true }).some(m => m.id === "sup_long_why" && /paragraph/.test(m.problem)));
-const qs = iwp.nextQuestion({ ...full, sup_short_why: "" }, { ssnGiven: true });
+const qs = iwp.nextQuestion({ ...full, sup_long_why: "" }, { ssnGiven: true });
 check("supports question asks for a paragraph, no Yes/No buttons", /write a paragraph/.test(qs.text) && !qs.options && !/Please give Please/.test(qs.text), qs);
+
+check("short-term goal items are not on the IWP", ["goal_short", "exp_short", "exp_short_why", "sup_short_why"].every(id => !iwp.fieldById(id)));
+check("short-term boxes stay blank and are not required", !iwp.missing(full, { ssnGiven: true }).length);
 
 // --- PDF ---
 const pdf = await iwp.fillPdf(full, "123-45-6789");
@@ -55,8 +57,8 @@ check("SSN written into the PDF", form.getTextField("ticketholder_ssn").getText(
 check("address composed", form.getTextField("ticketholder_address").getText() === "1 Main, Austin, TX 78701");
 check("date as MM/DD/YYYY", form.getTextField("discussion_date").getText() === "12/05/2026");
 check("business model ticked", form.getCheckBox("employment_model-1").isChecked() && !form.getCheckBox("employment_model-2").isChecked());
-check("yes/no ticks the right box", form.getCheckBox("goals_achieve1-2").isChecked() && !form.getCheckBox("goals_achieve1-1").isChecked());
-check("supports paragraph written and its Yes ticked", form.getTextField("goals_support1-1-1").getText() === PARA_S && form.getCheckBox("goals_support1-1").isChecked() && !form.getCheckBox("goals_support1-2").isChecked() && form.getCheckBox("goals_support2-1").isChecked());
+check("yes/no ticks the right box", form.getCheckBox("goals_achieve2-2").isChecked() && !form.getCheckBox("goals_achieve2-1").isChecked());
+check("supports paragraph written and its Yes ticked", form.getTextField("goals_support2-1-1").getText() === PARA_L && form.getCheckBox("goals_support2-1").isChecked() && !form.getCheckBox("goals_support2-2").isChecked());
 check("EN name and address are always Deaf Employment & Advocacy Firm", form.getTextField("en_name").getText() === "Deaf Employment & Advocacy Firm" && form.getTextField("employment_address").getText() === "2141 Country Brook Drive, Weatherford, Texas 76086");
 check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_wage1").getText() === "$15" && form.getTextField("history_hours1").getText() === "30");
 
@@ -65,7 +67,7 @@ check("a typed EN name/address is ignored (fixed for every client)", !("en_name"
 const d0 = iwp.cleanValues(iwp.newPlanDefaults("nobody_" + Date.now()));
 check("new plan starts with today, face to face, at the EN office", d0.disc_date === new Date().toISOString().slice(0, 10) && d0.disc_modality === "face" && /Weatherford/.test(d0.disc_location), d0);
 check("new plan starts with the usual answers", d0.lt_followup === "1" && d0.direct === "yes" && d0.coord === "no" && d0.terms_other === "no");
-const st = iwp.fillStats({ values: full, aiFilled: ["th_name", "goal_short", "goal_long"], prefilled: ["disc_date", "disc_modality", "disc_location", "lt_followup", "direct", "coord", "terms_other"] });
+const st = iwp.fillStats({ values: full, aiFilled: ["th_name", "th_city", "target_roles"], prefilled: ["disc_date", "disc_modality", "disc_location", "lt_followup", "direct", "coord", "terms_other"] });
 check("fill meter counts what was filled for staff", st.auto >= 12 && st.left === 0 && st.pct > 0 && st.pct <= 100, st);
 
 // --- SSN written by hand: PDF with the SSN box blank ---
@@ -96,7 +98,7 @@ fs.unlinkSync(tmp);
 check("extract keeps what the resume supports", ex.th_name === "Pat Doe");
 check("extract drops SSN-looking values and the ssn field", !("th_street" in ex) && !("ssn" in ex));
 check("extract never fills wages (asked instead)", !("h1_wage" in ex));
-check("Claude is asked to draft supports paragraphs and Section 4 services", /sup_short_why/.test(sent[0]) && /svc_search_why/.test(sent[0]) && /lt_followup_why/.test(sent[0]) && /Deaf Employment & Advocacy Firm/.test(sent[0]));
+check("Sections 3 and 4 are not written from the resume", !/sup_long_why|goal_long|svc_search_why|exp_long/.test(sent[0]) && /Do not write the goals/.test(sent[0]));
 const ans = await iwp.readAnswer({ th_name: "Pat Doe" }, ["th_zip"], "zip is 78701");
 check("answer read into the asked field", ans.th_zip === "78701" && !("ssn" in ans));
 check("what is sent to Claude has no ssn field listed", !sent.some(s => /- ssn: /.test(s)));
@@ -131,6 +133,20 @@ const e2 = iwp.deriveEarnings({ h1_employer: "A", h1_start: "01/01/2026", h1_end
 check("3-month job ending in March -> none of 3/6, 6/12", e2.wh_current === "" && e2.wh_3of6 === "" && e2.wh_6of12 === "" && e2.wh_12of18 === "" && e2.wh_none === "", e2);
 check("old job only -> no earnings in 18 months", iwp.deriveEarnings({ h1_employer: "A", h1_start: "01/01/2020", h1_end: "01/01/2021" }, "2026-12-05").wh_none === "1");
 check("unreadable date -> not guessed", iwp.deriveEarnings({ h1_employer: "A", h1_start: "spring", h1_end: "Present" }, "2026-12-05") === null);
+
+// --- Writing help (Sections 3 and 4) ---
+const wsent = [];
+iwp._setClientForTest({ beta: { messages: { create: async req => {
+  wsent.push(req);
+  return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ text: "Pat would like to work as a cashier and later lead a team.", note: "" }) }] };
+} } } });
+const w = await iwp.writeHelp({ values: { ...full, th_name: "Pat Doe" }, id: "goal_long", words: "wants cashier then lead team", instruction: "longer" });
+check("writing help returns the draft", w.text.startsWith("Pat would like"), w);
+const wtext = wsent[0].messages[0].content[0].text;
+check("writing help sends the staff words, the box, the facts and the request", /wants cashier then lead team/.test(wtext) && /long-term goal/.test(wtext) && /Pat Doe/.test(wtext) && /longer/i.test(wtext));
+check("writing help tells Claude never to add facts", /NEVER add facts/.test(wsent[0].system));
+check("writing help only for staff-written boxes", await iwp.writeHelp({ values: full, id: "th_name", words: "x" }).then(() => false, () => true));
+check("writing help refuses an SSN", await iwp.writeHelp({ values: full, id: "goal_long", words: "ssn 123-45-6789" }).then(() => false, () => true) && wsent.length === 1);
 
 console.log(fails ? "\n" + fails + " FAILED" : "\nALL PASSED");
 process.exit(fails ? 1 : 0);

@@ -38,6 +38,11 @@
   table.jobs{table-layout:fixed;min-width:760px}
   .missing .why{color:#e0b85a;font-size:12px}
   .choices{display:flex;gap:6px;flex-wrap:wrap;align-self:flex-start}
+  .wtools{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center}
+  .wtools button{background:#1d1533;border:1px solid #3d2d6b;color:#d9ccff;border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer}
+  .wtools button:disabled{opacity:.5;cursor:wait}
+  .wsug{margin-top:8px;padding:10px 12px;border-radius:8px;background:#1d1533;border:1px solid #6b4fd0;font-size:13px;line-height:1.5;white-space:pre-wrap;color:#e3dcff}
+  .wsug .wnote{color:#f0c24f;font-size:12px;margin-top:6px}
   .miss{border-left:3px solid #ff6b6b;padding-left:8px}
   .btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
   .btn:hover{filter:brightness(1.2)}
@@ -139,7 +144,7 @@
           <p class="note">Asks for what is missing. Type the client's answers here and it fills them in. Never type the SSN here.</p>
           <div class="chat" id="chat"></div>
           <div class="chatin">
-            <input type="text" id="chatIn" placeholder="Type the answer..." onkeydown="if(event.key==='Enter')sendChat()">
+            <input type="text" id="chatIn" placeholder="Type the answer, or your notes for a written box..." onkeydown="if(event.key==='Enter')sendChat()">
             <button class="btn purple" onclick="sendChat()" id="chatBtn">Send</button>
           </div>
           <button class="btn small" style="margin-top:8px" onclick="sendChat(true)" id="askBtn">Ask me the next questions</button>
@@ -253,7 +258,17 @@ function field(f) {
   } else {
     const tag = f.type === 'textarea' ? 'textarea' : 'input';
     wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label>' +
-      '<' + tag + (tag === 'input' ? ' type="' + (f.type || 'text') + '"' : '') + ' data-id="' + f.id + '" autocomplete="off"></' + tag + '>';
+      '<' + tag + (tag === 'input' ? ' type="' + (f.type || 'text') + '"' : '') + ' data-id="' + f.id + '" autocomplete="off"' +
+      (f.write ? ' placeholder="Your own words - rough notes are fine"' : '') + '></' + tag + '>';
+    if (f.write && SCHEMA.aiAvailable) {
+      const tools = document.createElement('div'); tools.className = 'wtools';
+      for (const [mode, text] of [['polish', '\u2728 Write it up professionally'], ['longer', 'Longer'], ['shorter', 'Shorter']]) {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+        b.onclick = () => writeBox(f.id, mode, tools);
+        tools.appendChild(b);
+      }
+      wrap.appendChild(tools);
+    }
   }
   return wrap;
 }
@@ -458,8 +473,9 @@ async function aiFill() {
 function renderChat() {
   const box = $('chat'); box.innerHTML = '';
   for (const m of (REC.chat || [])) addMsg(m.role === 'assistant' ? 'a' : 'u', m.text);
-  if (!(REC.chat || []).length) addMsg('a', 'Hi! I go through the SSA-1370 in order and ask for exactly what is still missing or not in the form\'s format. Upload the resume first so Claude can fill in what it says, then press "Ask me the next questions".');
+  if (!(REC.chat || []).length) addMsg('a', 'Hi! I go through the SSA-1370 in order and ask for exactly what is still missing or not in the form\'s format. Upload the resume first so Claude can fill in what it says, then press "Ask me the next questions". For the boxes you write in Sections 3 and 4, type your notes and I will write them up professionally - ask for longer, shorter or changes before you use it.');
   if (!SCHEMA.aiAvailable) { addMsg('w', 'Claude is not set up on this server, so typed answers cannot be read - fill the boxes highlighted in yellow, then press "Ask me the next questions".'); $('chatBtn').disabled = $('chatIn').disabled = true; }
+  else if (REC.draft) showDraftButtons();
 }
 function addMsg(kind, text) { const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; $('chat').appendChild(d); $('chat').scrollTop = 1e9; return d; }
 // Outline the boxes the assistant is asking about; Yes/No and option buttons.
@@ -489,18 +505,19 @@ async function tickEarnings() {
   refresh(REC);
   say((r.data.changed || []).length ? 'Section 2 boxes updated from the job chart (outlined in green). Tick "Earnings in the month prior to the month Ticket assigned" yourself if it applies.' : 'The boxes already match the job chart.', 'info');
 }
-async function sendChat(askOnly, choice) {
+async function sendChat(askOnly, choice, extra) {
   if (!REC || busy) return;
-  const inp = $('chatIn'); const text = askOnly || choice ? '' : inp.value.trim();
-  if (!askOnly && !choice && !text) return;
+  const inp = $('chatIn'); const text = askOnly || choice || extra ? '' : inp.value.trim();
+  if (!askOnly && !choice && !extra && !text) return;
   if (SSN_RE.test(text)) { inp.value = ''; addMsg('w', 'That looks like a Social Security Number. For privacy it is never sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.'); return; }
   if (text) addMsg('u', text);
-  if (choice) document.querySelectorAll('#chat .choices').forEach(e => e.remove());
+  if (choice || extra || text) document.querySelectorAll('#chat .choices').forEach(e => e.remove());
+  if (extra) addMsg('u', { draft: 'Use this', own: 'Use my own words' }[extra.accept] || { longer: 'Make it longer', shorter: 'Make it shorter', again: 'Try again' }[extra.revise] || '');
   inp.value = '';
   busy = true; $('chatBtn').disabled = true;
   const thinking = document.createElement('div'); thinking.className = 'msg a'; thinking.textContent = '...'; $('chat').appendChild(thinking);
   await saveNow();
-  const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, choice: choice || null, values: collect(), ssnGiven: ssnOK() }));
+  const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, choice: choice || null, ...(extra || {}), values: collect(), ssnGiven: ssnOK() }));
   thinking.remove(); busy = false; $('chatBtn').disabled = false;
   if (!r.ok) { addMsg('w', r.error); return; }
   REC = r.data;
@@ -511,7 +528,41 @@ async function sendChat(askOnly, choice) {
   if (choice) { const last = (REC.chat || []).filter(m => m.role === 'user').pop(); if (last) addMsg('u', last.text); }
   addMsg(r.data.blocked ? 'w' : 'a', r.data.reply || '');
   if (!r.data.blocked) showAsk(r.data.ask);
+  if (r.data.draft) showDraftButtons();
   inp.focus();
+}
+
+// ---------------- writing help (Sections 3 and 4) ----------------
+// The staff member's words in a box -> a professional draft under it, which
+// they can use or dismiss. Nothing changes in the form until "Use this".
+async function writeBox(id, mode, tools) {
+  const box = document.querySelector('[data-id="' + id + '"]'); const words = box.value.trim();
+  if (!words) { say('Type a few words in the box first - rough notes are fine.', 'err'); box.focus(); return; }
+  if (SSN_RE.test(words)) { say('That looks like a Social Security Number - it is never sent to the AI.', 'err'); return; }
+  tools.querySelectorAll('button').forEach(b => b.disabled = true);
+  const old = tools.parentElement.querySelector('.wsug'); if (old) old.remove();
+  const sug = document.createElement('div'); sug.className = 'wsug'; sug.textContent = 'Writing...'; tools.after(sug);
+  const r = await api('/api/iwp/' + REC.id + '/write', json({ id, words, mode, values: collect() }));
+  tools.querySelectorAll('button').forEach(b => b.disabled = false);
+  if (!r.ok) { sug.remove(); say(r.error, 'err'); return; }
+  sug.textContent = r.data.text;
+  if (r.data.note) { const n = document.createElement('div'); n.className = 'wnote'; n.textContent = 'Note: ' + r.data.note; sug.appendChild(n); }
+  const row = document.createElement('div'); row.className = 'wtools';
+  const use = document.createElement('button'); use.textContent = '\u2713 Use this';
+  use.onclick = async () => { box.value = r.data.text; box.dispatchEvent(new Event('input', { bubbles: true })); sug.remove(); await saveNow(); };
+  const no = document.createElement('button'); no.textContent = 'Dismiss'; no.onclick = () => sug.remove();
+  row.append(use, no); sug.appendChild(row);
+}
+// Buttons under a chat draft.
+function showDraftButtons() {
+  document.querySelectorAll('#chat .choices').forEach(e => e.remove());
+  const row = document.createElement('div'); row.className = 'choices';
+  for (const [label, extra, cls] of [['\u2713 Use this', { accept: 'draft' }, 'purple'], ['Longer', { revise: 'longer' }], ['Shorter', { revise: 'shorter' }], ['Try again', { revise: 'again' }], ['Use my own words', { accept: 'own' }]]) {
+    const b = document.createElement('button'); b.className = 'btn small ' + (cls || ''); b.textContent = label;
+    b.onclick = () => sendChat(false, null, extra);
+    row.appendChild(b);
+  }
+  $('chat').appendChild(row); $('chat').scrollTop = 1e9;
 }
 
 // ---------------- finish ----------------

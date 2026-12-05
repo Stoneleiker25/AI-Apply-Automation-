@@ -182,6 +182,10 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
   // missing items in form order. Claude only reads the typed answer.
   //   { message } a typed answer      { choice: {id, value} } a Yes/No button
   //   neither: just ask the next question
+  // For the boxes the staff member writes (Sections 3 and 4) it works like a
+  // writing assistant: their words become a professional draft (rec.draft)
+  // that they change by chatting or with { revise: "longer"|"shorter"|"again" },
+  // then put in the form with { accept: "draft" | "own" } (own = their words as typed).
   app.post("/api/iwp/:id/assist", async (req, res) => {
     const rec = get(req, res); if (!rec) return;
     const body = req.body || {};
@@ -194,12 +198,27 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
       const q = iwp.nextQuestion(rec.values, { ssnGiven });
       rec.lastAsk = { ids: q.ids, t: Date.now() };
       const NL = String.fromCharCode(10);
-      const reply = (lead ? lead + NL + NL : "") + q.text + (q.total > 1 ? NL + "(" + q.total + " items left)" : "");
+      const writeHint = q.ids.length === 1 && iwp.isWriteField(q.ids[0]) ? NL + "Type it in your own words - rough notes are fine. I will write it up professionally for you to check before it goes in the form." : "";
+      const reply = (lead ? lead + NL + NL : "") + q.text + writeHint + (q.total > 1 ? NL + "(" + q.total + " items left)" : "");
       rec.chat.push({ role: "assistant", text: reply, t: Date.now() });
       rec.chat = rec.chat.slice(-60);
       iwp.save(rec);
       res.json({ ...view(rec, ssnGiven), reply, updates: updates || {}, ask: q });
     };
+    const label = id => { const f = iwp.fieldById(id) || {}; return f.label || id; };
+
+    // Put the draft (or the staff member's own words) in the form.
+    if (body.accept && rec.draft) {
+      const d = rec.draft, text = body.accept === "own" ? d.words : d.text;
+      const upd = iwp.cleanValues({ [d.id]: text });
+      rec.draft = null;
+      if (!Object.keys(upd).length) return finish("That text could not be used.", {});
+      Object.assign(rec.values, upd);
+      rec.chat.push({ role: "user", text: body.accept === "own" ? "Use my own words" : "Use this", t: Date.now(), who: who(req) });
+      iwp.log(rec, who(req), "assistant recorded: " + d.id + (body.accept === "own" ? " (staff's own words)" : " (AI-written draft accepted)"));
+      return finish("Added to \"" + label(d.id) + "\".", upd);
+    }
+    if (!msg && !body.revise && !body.choice) rec.draft = null;
     const named = ids => ids.map(id => { const f = iwp.fieldById(id) || {}; return f.hist ? f.label : (f.ask || f.label || id); }).join(", ");
 
     if (body.choice && body.choice.id) {
@@ -211,7 +230,7 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
       iwp.log(rec, who(req), "assistant recorded: " + body.choice.id);
       return finish("Recorded.", upd);
     }
-    if (!msg) return finish("", {});
+    if (!msg && !body.revise) return finish("", {});
 
     // An SSN never goes to Claude and is never kept in the chat.
     if (iwp.looksLikeSSN(msg)) {
@@ -219,6 +238,31 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
       return res.json({ ...view(rec, ssnGiven), reply: "That looks like a Social Security Number. For privacy it is not sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.", updates: {}, blocked: true });
     }
     if (!iwp.aiAvailable()) return res.status(503).json({ error: "Claude is not set up on this server, so typed answers cannot be read. Fill the highlighted boxes instead." });
+    // Writing help: a draft is open, or the box just asked is one staff write.
+    const target = rec.draft ? rec.draft.id : (asked.length === 1 && iwp.isWriteField(asked[0]) ? asked[0] : null);
+    if (target) {
+      if (msg) rec.chat.push({ role: "user", text: msg, t: Date.now(), who: who(req) });
+      else rec.chat.push({ role: "user", text: { longer: "Make it longer", shorter: "Make it shorter", again: "Try again" }[body.revise] || "Rewrite", t: Date.now(), who: who(req) });
+      try {
+        const words = rec.draft ? rec.draft.text : msg;
+        const instruction = body.revise || (rec.draft ? msg : "polish");
+        const out = await iwp.writeHelp({ values: rec.values, id: target, words, instruction });
+        rec.draft = { id: target, text: out.text, words: rec.draft ? rec.draft.words : msg, t: Date.now() };
+        const NL = String.fromCharCode(10);
+        const reply = "Here is a version for \"" + label(target) + "\":" + NL + NL + out.text + (out.note ? NL + NL + "Note: " + out.note : "") +
+          NL + NL + "Press \"Use this\", or tell me what to change (for example: longer, more formal, add that ...).";
+        rec.chat.push({ role: "assistant", text: reply, t: Date.now() });
+        rec.chat = rec.chat.slice(-60);
+        iwp.log(rec, who(req), "writing help: " + target);
+        iwp.save(rec);
+        return res.json({ ...view(rec, ssnGiven), reply, updates: {}, draft: rec.draft, ask: { ids: [target] } });
+      } catch (e) {
+        console.error("[iwp write] " + e.message);
+        iwp.save(rec);
+        return res.status(500).json({ error: e.message });
+      }
+    }
+
     rec.chat.push({ role: "user", text: msg, t: Date.now(), who: who(req) });
     try {
       const updates = await iwp.readAnswer(rec.values, asked, msg);
@@ -236,6 +280,26 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
       console.error("[iwp assist] " + e.message);
       iwp.save(rec);
       res.status(500).json({ error: e.message });
+    }
+  });
+
+  // Writing help for one box (the buttons under each Section 3/4 box). Returns
+  // a draft only - the staff member decides whether to use it.
+  app.post("/api/iwp/:id/write", async (req, res) => {
+    const rec = get(req, res); if (!rec) return;
+    const body = req.body || {};
+    if (!iwp.aiAvailable()) return res.status(503).json({ error: "Claude is not set up on this server." });
+    const words = String(body.words || "").trim();
+    if (!words) return res.status(400).json({ error: "Type a few words in the box first - rough notes are fine." });
+    applyValues(req, rec, body.values);
+    try {
+      const out = await iwp.writeHelp({ values: rec.values, id: body.id, words, instruction: body.mode || body.instruction });
+      iwp.log(rec, who(req), "writing help: " + body.id);
+      iwp.save(rec);
+      res.json(out);
+    } catch (e) {
+      console.error("[iwp write] " + e.message);
+      res.status(/Social Security|Section 3 and 4/.test(e.message) ? 400 : 500).json({ error: e.message });
     }
   });
 

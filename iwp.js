@@ -95,9 +95,9 @@ const SERVICES_LONG = [
   ["lt_other", "Other (specify)", "supports_long4-1"],
 ];
 const svc = ([id, label, pdf], ref, group, extra = {}) => [
-  { id, label, type: "check", pdf, why: id + "_why", ref, group, ai: true, ...extra },
-  { id: id + "_why", label: "Explain how \"" + label.replace(/^.*: /, "") + "\" helps the " + (group === "lt" ? "long" : "short") + "-term goal", type: "textarea", pdf: pdf + "-1", sub: true, ref, ai: true,
-    ask: "How will \"" + label.replace(/^.*: /, "") + "\" help the Ticketholder's " + (group === "lt" ? "long" : "short") + "-term goal? (for the staff member)", grp: id },
+  { id, label, type: "check", pdf, why: id + "_why", ref, group, ...extra },
+  { id: id + "_why", label: "Explain how \"" + label.replace(/^.*: /, "") + "\" contributes to the " + (group === "lt" ? "long-term goal" : "goal (short-term service)"), type: "textarea", pdf: pdf + "-1", sub: true, ref, write: true,
+    ask: "How will \"" + label.replace(/^.*: /, "") + "\" help the Ticketholder reach the " + (group === "lt" ? "long-term goal" : "goal") + "? (for the staff member)", grp: id },
 ];
 
 export const MAX_JOBS = 9;
@@ -185,22 +185,19 @@ export const SECTIONS = [
   {
     title: "Part Two: Documentation of EN-Ticketholder Discussion",
     sub: "Section 3: Ticketholder's Employment Goals",
+    note: "Written by you with the Ticketholder, in your own words. Rough notes are fine: the ✨ buttons under each box (or the AI assistant) turn them into clear, professional sentences for you to check.",
     fields: [
-      { id: "goal_short", ref: S3 + ", item 1", label: "1. Describe short-term goal (next 3-18 months)", type: "textarea", pdf: "goals_short", req: true, ai: true, grp: "goals", ask: "the short-term goal (next 3-18 months)" },
-      { id: "goal_long", ref: S3 + ", item 2", label: "2. Describe long-term goal", type: "textarea", pdf: "goals_long", req: true, ai: true, grp: "goals", ask: "the long-term goal" },
-      { id: "exp_short", ref: S3 + ", item 3", label: "3. Has the Ticketholder's previous employment provided any experience relative to the achievement of the Short-term goal above?", type: "yesno", req: true, ai: true,
-        pdf: yes("goals_achieve1-1", "goals_achieve1-2"), why: "exp_short_why", whyOn: "yes", grp: "exp_short", ask: "Has previous employment given experience toward the SHORT-term goal? (Yes/No)" },
-      { id: "exp_short_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (short-term goal)", type: "textarea", pdf: "goals_achieve1-1-1", sub: true, ai: true, grp: "exp_short", ask: "what experience helps the short-term goal" },
-      { id: "exp_long", ref: S3 + ", item 3", label: "...relative to the achievement of the Long-term goal above?", type: "yesno", req: true, ai: true,
+      { id: "goal_long", ref: S3 + ", item 2", label: "2. Describe long-term goal", type: "textarea", pdf: "goals_long", req: true, write: true, grp: "goal_long", ask: "the long-term goal" },
+      { id: "exp_long", ref: S3 + ", item 3", label: "3. Has the Ticketholder's previous employment provided any experience relative to the achievement of the Long-term goal above?", type: "yesno", req: true,
         pdf: yes("goals_achieve2-1", "goals_achieve2-2"), why: "exp_long_why", whyOn: "yes", grp: "exp_long", ask: "Has previous employment given experience toward the LONG-term goal? (Yes/No)" },
-      { id: "exp_long_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (long-term goal)", type: "textarea", pdf: "goals_achieve2-1-1", sub: true, ai: true, grp: "exp_long", ask: "what experience helps the long-term goal" },
+      { id: "exp_long_why", ref: S3 + ", item 3", label: "If \"Yes\" please explain (long-term goal)", type: "textarea", pdf: "goals_achieve2-1-1", sub: true, write: true, grp: "exp_long", ask: "what experience helps the long-term goal" },
+      // Only the long-term items are used: the short-term goal (item 1) and
+      // the short-term parts of items 3 and 4 are left out by the EN's choice
+      // and stay blank on the PDF.
       // Item 4 is always answered with a written paragraph (no Yes/No in the
       // app). On the PDF the paragraph goes in the explanation box and "Yes"
       // is ticked for it.
-      { id: "sup_short_why", ref: S3 + ", item 4", label: "4. Additional supports and services the Ticketholder requires to achieve the Short-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph", ai: true,
-        pdf: "goals_support1-1-1", tickWhenFilled: "goals_support1-1", grp: "sup_short_why",
-        ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the SHORT-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
-      { id: "sup_long_why", ref: S3 + ", item 4", label: "...to achieve the Long-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph", ai: true,
+      { id: "sup_long_why", ref: S3 + ", item 4", label: "4. Additional supports and services the Ticketholder requires to achieve the Long-term goal above (write a paragraph)", type: "textarea", req: true, fmt: "paragraph", write: true,
         pdf: "goals_support2-1-1", tickWhenFilled: "goals_support2-1", grp: "sup_long_why",
         ask: "Please write a paragraph on the additional supports and services the Ticketholder requires to achieve the LONG-term goal (what is needed, who provides it and how it helps). (for the staff member)" },
     ],
@@ -208,16 +205,16 @@ export const SECTIONS = [
   {
     title: "Part Two: Documentation of EN-Ticketholder Discussion",
     sub: "Section 4: EN Supports and Services",
-    note: "1. Short-term (Initial Job Acquisition) and 2. Long-term (Ongoing Employment Support): check all blocks that apply and explain how each service contributes to the goal.",
+    note: "1. Short-term (Initial Job Acquisition) and 2. Long-term (Ongoing Employment Support): check all blocks that apply and explain how each service contributes to the goal. Written by you - the ✨ buttons (or the AI assistant) help with the wording.",
     fields: [
       ...SERVICES_SHORT.flatMap(s => svc(s, S4 + ", item 1", "svc")),
       ...SERVICES_LONG.flatMap(s => svc(s, S4 + ", item 2", "lt", s[0] === "lt_followup" ? { mandatory: true } : {})),
       { id: "direct", ref: S4 + ", item 3", label: "3. Will the EN directly provide the supports and services above?", type: "yesno", req: true,
         pdf: yes("supports_direct1-1", "supports_direct1-2"), why: "providers", whyOn: "no", grp: "direct", ask: "Will the EN directly provide the supports and services above? (Yes/No - for the staff member)" },
-      { id: "providers", ref: S4 + ", item 4", label: "4. If known, list the names of the provider(s) to whom you will refer the Ticketholder, along with the services provided", type: "textarea", pdf: "supports_direct1-2-1", sub: true, grp: "direct", ask: "the provider(s) the Ticketholder will be referred to, and their services" },
+      { id: "providers", ref: S4 + ", item 4", label: "4. If known, list the names of the provider(s) to whom you will refer the Ticketholder, along with the services provided", type: "textarea", pdf: "supports_direct1-2-1", sub: true, write: true, grp: "direct", ask: "the provider(s) the Ticketholder will be referred to, and their services" },
       { id: "coord", ref: S4 + ", item 5", label: "5. Will the EN coordinate or arrange for medical and/or related health services to the Ticketholder?", type: "yesno", req: true,
         pdf: yes("supports_coordinate1-1", "supports_coordinate1-2"), why: "coord_why", whyOn: "yes", grp: "coord", ask: "Will the EN coordinate or arrange medical and/or related health services? (Yes/No - for the staff member)" },
-      { id: "coord_why", ref: S4 + ", item 5", label: "If \"Yes,\" please explain", type: "textarea", pdf: "supports_coordinate1-1-1", sub: true, grp: "coord", ask: "which medical/health services the EN will coordinate" },
+      { id: "coord_why", ref: S4 + ", item 5", label: "If \"Yes,\" please explain", type: "textarea", pdf: "supports_coordinate1-1-1", sub: true, write: true, grp: "coord", ask: "which medical/health services the EN will coordinate" },
     ],
   },
   {
@@ -607,11 +604,7 @@ Rules:
 - "wh_current": "1" only when a job is marked current/present.
 - "th_state": two-letter US state abbreviation. "th_phone": 10 digits as 512-555-0100.
 - "target_roles": 1-3 realistic job titles to search for, comma separated, based on the resume's most recent and strongest experience.
-- "goal_short"/"goal_long": a short, plain first draft the staff member will review with the Ticketholder (short-term: the kind of job to get in the next 3-18 months; long-term: where that leads). Third person ("Obtain ...").
-- "exp_short"/"exp_long": "yes" or "no" - whether past jobs on the resume give relevant experience for that goal; when "yes", explain in one sentence in "exp_short_why"/"exp_long_why", naming the jobs.
-- "sup_short_why"/"sup_long_why": a first-draft paragraph (3-5 full sentences) for each goal on the additional supports and services the Ticketholder requires - what is needed, who provides it (the EN is Deaf Employment & Advocacy Firm) and how it helps reach that goal. Base it on the resume and the goals.
-- Section 4 services: tick ("1") the short-term services that fit this person - always "svc_search" (job search), plus any others the resume and goals point to (e.g. "svc_training" when the goal needs a credential the resume lacks, "svc_development"/"svc_placement" for a career change). Tick "lt_retention" and "lt_advancement" when they fit the long-term goal. For every service you tick, AND for "lt_followup" (always ticked), write one or two sentences in its "_why" field on how that service helps the goal.
-- Never assume a disability, diagnosis, health need or accommodation the resume does not state; leave "svc_accommodation" and "svc_benefits" for the staff member unless the resume clearly calls for them.
+- Do not write the goals or anything in Part Two, Sections 3 and 4: the staff member writes those with the Ticketholder.
 - Keep values plain - no commentary.`;
 
 const FIELDS_SCHEMA = {
@@ -734,4 +727,68 @@ export function applyFields(v) {
   if (jobs.length) out.employmentHistory = jobs.join("\n");
   for (const k of Object.keys(out)) if (!out[k]) delete out[k];
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Writing help for Part Two, Sections 3 and 4 (the boxes marked write: true).
+// The staff member writes in their own words; Claude turns rough notes into
+// clear, professional sentences, or changes a draft as asked (longer,
+// shorter, "add that..."). It never adds facts the staff member or the
+// form does not give. The staff member always accepts the result.
+// ---------------------------------------------------------------------------
+export const isWriteField = id => !!(BY_ID.get(id) || {}).write;
+
+const WRITE_SYSTEM = `You are a writing assistant for staff at ${FIXED_EN.en_name}, an Employment Network (EN) in Social Security's Ticket to Work program. A staff member is meeting a Ticketholder in person and filling in Form SSA-1370, the Individual Work Plan (IWP). They give you their own words for one box on the form; you write the text for that box.
+
+Rules:
+- Keep every fact the staff member gave. NEVER add facts of your own: no new employers, job titles, dates, numbers, places, services, providers, training, disabilities, diagnoses, health needs or accommodations that the staff member's words or the form details below do not state.
+- You may turn notes into full sentences, put ideas in a clear order, and say how something helps the Ticketholder's goal - using only the facts given.
+- Tone: professional, warm and respectful. Person-first, strengths-based language. Plain English a Ticketholder can read. Refer to the Ticketholder by first name (from the form details) or as "the Ticketholder"; do not guess gender - use their name or "they".
+- Length: goals 1-3 sentences; "explain" boxes 1-3 sentences; paragraph boxes 3-5 sentences - unless the staff member asks for longer or shorter.
+- When the staff member asks for a change to the current draft, change only what they ask and keep the rest.
+- Never write a Social Security Number.
+- "text": only the words for the box - no heading, quotes or commentary. "note": one short sentence naming anything important that seems to be missing for this box (or "" if nothing).`;
+
+const WRITE_SCHEMA = {
+  type: "object",
+  properties: { text: { type: "string" }, note: { type: "string" } },
+  required: ["text", "note"], additionalProperties: false,
+};
+
+export const WRITE_MODES = {
+  polish: "Write this up clearly and professionally.",
+  longer: "Make it longer and more detailed - full sentences, explaining how it helps the goal - but still add no new facts.",
+  shorter: "Make it shorter and simpler, keeping the key facts.",
+  again: "Write it again in a different way.",
+};
+
+// values: the form; id: the box; words: the staff member's text (notes or
+// the current draft); instruction: what to do (a WRITE_MODES key or their
+// own words, e.g. "add that she takes the bus").
+export async function writeHelp({ values, id, words, instruction }) {
+  const f = BY_ID.get(id);
+  if (!f || !f.write) throw new Error("The writing help is for the Section 3 and 4 boxes.");
+  if (looksLikeSSN(words) || looksLikeSSN(instruction)) throw new Error("That looks like a Social Security Number - it is never sent to the AI.");
+  const v = values || {};
+  const ctx = [];
+  const add = (label, val) => { if (val && !looksLikeSSN(val)) ctx.push("- " + label + ": " + String(val).slice(0, 1500)); };
+  add("Ticketholder's name", v.th_name);
+  add("Jobs to apply for", v.target_roles);
+  for (let n = 1; n <= MAX_JOBS; n++) {
+    const e = v[historyId(n, "employer")], t = v[historyId(n, "title")];
+    if (e || t) add("Recent job " + n, [t, e].filter(Boolean).join(" at ") + (v[historyId(n, "end")] === "Present" ? " (current)" : ""));
+  }
+  if (id !== "goal_long") add("Long-term goal", v.goal_long);
+  const ticked = ALL.filter(x => x.type === "check" && (x.group === "svc" || x.group === "lt") && v[x.id] === "1").map(x => x.label);
+  if (ticked.length) add("EN services ticked", ticked.join("; "));
+  const text =
+    "FORM BOX: " + f.label + " (" + f.ref + ")" +
+    "\n\nFORM DETAILS (facts you may use):\n" + (ctx.join("\n") || "(none yet)") +
+    "\n\nSTAFF MEMBER'S WORDS:\n" + String(words || "").slice(0, 6000) +
+    "\n\nWHAT TO DO: " + (WRITE_MODES[instruction] || String(instruction || WRITE_MODES.polish).slice(0, 1000));
+  const out = await callClaude({ system: WRITE_SYSTEM, content: [{ type: "text", text }], schema: WRITE_SCHEMA, maxTokens: 2000 });
+  const t = String(out.text || "").trim();
+  if (!t) throw new Error("Claude did not return any text. Please try again.");
+  if (looksLikeSSN(t)) throw new Error("The draft contained something that looks like an SSN, so it was not used.");
+  return { text: t, note: String(out.note || "").trim() };
 }
