@@ -182,7 +182,7 @@ const errs = []; p2.on("pageerror", e => errs.push(e.message));
 let captured = null;
 await p2.route("**/api/start", async r => { captured = JSON.parse(r.request().postData() || "{}"); await r.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
 try {
-  await p2.goto(base, { waitUntil: "domcontentloaded" });
+  await p2.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   check("Disability Status defaults to Yes", (await p2.inputValue("#disability")) === "yes");
   await p2.fill("#clientName", "Test Client Gamma");

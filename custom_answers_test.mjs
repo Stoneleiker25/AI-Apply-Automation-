@@ -64,7 +64,7 @@ const errs = []; p2.on("pageerror", e => errs.push(e.message));
 let captured = null;
 await p2.route("**/api/start", async r => { captured = JSON.parse(r.request().postData() || "{}"); await r.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
 try {
-  await p2.goto(base, { waitUntil: "domcontentloaded" });
+  await p2.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   const lbl = await p2.$eval("#criminalHistory", s => s.closest(".form-group").querySelector("label").textContent);
   check("the felony control is labeled clearly", /felony/i.test(lbl), lbl);

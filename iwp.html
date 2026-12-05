@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>IWP (SSA-1370) - AI Job Automation</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}
+  .container{max-width:1240px;margin:0 auto;padding:32px 20px 80px}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#111118;border:1px solid #1e1e2e;color:#9ab}
+  .tabs a.on{background:#241a3d;border-color:#3d2d6b;color:#b9a6f0;font-weight:700}
+  h1{font-size:26px;color:#fff;margin-bottom:4px}
+  .subtitle{color:#666;font-size:14px;margin-bottom:20px}
+  .card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-bottom:16px}
+  .card h2{font-size:13px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+  .note{font-size:12px;color:#8b93a7;margin-bottom:12px;line-height:1.5}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+  .f{display:flex;flex-direction:column;gap:5px}
+  .f.wide{grid-column:1/-1}
+  label.l{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.8px}
+  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:10px 12px;color:#fff;font-family:inherit;font-size:14px;outline:none;width:100%;color-scheme:dark}
+  textarea{min-height:64px;resize:vertical}
+  input:focus,textarea:focus{border-color:#4f8fff}
+  .opts{display:flex;gap:14px;flex-wrap:wrap;padding:4px 0}
+  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:14px;color:#ccc;cursor:pointer}
+  .opts input,.chk input{width:17px;height:17px;accent-color:#4f8fff}
+  .sub{margin:2px 0 0 24px}
+  .ai{box-shadow:0 0 0 2px #8f6cf0 !important;border-radius:8px}
+  .upd{box-shadow:0 0 0 2px #5fd38d !important;border-radius:8px}
+  .miss{border-left:3px solid #ff6b6b;padding-left:8px}
+  .btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
+  .btn:hover{filter:brightness(1.2)}
+  .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+  .btn.primary{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}
+  .btn.purple{background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff}
+  .btn.green{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff}
+  .btn.red{background:#2a1418;color:#ff8a8a}
+  .btn.small{padding:6px 10px;font-size:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;text-align:left;padding:6px;border-bottom:1px solid #1e1e2e}
+  td{padding:6px;border-bottom:1px solid #141420;vertical-align:middle}
+  td input{padding:7px 8px;font-size:13px}
+  .st{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
+  .st-draft{background:#2e2610;color:#e0b85a}.st-exported{background:#132544;color:#8fb4ff}.st-sent{background:#132544;color:#8fb4ff}
+  .st-approved{background:#12321f;color:#5fd38d}.st-transferred{background:#1c2029;color:#8b93a7}
+  .layout{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
+  @media(max-width:980px){.layout{grid-template-columns:1fr}.side{position:static !important;max-height:none}}
+  .side{position:sticky;top:12px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 24px);overflow-y:auto}
+  .steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+  .step{font-size:12px;padding:6px 10px;border-radius:20px;background:#111118;border:1px solid #1e1e2e;color:#666}
+  .step.done{color:#5fd38d;border-color:#1f4a31}.step.now{color:#fff;border-color:#4f8fff;background:#132544}
+  .upload{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;font-size:13px;color:#888}
+  .upload:hover{border-color:#8f6cf0}.upload.has{border-color:#4caf50;background:rgba(76,175,80,.07);color:#5fd38d}
+  .chat{height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px;margin-bottom:10px}
+  .msg{padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;max-width:92%;white-space:pre-wrap}
+  .msg.a{background:#1d1533;border:1px solid #3d2d6b;color:#e3dcff;align-self:flex-start}
+  .msg.u{background:#132544;color:#cfe0ff;align-self:flex-end}
+  .msg.w{background:#2a1418;color:#ffb4b4;align-self:flex-start}
+  .chatin{display:flex;gap:8px}
+  .missing{font-size:13px;max-height:260px;overflow-y:auto}
+  .missing div{padding:5px 0;border-bottom:1px solid #141420;cursor:pointer;color:#ffb4b4}
+  .missing div:hover{color:#fff}
+  .missing .sec{color:#666;font-size:11px}
+  .ok{color:#5fd38d;font-weight:700}
+  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:10px;padding:14px}
+  .ssnbox input{font-size:18px;letter-spacing:2px;max-width:220px}
+  .msgbar{display:none;padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px}
+  .msgbar.err{display:block;background:#2a1418;color:#ffb4b4;border:1px solid #4a1f26}
+  .msgbar.info{display:block;background:#132544;color:#8fb4ff;border:1px solid #23395e}
+  .actions{display:flex;flex-direction:column;gap:8px}
+  .muted{color:#666;font-size:12px}
+  .hidden{display:none !important}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .saved{font-size:11px;color:#666;text-align:right}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="tabs"><a href="/">&#8592; Home</a><a href="/iwp" class="on">3. IWP</a><a href="/apply">1. Apply</a></div>
+  <h1>IWP - Individual Work Plan</h1>
+  <p class="subtitle">Form SSA-1370 (Ticket to Work). The IWP comes before any applications: complete it with the client, export the PDF, email it to the admin, and once approved send it to Apply.</p>
+  <div id="msg" class="msgbar"></div>
+
+  <!-- List of plans -->
+  <div id="listView" class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+      <h2 style="margin:0">Individual Work Plans</h2>
+      <button class="btn primary" onclick="newPlan()">+ New IWP</button>
+    </div>
+    <div id="plans" class="muted">Loading...</div>
+  </div>
+
+  <!-- One plan -->
+  <div id="editView" class="hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <div><a href="#" onclick="showList();return false" style="color:#4f8fff;text-decoration:none;font-size:13px">&#8592; All plans</a>
+        <span style="font-size:20px;font-weight:700;color:#fff;margin-left:10px" id="planName"></span>
+        <span id="planStatus" class="st" style="margin-left:8px"></span></div>
+      <div class="saved" id="savedNote"></div>
+    </div>
+    <div class="steps" id="steps"></div>
+
+    <div class="layout">
+      <div>
+        <div class="card">
+          <h2>Resume</h2>
+          <p class="note">Upload the client's resume (PDF, usually 1-9 pages). <span id="aiNote"></span></p>
+          <div class="upload" id="upload" onclick="document.getElementById('resumeFile').click()">
+            <input type="file" id="resumeFile" accept=".pdf,.txt" class="hidden" onchange="uploadResume(this)">
+            <div id="uploadText">&#128196; Click to upload the resume</div>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn purple hidden" id="aiFillBtn" onclick="aiFill()">&#10024; Fill the IWP from the resume (Claude)</button>
+            <a class="btn small hidden" id="resumeLink" target="_blank" style="text-decoration:none">View resume</a>
+          </div>
+        </div>
+        <div id="form"></div>
+      </div>
+
+      <div class="side">
+        <div class="card">
+          <h2>Still missing</h2>
+          <div id="missing" class="missing"></div>
+        </div>
+        <div class="card" id="assistCard">
+          <h2>&#10024; AI assistant</h2>
+          <p class="note">Asks for what is missing. Type the client's answers here and it fills them in. Never type the SSN here.</p>
+          <div class="chat" id="chat"></div>
+          <div class="chatin">
+            <input type="text" id="chatIn" placeholder="Type the answer..." onkeydown="if(event.key==='Enter')sendChat()">
+            <button class="btn purple" onclick="sendChat()" id="chatBtn">Send</button>
+          </div>
+          <button class="btn small" style="margin-top:8px" onclick="sendChat(true)" id="askBtn">Ask me the next questions</button>
+        </div>
+        <div class="card">
+          <h2>Finish</h2>
+          <div class="actions">
+            <button class="btn" onclick="saveNow(true)">&#128190; Save draft</button>
+            <button class="btn primary" id="exportBtn" onclick="exportPdf()">&#11015; Export SSA-1370 PDF</button>
+            <div class="muted" id="exportHint"></div>
+            <button class="btn" id="sentBtn" onclick="markSent()">&#9993; I emailed the PDF to the admin</button>
+            <button class="btn green hidden" id="approveBtn" onclick="approve()">&#10003; Approve this IWP (admin / CEO)</button>
+            <button class="btn green" id="transferBtn" onclick="transfer()">&#10140; Send IWP + resume to Apply</button>
+            <div class="muted" id="transferHint"></div>
+            <button class="btn red small" onclick="delPlan()" style="margin-top:6px">Delete this IWP</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SSN_RE = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/;
+let SCHEMA = null, REC = null, saveTimer = null, busy = false;
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); } catch { return { ok: false, error: 'Cannot reach the server. Please try again.' }; }
+  let d = null; try { d = await r.json(); } catch {}
+  if (!r.ok) return { ok: false, status: r.status, error: (d && d.error) || ('Server error (HTTP ' + r.status + ')'), data: d };
+  return { ok: true, data: d || {} };
+}
+const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+function say(text, kind) { const m = $('msg'); m.textContent = text || ''; m.className = 'msgbar' + (text ? ' ' + (kind || 'info') : ''); if (text) window.scrollTo({ top: 0, behavior: 'smooth' }); }
+const STATUS = { draft: 'Draft', exported: 'PDF exported', sent: 'Emailed to admin', approved: 'Approved', transferred: 'Sent to Apply' };
+const stBadge = st => '<span class="st st-' + st + '">' + (STATUS[st] || st) + '</span>';
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------------- list ----------------
+async function showList() {
+  clearTimeout(saveTimer);
+  if (REC) await saveNow();
+  REC = null; $('ssnInput') && ($('ssnInput').value = '');
+  history.replaceState(null, '', '/iwp');
+  $('editView').classList.add('hidden'); $('listView').classList.remove('hidden');
+  say('');
+  const r = await api('/api/iwp');
+  const box = $('plans');
+  if (!r.ok) { box.textContent = r.error; return; }
+  const plans = r.data.plans || [];
+  if (!plans.length) { box.innerHTML = 'No IWPs yet. Press <b>+ New IWP</b> to start one with a client.'; return; }
+  let h = '<table><tr><th>Client</th><th>Status</th><th>Missing</th><th>Resume</th><th>Updated</th><th>By</th><th></th></tr>';
+  for (const p of plans) {
+    h += '<tr><td><b style="color:#ddd">' + esc(p.name) + '</b></td><td>' + stBadge(p.status) +
+      (p.approvedBy ? ' <span class="muted">by ' + esc(p.approvedBy) + '</span>' : '') + '</td><td>' +
+      (p.missing ? '<span style="color:#ffb4b4">' + p.missing + '</span>' : '<span class="ok">0</span>') + '</td><td class="muted">' +
+      esc(p.resume || '-') + '</td><td class="muted">' + new Date(p.updatedAt).toLocaleString() + '</td><td class="muted">' + esc(p.createdBy || '') +
+      '</td><td><button class="btn small" onclick="openPlan(\'' + p.id + '\')">Open</button></td></tr>';
+  }
+  box.innerHTML = h + '</table>';
+}
+async function newPlan() {
+  const r = await api('/api/iwp', json({}));
+  if (!r.ok) { say(r.error, 'err'); return; }
+  openPlan(r.data.id, r.data);
+}
+async function openPlan(id, data) {
+  if (!data) {
+    const r = await api('/api/iwp/' + encodeURIComponent(id));
+    if (!r.ok) { say(r.error, 'err'); showList(); return; }
+    data = r.data;
+  }
+  history.replaceState(null, '', '/iwp#' + id);
+  $('listView').classList.add('hidden'); $('editView').classList.remove('hidden');
+  say('');
+  REC = data; extraRows = 0;
+  renderForm();
+  setValues(REC.values || {}, REC.aiFilled || []);
+  renderChat();
+  refresh(REC);
+  window.scrollTo({ top: 0 });
+}
+
+// ---------------- form ----------------
+function field(f) {
+  const wrap = document.createElement('div');
+  wrap.className = 'f' + (f.type === 'textarea' || f.type === 'check' || f.type === 'radio' || f.type === 'yesno' ? ' wide' : '') + (f.sub ? ' sub wide' : '');
+  wrap.dataset.wrap = f.id;
+  if (f.type === 'ssn') {
+    wrap.className = 'f wide';
+    wrap.innerHTML = '<div class="ssnbox"><label class="l">Social Security Number *</label>' +
+      '<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="password" id="ssnInput" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="___-__-____">' +
+      '<label class="chk" style="font-size:12px"><input type="checkbox" onchange="$(\'ssnInput\').type=this.checked?\'text\':\'password\'"> show</label></div>' +
+      '<div class="muted" style="color:#b9a6f0">Must be typed by the person themselves. It is <b>never saved</b>, never sent to the AI, and goes only into the PDF you export. The IWP cannot be completed without it. If you leave this page, type it again before exporting.</div></div>';
+    const inp = wrap.querySelector('input');
+    inp.addEventListener('input', () => { const d = inp.value.replace(/\D/g, '').slice(0, 9); inp.value = d.length > 5 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : d.length > 3 ? d.slice(0, 3) + '-' + d.slice(3) : d; refreshLocal(); });
+    return wrap;
+  }
+  if (f.type === 'check') {
+    wrap.innerHTML = '<label class="chk"><input type="checkbox" data-id="' + f.id + '"> ' + esc(f.label) + (f.mandatory ? ' <span class="muted">(mandatory)</span>' : '') + '</label>';
+  } else if (f.type === 'radio' || f.type === 'yesno') {
+    const opts = f.type === 'yesno' ? [['yes', 'Yes'], ['no', 'No']] : f.options;
+    wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label><div class="opts">' +
+      opts.map(o => '<label><input type="radio" name="r_' + f.id + '" value="' + o[0] + '" data-id="' + f.id + '"> ' + esc(o[1]) + '</label>').join('') + '</div>';
+  } else {
+    const tag = f.type === 'textarea' ? 'textarea' : 'input';
+    wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label>' +
+      '<' + tag + (tag === 'input' ? ' type="' + (f.type || 'text') + '"' : '') + ' data-id="' + f.id + '" autocomplete="off"></' + tag + '>';
+  }
+  return wrap;
+}
+function renderForm() {
+  const host = $('form'); host.innerHTML = '';
+  for (const s of SCHEMA.sections) {
+    const card = document.createElement('div'); card.className = 'card';
+    card.innerHTML = '<h2>' + esc(s.title) + '</h2>' + (s.note ? '<p class="note">' + esc(s.note) + '</p>' : '');
+    const grid = document.createElement('div'); grid.className = 'grid';
+    for (const f of s.fields) grid.appendChild(field(f));
+    card.appendChild(grid);
+    if (s.fields.some(f => f.en)) {
+      const b = document.createElement('button'); b.className = 'btn small'; b.style.marginTop = '10px';
+      b.textContent = 'Save these EN details as the default for new IWPs';
+      b.onclick = async () => { const r = await api('/api/iwp-en-defaults', json({ values: collect() })); say(r.ok ? 'EN details saved as the default for new IWPs.' : r.error, r.ok ? 'info' : 'err'); };
+      card.appendChild(b);
+    }
+    if (s.history) card.appendChild(historyTable());
+    host.appendChild(card);
+  }
+}
+function historyTable() {
+  const box = document.createElement('div'); box.style.marginTop = '14px';
+  let h = '<label class="l">Work and earnings in the last 18 months (most recent first)</label><div style="overflow-x:auto"><table><tr><th>#</th>' +
+    SCHEMA.historyCols.map(c => '<th>' + esc(c.label) + '</th>').join('') + '</tr>';
+  for (let n = 1; n <= SCHEMA.maxJobs; n++) {
+    h += '<tr data-row="' + n + '"><td class="muted">' + n + '</td>' + SCHEMA.historyCols.map(c =>
+      '<td data-wrap="h' + n + '_' + c.col + '"><input type="text" data-id="h' + n + '_' + c.col + '" autocomplete="off"' + (c.col === 'wage' || c.col === 'hours' ? ' style="max-width:90px"' : '') + '></td>').join('') + '</tr>';
+  }
+  box.innerHTML = h + '</table></div><button class="btn small" style="margin-top:8px" onclick="showMoreRows()">+ Add another job</button>';
+  return box;
+}
+// Filled job rows + one empty row (more with "+ Add another job"), up to 9.
+let extraRows = 0;
+function showRows() {
+  let last = 0;
+  for (let n = 1; n <= SCHEMA.maxJobs; n++) if (SCHEMA.historyCols.some(c => (inputOf('h' + n + '_' + c.col) || {}).value)) last = n;
+  const show = Math.min(SCHEMA.maxJobs, Math.max(last + 1, extraRows));
+  document.querySelectorAll('tr[data-row]').forEach(tr => tr.classList.toggle('hidden', +tr.dataset.row > show));
+}
+function showMoreRows() { extraRows = Math.min(SCHEMA.maxJobs, document.querySelectorAll('tr[data-row]:not(.hidden)').length + 1); showRows(); }
+const inputOf = id => document.querySelector('[data-id="' + id + '"]');
+function collect() {
+  const v = {};
+  document.querySelectorAll('#form [data-id]').forEach(el => {
+    const id = el.dataset.id;
+    if (el.type === 'radio') { if (el.checked) v[id] = el.value; else if (!(id in v)) v[id] = ''; }
+    else if (el.type === 'checkbox') v[id] = el.checked ? '1' : '';
+    else v[id] = el.value.trim();
+  });
+  return v;
+}
+function setValues(values, marks, cls) {
+  document.querySelectorAll('#form [data-id]').forEach(el => {
+    const id = el.dataset.id; if (!(id in values) && !cls) { if (el.type === 'radio' || el.type === 'checkbox') el.checked = false; else el.value = ''; }
+    if (!(id in values)) return;
+    const v = values[id] || '';
+    if (el.type === 'radio') el.checked = el.value === v;
+    else if (el.type === 'checkbox') el.checked = v === '1';
+    else el.value = v;
+  });
+  document.querySelectorAll('.ai,.upd').forEach(e => { if (!cls || e.classList.contains(cls)) e.classList.remove(cls || 'ai', 'upd'); });
+  for (const id of marks || []) { const w = document.querySelector('[data-wrap="' + id + '"]'); if (w) w.classList.add(cls || 'ai'); }
+  toggleSubs(); showRows();
+}
+function toggleSubs() {
+  const v = collect();
+  for (const s of SCHEMA.sections) for (const f of s.fields) {
+    if (!f.why) continue;
+    const on = f.type === 'check' ? v[f.id] === '1' : (v[f.id] || '') === f.whyOn;
+    const w = document.querySelector('[data-wrap="' + f.why + '"]');
+    if (w) w.classList.toggle('hidden', !on);
+  }
+}
+function onEdit(e) {
+  const el = e.target;
+  if (el.id === 'ssnInput') return;
+  if (el.dataset && el.dataset.id) {
+    const w = document.querySelector('[data-wrap="' + el.dataset.id + '"]'); if (w) w.classList.remove('ai', 'upd');
+    if (SSN_RE.test(el.value || '') && !/^h\d_(start|end)$/.test(el.dataset.id) && el.dataset.id !== 'th_zip') {
+      say('That looks like a Social Security Number. It is only typed in the SSN box, never in other fields, so it was removed here.', 'err');
+      el.value = '';
+    }
+  }
+  toggleSubs(); showRows(); refreshLocal();
+  clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1200);
+  $('savedNote').textContent = 'Unsaved changes...';
+}
+const ssnOK = () => { const el = $('ssnInput'); const d = el ? el.value.replace(/\D/g, '') : ''; return d.length === 9 && !/^(000|666|9)/.test(d) && d.slice(3, 5) !== '00' && d.slice(5) !== '0000'; };
+
+async function saveNow(announce) {
+  if (!REC) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  const r = await api('/api/iwp/' + REC.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: collect(), ssnGiven: ssnOK() }) });
+  if (!r.ok) { $('savedNote').textContent = 'Not saved: ' + r.error; return; }
+  const before = REC.status; REC = r.data; refresh(REC);
+  $('savedNote').textContent = 'Saved ' + new Date().toLocaleTimeString();
+  if (before !== REC.status && REC.status === 'draft') say('The plan changed after it was exported, so it is back to Draft. Export it again and send the new PDF to the admin.', 'info');
+  else if (announce) say('Draft saved.', 'info');
+}
+
+// ---------------- missing / status ----------------
+function localMissing() {
+  // Server list (from the last save) + the SSN box state, which only the browser knows.
+  const list = (REC.missing || []).filter(m => m.id !== 'ssn');
+  if (!ssnOK()) list.unshift({ id: 'ssn', label: 'Social Security Number (typed by the person - never by AI)', section: 'Part 1 - Ticketholder (client)' });
+  return list;
+}
+function refreshLocal() { if (REC) renderMissing(localMissing()); }
+function renderMissing(list) {
+  const box = $('missing');
+  document.querySelectorAll('.miss').forEach(e => e.classList.remove('miss'));
+  if (!list.length) { box.innerHTML = '<span class="ok">&#10003; Everything is filled in.</span> <span class="muted">Export the PDF.</span>'; }
+  else {
+    box.innerHTML = '<div class="muted" style="color:#ffb4b4;cursor:default">' + list.length + ' item(s) still missing - the IWP cannot be completed until all are filled.</div>';
+    for (const m of list) {
+      const d = document.createElement('div');
+      d.innerHTML = esc(m.label) + '<br><span class="sec">' + esc(m.section || '') + '</span>';
+      d.onclick = () => goTo(m.id);
+      box.appendChild(d);
+      const w = document.querySelector('[data-wrap="' + m.id + '"]'); if (w) w.classList.add('miss');
+    }
+  }
+  const done = !list.length;
+  $('exportBtn').disabled = !done;
+  $('exportHint').textContent = done ? 'Downloads the official SSA-1370 filled in. Sign it, then email it to the admin.' : 'Available when nothing is missing (SSN included).';
+}
+function goTo(id) {
+  if (id === 'ssn') { $('ssnInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('ssnInput').focus(); return; }
+  const w = document.querySelector('[data-wrap="' + id + '"]');
+  if (w) { const tr = w.closest('tr'); if (tr) tr.classList.remove('hidden'); w.classList.remove('hidden'); w.scrollIntoView({ behavior: 'smooth', block: 'center' }); const el = w.querySelector('input,textarea'); if (el) el.focus(); }
+}
+function refresh(rec) {
+  $('planName').textContent = (rec.values && rec.values.th_name) || 'New IWP';
+  $('planStatus').className = 'st st-' + rec.status; $('planStatus').textContent = STATUS[rec.status] || rec.status;
+  const order = ['resume', 'fill', 'export', 'sent', 'approved', 'transferred'];
+  const reached = { resume: !!rec.resume, fill: !(rec.missing || []).filter(m => m.id !== 'ssn').length, export: !!rec.exportedAt,
+    sent: !!rec.sentAt || ['approved', 'transferred'].includes(rec.status), approved: ['approved', 'transferred'].includes(rec.status), transferred: rec.status === 'transferred' };
+  const names = { resume: '1 Resume uploaded', fill: '2 All details filled', export: '3 SSN + PDF exported', sent: '4 Emailed to admin', approved: '5 Admin approved', transferred: '6 Sent to Apply' };
+  const now = order.find(k => !reached[k]);
+  $('steps').innerHTML = order.map(k => '<span class="step' + (reached[k] ? ' done' : (k === now ? ' now' : '')) + '">' + (reached[k] ? '&#10003; ' : '') + names[k] + '</span>').join('');
+  if (rec.resume) {
+    $('upload').classList.add('has');
+    $('uploadText').innerHTML = '&#9989; ' + esc(rec.resume.originalName) + (rec.resume.pages ? ' (' + rec.resume.pages + ' page' + (rec.resume.pages > 1 ? 's' : '') + ')' : '') + ' <span class="muted">- click to replace</span>';
+    $('resumeLink').href = '/api/iwp/' + rec.id + '/resume'; $('resumeLink').classList.remove('hidden');
+  } else { $('upload').classList.remove('has'); $('uploadText').innerHTML = '&#128196; Click to upload the resume'; $('resumeLink').classList.add('hidden'); }
+  $('aiFillBtn').classList.toggle('hidden', !(SCHEMA.aiAvailable && rec.resume));
+  $('sentBtn').disabled = !['exported', 'sent'].includes(rec.status);
+  $('sentBtn').textContent = rec.status === 'sent' ? '✉ Emailed to admin ✓ (mark again)' : '✉ I emailed the PDF to the admin';
+  $('approveBtn').classList.toggle('hidden', !SCHEMA.canApprove);
+  $('approveBtn').disabled = !['exported', 'sent'].includes(rec.status);
+  $('transferBtn').disabled = !['approved', 'transferred'].includes(rec.status);
+  $('transferHint').textContent = rec.status === 'transferred' ? 'Already sent to Apply - press again to open it there.' :
+    rec.status === 'approved' ? 'Approved by ' + (rec.approvedBy || 'admin') + '. Ready for Apply.' : 'Unlocks once an admin or the CEO approves the IWP.';
+  renderMissing(localMissing());
+}
+
+// ---------------- resume + AI ----------------
+async function uploadResume(input) {
+  if (!input.files.length || !REC) return;
+  await saveNow();
+  const fd = new FormData(); fd.append('resume', input.files[0]);
+  $('uploadText').textContent = 'Uploading ' + input.files[0].name + '...';
+  const r = await api('/api/iwp/' + REC.id + '/resume', { method: 'POST', body: fd });
+  input.value = '';
+  if (!r.ok) { say(r.error, 'err'); refresh(REC); return; }
+  REC = r.data; refresh(REC);
+  if (SCHEMA.aiAvailable) aiFill();
+}
+async function aiFill() {
+  if (busy) return; busy = true;
+  const b = $('aiFillBtn'); b.disabled = true; b.textContent = '✨ Claude is reading the resume... (10-30 seconds)';
+  const r = await api('/api/iwp/' + REC.id + '/ai-fill', json({ values: collect(), ssnGiven: ssnOK() }));
+  busy = false; b.disabled = false; b.textContent = '✨ Fill the IWP from the resume (Claude)';
+  if (!r.ok) { say(r.error, 'err'); return; }
+  REC = r.data;
+  setValues(REC.values, r.data.filled || []);
+  refresh(REC);
+  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume (outlined in purple) - review them with the client. The assistant will now ask for what is missing.', 'info');
+  sendChat(true);
+}
+function renderChat() {
+  const box = $('chat'); box.innerHTML = '';
+  if (!SCHEMA.aiAvailable) { box.innerHTML = '<div class="msg w">Claude is not set up on this server (ANTHROPIC_API_KEY), so the assistant is off. Fill the form by hand - the "Still missing" list shows what is left.</div>'; $('chatBtn').disabled = $('askBtn').disabled = $('chatIn').disabled = true; return; }
+  for (const m of (REC.chat || [])) addMsg(m.role === 'assistant' ? 'a' : 'u', m.text);
+  if (!(REC.chat || []).length) addMsg('a', 'Hi! Upload the resume and I will fill in what it says, then ask you for anything missing (address, wages, goals...). Press "Ask me the next questions" any time.');
+}
+function addMsg(kind, text) { const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; $('chat').appendChild(d); $('chat').scrollTop = 1e9; }
+async function sendChat(askOnly) {
+  if (!REC || busy) return;
+  const inp = $('chatIn'); const text = askOnly ? '' : inp.value.trim();
+  if (!askOnly && !text) return;
+  if (SSN_RE.test(text)) { inp.value = ''; addMsg('w', 'That looks like a Social Security Number. For privacy it is never sent to the AI or saved. Please have the person type it themselves into the SSN box on the form.'); return; }
+  if (text) addMsg('u', text);
+  inp.value = '';
+  busy = true; $('chatBtn').disabled = true;
+  const thinking = document.createElement('div'); thinking.className = 'msg a'; thinking.textContent = '...'; $('chat').appendChild(thinking);
+  const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, values: collect(), ssnGiven: ssnOK() }));
+  thinking.remove(); busy = false; $('chatBtn').disabled = false;
+  if (!r.ok) { addMsg('w', r.error); return; }
+  REC = r.data;
+  const upd = Object.keys(r.data.updates || {});
+  if (upd.length) setValues(r.data.updates, upd, 'upd');
+  refresh(REC);
+  addMsg(r.data.blocked ? 'w' : 'a', r.data.reply || '');
+  inp.focus();
+}
+
+// ---------------- finish ----------------
+async function exportPdf() {
+  if (!REC) return;
+  if (!ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first.', 'err'); goTo('ssn'); return; }
+  await saveNow();
+  const btn = $('exportBtn'); btn.disabled = true; btn.textContent = 'Building the PDF...';
+  let res;
+  try { res = await fetch('/api/iwp/' + REC.id + '/export', json({ values: collect(), ssn: $('ssnInput').value })); }
+  catch { btn.textContent = '⬇ Export SSA-1370 PDF'; btn.disabled = false; say('Cannot reach the server.', 'err'); return; }
+  btn.textContent = '⬇ Export SSA-1370 PDF';
+  if (!res.ok) {
+    let d = {}; try { d = await res.json(); } catch {}
+    if (d.missing) { REC.missing = d.missing.filter(m => m.id !== 'ssn'); renderMissing(localMissing()); }
+    say(d.error || 'Export failed.', 'err'); btn.disabled = false; return;
+  }
+  const blob = await res.blob();
+  const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'IWP_SSA-1370.pdf';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  const r = await api('/api/iwp/' + REC.id); if (r.ok) { REC = r.data; refresh(REC); }
+  say('PDF exported (' + name + '). Have it signed, then email it to the admin yourself and press "I emailed the PDF to the admin".', 'info');
+}
+async function markSent() {
+  const r = await api('/api/iwp/' + REC.id + '/sent', json({}));
+  if (!r.ok) { say(r.error, 'err'); return; }
+  REC = r.data; refresh(REC); say('Marked as emailed to the admin. Once they approve, send it to Apply.', 'info');
+}
+async function approve() {
+  if (!confirm('Approve this IWP for ' + ((REC.values || {}).th_name || 'this client') + '?')) return;
+  const r = await api('/api/iwp/' + REC.id + '/approve', json({}));
+  if (!r.ok) { say(r.error, 'err'); return; }
+  REC = r.data; refresh(REC); say('Approved. It can now be sent to Apply.', 'info');
+}
+async function transfer() {
+  await saveNow();
+  const r = await api('/api/iwp/' + REC.id + '/transfer', json({}));
+  if (!r.ok) { say(r.error, 'err'); return; }
+  location.href = r.data.applyUrl;
+}
+async function delPlan() {
+  if (!confirm('Delete this IWP and its uploaded resume? This cannot be undone.')) return;
+  const r = await api('/api/iwp/' + REC.id, { method: 'DELETE' });
+  if (!r.ok) { say(r.error, 'err'); return; }
+  REC = null; showList();
+}
+// Leaving the page: keep the last edits (the SSN is never part of them).
+window.addEventListener('beforeunload', () => {
+  if (REC && saveTimer) fetch('/api/iwp/' + REC.id, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: collect() }) });
+});
+$('form').addEventListener('input', onEdit);
+$('form').addEventListener('change', onEdit);
+
+(async function init() {
+  const r = await api('/api/iwp/schema');
+  if (!r.ok) { say(r.error, 'err'); return; }
+  SCHEMA = r.data;
+  $('aiNote').textContent = SCHEMA.aiAvailable ? 'Claude reads it and fills in what it says; you review everything with the client.' : '(AI is not set up on this server - fill the form by hand.)';
+  const id = location.hash.slice(1);
+  if (id) openPlan(id); else showList();
+})();
+</script>
+</body>
+</html>

@@ -38,7 +38,7 @@ const page = await browser.newPage();
 
 /** Fill the Dashboard, press Start, and return the payload the server would get. */
 async function payloadFor(values) {
-  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/apply", { waitUntil: "domcontentloaded" });
 
   let captured = null;
   await page.route("**/api/start", async route => {

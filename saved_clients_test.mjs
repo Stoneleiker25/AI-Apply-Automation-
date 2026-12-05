@@ -45,7 +45,7 @@ const status = () => page.textContent("#savedHint");
 const settle = (ms = 900) => page.waitForTimeout(ms);
 
 try {
-  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("the Dashboard script loads with no errors", errors.length === 0, errors[0]);
   check("the Saved clients card is on the page", await page.isVisible("#clientMemory"));
 

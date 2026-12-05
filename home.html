@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Home - AI Job Automation</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}
+  .container{max-width:980px;margin:0 auto;padding:40px 24px}
+  .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+  h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}
+  .subtitle{color:#666;font-size:14px;margin-bottom:26px}
+  .me{font-size:14px}.me b{color:#4f8fff}.me a{color:#555;cursor:pointer;margin-left:8px;text-decoration:none}
+  .flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:14px 18px;margin-bottom:22px;font-size:13px;color:#8b93a7}
+  .flow b{color:#ddd}.flow .arrow{color:#4f8fff}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}
+  .card{display:flex;flex-direction:column;background:#111118;border:1px solid #1e1e2e;border-radius:14px;padding:24px;text-decoration:none;color:inherit;transition:border-color .15s,transform .15s;min-height:250px}
+  .card:hover{border-color:#4f8fff;transform:translateY(-2px)}
+  .card .num{font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#4f8fff;margin-bottom:10px}
+  .card .icon{font-size:30px;margin-bottom:8px}
+  .card h2{font-size:20px;color:#fff;margin-bottom:8px}
+  .card p{font-size:13px;color:#8b93a7;line-height:1.55;flex:1}
+  .card .go{margin-top:16px;font-weight:700;font-size:14px;color:#4f8fff}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;margin-top:12px;background:#12321f;color:#5fd38d}
+  .badge.warn{background:#2e2610;color:#e0b85a}
+  .card.locked{opacity:.55;cursor:not-allowed}
+  .card.locked:hover{border-color:#1e1e2e;transform:none}
+  .card.locked .go{color:#777}
+  .c3{border-color:#3d2d6b}.c3 .num,.c3 .go{color:#b9a6f0}.c3:hover{border-color:#8f6cf0}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="top">
+    <div><h1>AI Job Automation</h1><p class="subtitle">Choose where to go.</p></div>
+    <div class="me" id="me"></div>
+  </div>
+
+  <div class="flow">
+    <span>How processing works:</span>
+    <b>3. IWP</b><span>meeting + resume + SSA-1370</span>
+    <span class="arrow">&#8594;</span><b>Admin approves</b>
+    <span class="arrow">&#8594;</span><b>1. Apply</b><span>RPA applications</span>
+  </div>
+
+  <div class="cards">
+    <a class="card" href="/apply" id="c1">
+      <div class="num">Option 1</div>
+      <div class="icon">&#128188;</div>
+      <h2>Apply Jobs for Clients</h2>
+      <p>Fill out the client's details and start the RPA job applications on Indeed and SimplyHired. Clients whose IWP has been approved and sent over arrive here with their resume, ready to process.</p>
+      <div id="b1"></div>
+      <div class="go">Open Apply &#8594;</div>
+    </a>
+    <a class="card" href="/report" id="c2">
+      <div class="num">Option 2</div>
+      <div class="icon">&#128202;</div>
+      <h2>Dashboard Report</h2>
+      <p>Applications, results and client statistics across the team. For admins and the CEO only.</p>
+      <div id="b2"></div>
+      <div class="go" id="go2">Open Report &#8594;</div>
+    </a>
+    <a class="card c3" href="/iwp">
+      <div class="num">Option 3 &middot; first step</div>
+      <div class="icon">&#128221;</div>
+      <h2>IWP - Individual Work Plan</h2>
+      <p>Meet with the client, upload their resume and let AI fill in the SSA-1370. The AI asks for anything missing; the client types their own SSN. Export the PDF, email it to the admin, and once approved send it on to Apply.</p>
+      <div id="b3"></div>
+      <div class="go">Open IWP &#8594;</div>
+    </a>
+  </div>
+</div>
+<script>
+  function badge(id, text, warn) {
+    if (!text) return;
+    var b = document.createElement('span');
+    b.className = 'badge' + (warn ? ' warn' : '');
+    b.textContent = text;
+    document.getElementById(id).appendChild(b);
+  }
+  fetch('/api/me').then(function (r) { return r.json(); }).then(function (me) {
+    var el = document.getElementById('me');
+    el.innerHTML = 'Signed in as <b></b><a onclick="logout()">sign out</a>';
+    el.querySelector('b').textContent = me.user + (me.canReport ? ' (admin)' : '');
+    if (!me.canReport) {
+      var c2 = document.getElementById('c2');
+      c2.classList.add('locked');
+      c2.removeAttribute('href');
+      document.getElementById('go2').textContent = 'Admins and CEO only';
+    }
+  }).catch(function () {});
+  fetch('/api/iwp').then(function (r) { return r.json(); }).then(function (d) {
+    var plans = (d && d.plans) || [];
+    var count = function (st) { return plans.filter(function (p) { return p.status === st; }).length; };
+    var ready = count('approved'), waiting = count('exported') + count('sent'), drafts = count('draft');
+    if (ready) badge('b1', ready + ' approved IWP' + (ready > 1 ? 's' : '') + ' waiting to send to Apply');
+    if (waiting) badge('b3', waiting + ' waiting for admin approval', true);
+    if (drafts) badge('b3', drafts + ' in progress', true);
+  }).catch(function () {});
+  function logout() {
+    fetch('/api/logout', { method: 'POST' }).then(function () { location.reload(); });
+  }
+</script>
+</body>
+</html>

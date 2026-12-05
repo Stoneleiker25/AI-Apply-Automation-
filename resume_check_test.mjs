@@ -40,7 +40,7 @@ try {
   const rc = await (await fetch(base + "/api/clients/" + encodeURIComponent(CLIENT) + "/resume-check")).json();
   check("the server reads contact details from that resume", rc.found && /linkedin\.com\/in\//i.test((rc.contact || {}).linkedin), rc.contact && rc.contact.linkedin);
 
-  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   await page.fill("#clientName", CLIENT);
   // Exactly the junk that was saved for the real client, plus a real but

@@ -45,7 +45,7 @@ try {
   check("results include the AI note (new column added to the table)", row && /End date year/.test(row.ai_note || ""), row && row.ai_note);
 
   const p = await b.newPage(); const errors = []; p.on("pageerror", e => errors.push(e.message));
-  await p.goto(base); await p.waitForTimeout(1000);
+  await p.goto(base + "/apply"); await p.waitForTimeout(1000);
   await p.evaluate(n => loadClientDetails(n), NAME); await p.waitForTimeout(1500);
   const link = await p.$("a:has-text('View screenshot')");
   check("Dashboard shows a View screenshot link", !!link);

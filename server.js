@@ -17,6 +17,8 @@ import "./contmem.js"; // container memory monitor — inert unless MEMWATCH=1
 import * as db from "./db.js";
 // Claude reads an uploaded resume and fills the Dashboard (needs ANTHROPIC_API_KEY).
 import * as resumeAI from "./resume_autofill.js";
+// Individual Work Plan (SSA-1370): the step before Apply.
+import { mountIwp } from "./iwp_routes.js";
 
 dotenv.config();
 
@@ -61,7 +63,8 @@ function loadUsers() {
           user: String(u.user || "").toLowerCase(),
           password: String(u.password || ""),
           agentToken: String(u.agentToken || ""),
-          admin: !!u.admin
+          admin: !!u.admin,
+          role: String(u.role || "").toLowerCase()
         })).filter(u => u.user && u.password);
       }
     } catch (e) { console.error("USERS env var is not valid JSON:", e.message); }
@@ -74,6 +77,18 @@ function loadUsers() {
   }];
 }
 const USERS = loadUsers();
+
+// Who may open the Dashboard Report (home option 2): admins and the CEO only.
+//   REPORT_USERS="stone,chris"  - exactly these logins (takes precedence)
+//   otherwise a USERS entry with "role":"admin" or "role":"ceo"
+//   otherwise (neither configured) the admin flag, as before.
+const REPORT_USERS = String(process.env.REPORT_USERS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+function canReport(u) {
+  if (!u) return false;
+  if (REPORT_USERS.length) return REPORT_USERS.includes(u.user);
+  if (u.role) return u.role === "admin" || u.role === "ceo";
+  return !!u.admin;
+}
 
 // Shared team clients: with SHARED_CLIENTS=1 every login reads and writes ONE
 // client list - saved answers, resumes, application history, reports and the
@@ -778,7 +793,7 @@ app.post("/c/api/done", (req, res) => {
 app.use((req, res, next) => {
   const u = isAuthed(req);
   if (u) { req.user = u; return next(); }
-  if (req.method === "GET" && (req.path === "/" || req.path === "/viewer" || req.path.startsWith("/viewer/") || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
+  if (req.method === "GET" && (req.path === "/" || req.path === "/apply" || req.path === "/iwp" || req.path === "/report" || req.path === "/viewer" || req.path.startsWith("/viewer/") || req.path === "/viewer-live")) return res.status(401).send(LOGIN_PAGE);
   return res.status(401).json({ error: "Unauthorized" });
 });
 
@@ -1270,7 +1285,16 @@ canvas{max-width:100%;max-height:100%}
 app.get("/viewer-live", (req, res) => res.send(VIEWER_LIVE_PAGE));
 
 // --- UI ---
+// Home after sign-in: the three routes (IWP -> Apply; Report for admin/CEO).
 app.get("/", (req, res) => {
+  res.sendFile(path.join(process.cwd(), "home.html"), { dotfiles: "allow" });
+});
+app.get("/api/me", (req, res) => {
+  res.json({ user: req.user.user, admin: !!req.user.admin, canReport: canReport(req.user) });
+});
+
+// Option 1: apply to jobs for clients (the dashboard that used to be at "/").
+app.get("/apply", (req, res) => {
   res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1284,7 +1308,8 @@ app.get("/", (req, res) => {
 </head>
 <body>
   <div class="container">
-    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#1a2a3a;color:#4f8fff;font-weight:700;text-decoration:none;font-size:14px">Dashboard</a><a href="/report" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">Reports</a></div>
+    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">&#8592; Home</a><a href="/apply" style="padding:8px 16px;border-radius:8px;background:#1a2a3a;color:#4f8fff;font-weight:700;text-decoration:none;font-size:14px">1. Apply</a><a href="/iwp" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">3. IWP</a></div>
+    <div id="iwpHandoff" style="display:none;background:#132544;border:1px solid #23395e;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#8fb4ff;line-height:1.5"></div>
     <h1>AI Job Automation</h1>
     <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#4f8fff;font-weight:600"></span> <span id="logoutLink" style="color:#555;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
     <div id="clientRunning" class="client-running">&#9679; Running for: <strong id="runningName"></strong></div>
@@ -3019,6 +3044,34 @@ are you a veteran | No"></textarea>
     })();
     document.getElementById('logFilter').addEventListener('input', renderLogs);
 
+    // Hand-off from the IWP (home option 3): /apply?client=<name>&iwp=<id>
+    // loads the client the IWP saved, shows their resume, and lets Claude fill
+    // the rest of the form from that resume (nothing saved until Yes, save).
+    (async function iwpHandoff() {
+      const q = new URLSearchParams(location.search);
+      const name = q.get('client');
+      if (!name) return;
+      history.replaceState(null, '', '/apply');
+      await loadSavedClients(name);
+      await loadClientDetails(name);
+      const iwpId = q.get('iwp');
+      if (!iwpId) return;
+      let rec = null;
+      try { rec = await (await fetch('/api/iwp/' + encodeURIComponent(iwpId))).json(); } catch {}
+      if (rec && rec.resume) {
+        clientResumeMap[name.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()] = rec.resume.originalName;
+        onNameChange();
+      }
+      let ai = false;
+      try { ai = !!(await (await fetch('/api/resume-autofill/status')).json()).available; } catch {}
+      const box = document.getElementById('iwpHandoff');
+      box.textContent = '✓ ' + name + "'s IWP and resume were transferred from the IWP step. " +
+        (ai ? 'Claude is now filling the rest of the form from the resume - check it, save, then press Start Applying.'
+            : 'Check the details, then press Start Applying.');
+      box.style.display = 'block';
+      if (ai && rec && rec.resume) aiFillFromResume();
+    })();
+
     // If the page is (re)loaded while a run is in progress, reattach to it.
     (async function resumeIfRunning() {
       try {
@@ -3194,14 +3247,20 @@ app.get("/api/history", (req, res) => {
 // next week without typing their address, licences and history a second time.
 // profiles/ keeps the Chrome LOGIN; this keeps the answers.
 
-// ---- Reports tab ------------------------------------------------------------
+// ---- Reports tab (home option 2: admin and CEO only) -------------------------
+const NO_REPORT_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Dashboard Report</title></head>
+<body style="font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+<div style="background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:32px;max-width:380px;text-align:center"><h1 style="font-size:20px;color:#fff;margin:0 0 10px">Admins and CEO only</h1>
+<p style="color:#8b93a7;font-size:14px;line-height:1.5">The Dashboard Report is only available to admin and CEO accounts.</p><p><a href="/" style="color:#4f8fff">&#8592; Back to Home</a></p></div></body></html>`;
 app.get("/api/report", (req, res) => {
+  if (!canReport(req.user)) return res.status(403).json({ error: "The Dashboard Report is for admins and the CEO only." });
   if (!db.available()) return res.json({ available: false, rows: [], clients: [] });
   const r = db.reportData(dataOwner(req.user));
   res.json(r ? { available: true, ...r } : { available: false, rows: [], clients: [] });
 });
 app.get("/report", (req, res) => {
-  res.sendFile(path.join(process.cwd(), "report.html"));
+  if (!canReport(req.user)) return res.status(403).send(NO_REPORT_PAGE);
+  res.sendFile(path.join(process.cwd(), "report.html"), { dotfiles: "allow" });
 });
 
 app.get("/api/clients", (req, res) => {
@@ -3535,7 +3594,7 @@ app.get("/api/status", (req, res) => {
     timeline: S.timeline,
     runLocation: S.isRunning ? (S.desktopRun ? "desktop" : "cloud") : null,
     runId: S.runId,
-    user: { name: req.user.user, admin: !!req.user.admin },
+    user: { name: req.user.user, admin: !!req.user.admin, canReport: canReport(req.user) },
     results: S.isRunning ? null : S.lastResults || null
   };
   // Admins additionally see who's connected and running (management view)
@@ -3664,6 +3723,8 @@ setInterval(() => {
 
 // Unknown API paths and thrown route errors must come back as JSON, never
 // Express's default HTML pages, so the dashboard can always parse responses.
+mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, db });
+
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found: " + req.path }));
 app.use((err, req, res, next) => {
   console.error("Express error:", err);

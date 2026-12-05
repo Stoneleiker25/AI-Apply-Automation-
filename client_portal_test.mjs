@@ -29,7 +29,7 @@ try {
   // The Dashboard shows it, with Copy link / New code.
   const tp = await b.newPage();
   await tp.context().addCookies([{ name: "dash", value: team.split("=")[1], url: base }]);
-  await tp.goto(base); await tp.waitForTimeout(1500);
+  await tp.goto(base + "/apply"); await tp.waitForTimeout(1500);
   const txt = await tp.textContent("#profileList");
   check("Dashboard shows the client's code", txt.includes(code) && /Copy link/.test(txt) && /New code/.test(txt));
 

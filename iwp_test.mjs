@@ -1,0 +1,84 @@
+// IWP (SSA-1370) rules, without a server or a real Claude call:
+// the SSN is never kept or sent to Claude, nothing completes while anything
+// is missing, the official PDF is filled in the right boxes, and the hand-off
+// to Apply carries the client's details.
+import fs from "fs";
+import os from "os";
+import path from "path";
+import * as iwp from "./iwp.js";
+
+let fails = 0;
+const check = (n, c, x) => { console.log((c ? "  PASS " : "  FAIL ") + n + (x !== undefined ? " -> " + JSON.stringify(x) : "")); if (!c) fails++; };
+
+// --- SSN handling ---
+check("valid SSN normalized", iwp.normalizeSSN("123456789") === "123-45-6789");
+check("never-issued SSNs refused", ["000123456", "666123456", "912345678", "123004567", "123450000", "12345"].every(s => iwp.normalizeSSN(s) === null));
+const cleaned = iwp.cleanValues({ ssn: "123-45-6789", th_street: "SSN 123-45-6789", th_name: "A B", th_zip: "78701-1234", bogus: "x", h1_start: "04/2025", en_model: "nonsense", wh_current: "yes" });
+check("ssn field dropped", !("ssn" in cleaned));
+check("SSN hidden in free text dropped", !("th_street" in cleaned));
+check("ZIP+4 kept", cleaned.th_zip === "78701-1234");
+check("unknown field dropped", !("bogus" in cleaned));
+check("radio outside its options dropped", !("en_model" in cleaned));
+check("checkbox normalized", cleaned.wh_current === "1");
+
+// --- Completeness ---
+const full = iwp.cleanValues({
+  en_name: "EN", en_address: "1 St", en_phone: "512-555-0100", en_model: "traditional",
+  th_name: "Pat Doe", th_street: "1 Main", th_city: "Austin", th_state: "TX", th_zip: "78701", th_phone: "512-555-0199", target_roles: "Cashier, Stocker",
+  disc_date: "2026-12-05", disc_modality: "face", disc_location: "Office", disc_duration: "1 hour", disc_interviewer: "Chris",
+  wh_current: "1", h1_employer: "Shop", h1_title: "Cashier", h1_start: "01/2025", h1_end: "Present", h1_wage: "15", h1_hours: "30",
+  goal_short: "Get a job", goal_long: "Lead", exp_short: "no", exp_long: "no", sup_short: "no", sup_long: "no",
+  lt_followup: "1", lt_followup_why: "Monthly", direct: "yes", coord: "no", terms_other: "no",
+});
+check("nothing missing once all filled + SSN", iwp.missing(full, { ssnGiven: true }).length === 0, iwp.missing(full, { ssnGiven: true }));
+check("SSN alone keeps it incomplete", iwp.missing(full).map(m => m.id).join() === "ssn");
+check("'Yes' needs its explanation", iwp.missing({ ...full, exp_short: "yes" }, { ssnGiven: true }).some(m => m.id === "exp_short_why"));
+check("'No' to direct services needs providers", iwp.missing({ ...full, direct: "no" }, { ssnGiven: true }).some(m => m.id === "providers"));
+check("mandatory follow-up must be ticked", iwp.missing({ ...full, lt_followup: "" }, { ssnGiven: true }).some(m => m.id === "lt_followup"));
+check("a job row needs wage and hours", iwp.missing({ ...full, h1_wage: "" }, { ssnGiven: true }).some(m => m.id === "h1_wage"));
+const noWork = { ...full, wh_current: "", h1_employer: "", h1_title: "", h1_start: "", h1_end: "", h1_wage: "", h1_hours: "" };
+check("no work and no box ticked is missing", iwp.missing(noWork, { ssnGiven: true }).length > 0);
+check("'No earnings' box covers an empty chart", iwp.missing({ ...noWork, wh_none: "1" }, { ssnGiven: true }).length === 0);
+
+// --- PDF ---
+const pdf = await iwp.fillPdf(full, "123-45-6789");
+const { PDFDocument } = await import("pdf-lib");
+const form = (await PDFDocument.load(pdf)).getForm();
+check("SSN written into the PDF", form.getTextField("ticketholder_ssn").getText() === "123-45-6789");
+check("address composed", form.getTextField("ticketholder_address").getText() === "1 Main, Austin, TX 78701");
+check("date as MM/DD/YYYY", form.getTextField("discussion_date").getText() === "12/05/2026");
+check("business model ticked", form.getCheckBox("employment_model-1").isChecked() && !form.getCheckBox("employment_model-2").isChecked());
+check("yes/no ticks the right box", form.getCheckBox("goals_achieve1-2").isChecked() && !form.getCheckBox("goals_achieve1-1").isChecked());
+check("job row filled", form.getTextField("history_employer1").getText() === "Shop" && form.getTextField("history_hours1").getText() === "30");
+
+// --- Hand-off to Apply ---
+const a = iwp.applyFields(full);
+check("Apply gets role + search", a.role === "Cashier" && a.searchQuery === "Cashier, Stocker");
+check("Apply gets contact + location", a.phone === "512-555-0199" && a.address === "1 Main" && a.zip === "78701" && a.location === "Austin, TX");
+check("Apply gets current job", a.currentlyEmployed === "yes" && a.currentEmployer === "Shop");
+check("no SSN in the hand-off", !JSON.stringify(a).includes("123-45"));
+
+// --- Claude calls (stand-in client) ---
+const sent = [];
+iwp._setClientForTest({ beta: { messages: { create: async req => {
+  sent.push(JSON.stringify(req));
+  const isExtract = req.system.includes("prepare Form SSA-1370");
+  const out = isExtract
+    ? { fields: [{ id: "th_name", value: "Pat Doe" }, { id: "th_street", value: "123-45-6789" }, { id: "ssn", value: "123-45-6789" }, { id: "h1_wage", value: "99" }] }
+    : { reply: "Thanks. Her SSN is 123-45-6789?", updates: [{ id: "th_zip", value: "78701" }, { id: "ssn", value: "1" }] };
+  return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(out) }] };
+} } } });
+const tmp = path.join(os.tmpdir(), "iwp_test_resume_" + Date.now() + ".txt");
+fs.writeFileSync(tmp, "Pat Doe\nCashier at Shop 2025-present");
+const ex = await iwp.extractFromResume({ path: tmp, text: fs.readFileSync(tmp, "utf8") });
+fs.unlinkSync(tmp);
+check("extract keeps what the resume supports", ex.th_name === "Pat Doe");
+check("extract drops SSN-looking values and the ssn field", !("th_street" in ex) && !("ssn" in ex));
+check("extract never fills wages (asked instead)", !("h1_wage" in ex));
+const as = await iwp.assist({ th_name: "Pat Doe" }, [{ role: "user", text: "zip is 78701" }]);
+check("assistant updates recorded", as.updates.th_zip === "78701" && !("ssn" in as.updates));
+check("assistant reply never repeats an SSN", !/\d{3}-\d{2}-\d{4}/.test(as.reply), as.reply);
+check("what is sent to Claude has no ssn field listed", !sent.some(s => /- ssn: /.test(s)));
+
+console.log(fails ? "\n" + fails + " FAILED" : "\nALL PASSED");
+process.exit(fails ? 1 : 0);

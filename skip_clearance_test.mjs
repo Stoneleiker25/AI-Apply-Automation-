@@ -84,7 +84,7 @@ const b2 = await chromium.launch();
 const p2 = await b2.newPage();
 const errs = []; p2.on("pageerror", e => errs.push(e.message));
 try {
-  await p2.goto(base, { waitUntil: "domcontentloaded" });
+  await p2.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   check("Skip companies is pre-filled with DataAnnotation", (await p2.inputValue("#skipCompanies")) === "DataAnnotation");
   check("Security clearance defaults to No clearance", (await p2.inputValue("#securityClearance")) === "none");

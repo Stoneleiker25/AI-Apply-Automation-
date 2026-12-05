@@ -81,7 +81,7 @@ try {
   check("the last run reads 5 of 6", cr.runs && cr.runs[0] && cr.runs[0].total === 6 && cr.runs[0].submitted === 5, cr.runs && cr.runs[0]);
 
   log("\n=== The Dashboard ===");
-  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   check("the live 'Company site - not counted' tile exists", (await page.locator("#stExternal").count()) === 1);
   await page.evaluate(n => renderClientResults(n), CLIENT);

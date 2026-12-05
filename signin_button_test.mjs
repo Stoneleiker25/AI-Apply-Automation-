@@ -25,7 +25,7 @@ try {
   const bad = await fetch(base + "/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ signInOnly: true }) });
   check("no Client Name -> refused", bad.status === 400, bad.status);
 
-  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("Dashboard loads with no script errors", errs.length === 0, errs[0]);
   check("the Sign in to Indeed button is there", (await page.locator("#signInBtn").count()) === 1);
 

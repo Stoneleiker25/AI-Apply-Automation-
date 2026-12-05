@@ -49,7 +49,7 @@ const b2 = await chromium.launch();
 const p2 = await b2.newPage();
 const errs = []; p2.on("pageerror", e => errs.push(e.message));
 try {
-  await p2.goto(base, { waitUntil: "domcontentloaded" });
+  await p2.goto(base + "/apply", { waitUntil: "domcontentloaded" });
   check("page loads with no script errors", errs.length === 0, errs[0]);
   check('the field reads "Yes - always" and cannot be changed',
         (await p2.$eval("#willingToRelocate", s => s.options[s.selectedIndex].text + "|" + s.disabled)) === "Yes - always|true");
