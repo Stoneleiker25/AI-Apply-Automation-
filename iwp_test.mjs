@@ -68,6 +68,10 @@ check("new plan starts with the usual answers", d0.lt_followup === "1" && d0.dir
 const st = iwp.fillStats({ values: full, aiFilled: ["th_name", "goal_short", "goal_long"], prefilled: ["disc_date", "disc_modality", "disc_location", "lt_followup", "direct", "coord", "terms_other"] });
 check("fill meter counts what was filled for staff", st.auto >= 12 && st.left === 0 && st.pct > 0 && st.pct <= 100, st);
 
+// --- SSN written by hand: PDF with the SSN box blank ---
+const handForm = (await PDFDocument.load(await iwp.fillPdf(full, ""))).getForm();
+check("hand-written SSN: box left blank, rest filled", handForm.getTextField("ticketholder_ssn").getText() === undefined && handForm.getTextField("ticketholder_name").getText() === "Pat Doe");
+
 // --- Hand-off to Apply ---
 const a = iwp.applyFields(full);
 check("Apply gets role + search", a.role === "Cashier" && a.searchQuery === "Cashier, Stocker");

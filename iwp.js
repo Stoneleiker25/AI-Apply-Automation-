@@ -26,6 +26,24 @@ import Anthropic from "@anthropic-ai/sdk";
 // Same model and settings as resume_autofill.js (the owner's choice).
 const MODEL = "claude-sonnet-5-5";
 export const FORM_PATH = path.join(process.cwd(), "forms", "ssa-1370.pdf");
+// The official form. forms/ssa-1370.pdf is a copy of this exact file; the
+// server compares the two once a day so staff can see they still match.
+export const FORM_URL = "https://yourtickettowork.ssa.gov/Assets/docs/information-center/forms/form-ssa-1370.pdf";
+let formCheck = { state: "not checked yet" };
+export const formCheckStatus = () => formCheck;
+export async function checkOfficialForm() {
+  const sha = b => crypto.createHash("sha256").update(b).digest("hex");
+  try {
+    const r = await fetch(FORM_URL, { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error("ssa.gov answered " + r.status);
+    const same = sha(Buffer.from(await r.arrayBuffer())) === sha(fs.readFileSync(FORM_PATH));
+    formCheck = { state: same ? "same" : "different", checkedAt: Date.now() };
+    if (!same) console.error("[iwp] the SSA-1370 at " + FORM_URL + " is no longer the same file as forms/ssa-1370.pdf");
+  } catch (e) {
+    formCheck = { state: "unreachable", checkedAt: Date.now(), error: e.message };
+  }
+  return formCheck;
+}
 const DIR = path.join(process.cwd(), "data", "iwp");
 const EN_FILE = path.join(DIR, "_en_defaults.json");
 

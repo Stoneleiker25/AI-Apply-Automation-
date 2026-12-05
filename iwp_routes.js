@@ -12,6 +12,11 @@ import * as iwp from "./iwp.js";
 const DONE = ["exported", "sent", "approved", "transferred"];
 
 export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, db }) {
+  // Compare our copy of the form with the one at the SSA link: now, then daily.
+  if (!process.env.IWP_SKIP_FORM_CHECK) {
+    iwp.checkOfficialForm();
+    setInterval(() => iwp.checkOfficialForm(), 24 * 3600 * 1000).unref();
+  }
   const who = req => req.user.user;
   // Load a record the caller may see: their team's own, or any for admin/CEO.
   function get(req, res) {
@@ -33,7 +38,9 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
   function applyValues(req, rec, values) {
     if (!values || typeof values !== "object") return false;
     const clean = iwp.cleanValues(values);
-    const changed = JSON.stringify(clean) !== JSON.stringify(iwp.cleanValues(rec.values || {}));
+    // Compare the answers themselves: empty boxes and field order don't count.
+    const same = o => JSON.stringify(Object.keys(o).filter(k => o[k] !== "").sort().map(k => [k, o[k]]));
+    const changed = same(clean) !== same(iwp.cleanValues(rec.values || {}));
     rec.values = clean;
     if (changed && DONE.includes(rec.status)) {
       iwp.log(rec, who(req), "edited after " + rec.status + " - back to draft (export and send it again)");
@@ -46,7 +53,7 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
   app.get("/iwp", (req, res) => res.sendFile(path.join(process.cwd(), "iwp.html"), { dotfiles: "allow" }));
 
   app.get("/api/iwp/schema", (req, res) => {
-    res.json({ ...iwp.schema(), aiAvailable: iwp.aiAvailable(), enDefaults: iwp.enDefaults(), canApprove: canReport(req.user), user: req.user.user });
+    res.json({ ...iwp.schema(), aiAvailable: iwp.aiAvailable(), enDefaults: iwp.enDefaults(), formUrl: iwp.FORM_URL, formCheck: iwp.formCheckStatus(), canApprove: canReport(req.user), user: req.user.user });
   });
 
   app.get("/api/iwp", (req, res) => {
@@ -238,22 +245,25 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     res.sendFile(iwp.FORM_PATH, { dotfiles: "allow" });
   });
 
-  // --- Export: the official SSA-1370, filled. Only when EVERYTHING is filled,
-  // SSN included. The SSN is written into the PDF and nowhere else.
+  // --- Export: the official SSA-1370, filled. Only when EVERYTHING is filled.
+  // The SSN is typed by the person (written into the PDF and nowhere else),
+  // or - with { handSsn: true } - left blank on the PDF for them to write by
+  // hand. Works at any step, including after it was sent to Apply.
   app.post("/api/iwp/:id/export", async (req, res) => {
     const rec = get(req, res); if (!rec) return;
     const body = req.body || {};
     if (applyValues(req, rec, body.values)) iwp.save(rec);
-    const ssn = iwp.normalizeSSN(body.ssn);
-    const miss = iwp.missing(rec.values, { ssnGiven: !!ssn });
-    if (!ssn) return res.status(400).json({ error: "Enter a valid 9-digit Social Security Number in the SSN box (typed by the person).", missing: miss });
+    const handSsn = body.handSsn === true;
+    const ssn = handSsn ? "" : iwp.normalizeSSN(body.ssn);
+    const miss = iwp.missing(rec.values, { ssnGiven: handSsn || !!ssn });
+    if (!handSsn && !ssn) return res.status(400).json({ error: "Enter a valid 9-digit Social Security Number in the SSN box (typed by the person), or download without it and write it by hand.", missing: miss });
     if (miss.length) return res.status(400).json({ error: miss.length + " item(s) still missing. Complete everything before exporting.", missing: miss });
     let pdf;
     try { pdf = await iwp.fillPdf(rec.values, ssn); }
     catch (e) { console.error("[iwp export] " + e.message); return res.status(500).json({ error: "Could not build the PDF: " + e.message }); }
     if (!DONE.includes(rec.status)) rec.status = "exported";
     rec.exportedAt = Date.now();
-    iwp.log(rec, who(req), "exported SSA-1370 PDF");
+    iwp.log(rec, who(req), handSsn ? "exported SSA-1370 PDF (SSN box left blank, to be written by hand)" : "exported SSA-1370 PDF");
     iwp.save(rec);
     const safe = String(rec.values.th_name || "client").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
     res.setHeader("Content-Type", "application/pdf");

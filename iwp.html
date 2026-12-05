@@ -148,9 +148,10 @@
           <h2>Finish</h2>
           <div class="actions">
             <button class="btn" onclick="saveNow(true)">&#128190; Save draft</button>
-            <button class="btn primary" id="exportBtn" onclick="exportPdf()">&#11015; Export SSA-1370 PDF</button>
+            <button class="btn primary" id="exportBtn" onclick="exportPdf(false)">&#11015; Export SSA-1370 PDF (SSN typed above)</button>
+            <button class="btn" id="handBtn" onclick="exportPdf(true)">&#11015; Download with the SSN box blank (write it by hand)</button>
             <div class="muted" id="exportHint"></div>
-            <div class="muted">Exports the official <b>Form SSA-1370 (03-2017)</b> from ssa.gov - all 9 pages, every box filled in its place. <a href="/api/iwp-form/blank" target="_blank" style="color:#4f8fff">View the blank form</a></div>
+            <div class="muted" id="formNote"></div>
             <button class="btn" id="sentBtn" onclick="markSent()">&#9993; I emailed the PDF to the admin</button>
             <button class="btn green hidden" id="approveBtn" onclick="approve()">&#10003; Approve this IWP (admin / CEO)</button>
             <button class="btn green" id="transferBtn" onclick="transfer()">&#10140; Send IWP + resume to Apply</button>
@@ -219,7 +220,7 @@ async function openPlan(id, data) {
   $('listView').classList.add('hidden'); $('editView').classList.remove('hidden');
   say('');
   REC = data; extraRows = 0;
-  renderForm();
+  renderForm(); renderFormNote();
   setValues(REC.values || {}, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   renderChat();
   refresh(REC);
@@ -392,9 +393,13 @@ function renderMissing(list) {
       const w = document.querySelector('[data-wrap="' + m.id + '"]'); if (w) w.classList.add('miss');
     }
   }
-  const done = !list.length;
+  const done = !list.length, doneButSsn = !list.filter(m => m.id !== 'ssn').length;
   $('exportBtn').disabled = !done;
-  $('exportHint').textContent = done ? 'Downloads the official SSA-1370 filled in. Sign it, then email it to the admin.' : 'Available when nothing is missing (SSN included).';
+  $('handBtn').disabled = !doneButSsn;
+  const again = REC && ['exported', 'sent', 'approved', 'transferred'].includes(REC.status);
+  $('exportHint').textContent = !doneButSsn ? 'Available when nothing is missing.'
+    : done ? 'Downloads the official SSA-1370 filled in, SSN included. Sign it, then email it to the admin.'
+    : (again ? 'Already exported - you can download it again at any step. ' : '') + 'The SSN is never saved, so either have the person type it in the SSN box again, or download with the SSN box blank and they write it on the printed form.';
 }
 function goTo(id) {
   if (id === 'ssn') { $('ssnInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('ssnInput').focus(); return; }
@@ -510,15 +515,23 @@ async function sendChat(askOnly, choice) {
 }
 
 // ---------------- finish ----------------
-async function exportPdf() {
+function renderFormNote() {
+  const c = SCHEMA.formCheck || {}, when = c.checkedAt ? new Date(c.checkedAt).toLocaleDateString() : '';
+  const link = '<a href="' + esc(SCHEMA.formUrl) + '" target="_blank" rel="noopener" style="color:#4f8fff">the official Form SSA-1370 on ssa.gov</a>';
+  $('formNote').innerHTML = 'Fills ' + link + ' (03-2017) - all 9 pages, every box in its place. ' +
+    (c.state === 'same' ? '<span class="ok">&#10003; Same file as that link (checked ' + esc(when) + ').</span>'
+      : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA has changed the form at that link (checked ' + esc(when) + ') - tell the admin before sending this one.</span>'
+      : c.state === 'unreachable' ? '<span class="muted">Could not reach ssa.gov to compare (' + esc(when) + '); the saved copy is used.</span>' : '');
+}
+async function exportPdf(hand) {
   if (!REC) return;
-  if (!ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first.', 'err'); goTo('ssn'); return; }
+  if (!hand && !ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first - or download with the SSN box blank and write it by hand.', 'err'); goTo('ssn'); return; }
   await saveNow();
-  const btn = $('exportBtn'); btn.disabled = true; btn.textContent = 'Building the PDF...';
+  const btn = $(hand ? 'handBtn' : 'exportBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Building the PDF...';
   let res;
-  try { res = await fetch('/api/iwp/' + REC.id + '/export', json({ values: collect(), ssn: $('ssnInput').value })); }
-  catch { btn.textContent = '⬇ Export SSA-1370 PDF'; btn.disabled = false; say('Cannot reach the server.', 'err'); return; }
-  btn.textContent = '⬇ Export SSA-1370 PDF';
+  try { res = await fetch('/api/iwp/' + REC.id + '/export', json(hand ? { values: collect(), handSsn: true } : { values: collect(), ssn: $('ssnInput').value })); }
+  catch { btn.textContent = label; btn.disabled = false; say('Cannot reach the server.', 'err'); return; }
+  btn.textContent = label;
   if (!res.ok) {
     let d = {}; try { d = await res.json(); } catch {}
     if (d.missing) { REC.missing = d.missing.filter(m => m.id !== 'ssn'); renderMissing(localMissing()); }
@@ -529,7 +542,7 @@ async function exportPdf() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   const r = await api('/api/iwp/' + REC.id); if (r.ok) { REC = r.data; refresh(REC); }
-  say('PDF exported (' + name + '). Have it signed, then email it to the admin yourself and press "I emailed the PDF to the admin".', 'info');
+  say('PDF exported (' + name + ').' + (hand ? ' The SSN box is blank: the person writes their SSN on the printed form.' : '') + ' Have it signed, then email it to the admin yourself and press "I emailed the PDF to the admin" (skip this if it was already sent).', 'info');
 }
 async function markSent() {
   const r = await api('/api/iwp/' + REC.id + '/sent', json({}));
