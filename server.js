@@ -824,7 +824,7 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
 #connStatus.err{background:#3a1a1a;color:#f47a7a}
 .tbtn{background:#172a4d;color:#5b8cff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit;font-weight:600;white-space:nowrap}
 .tbtn:hover{background:#1e3561}
-#hint{color:#6a7690;margin-left:auto;text-align:right}
+#hint{color:#6a7690;margin-left:auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
 #screen{position:absolute;top:40px;bottom:0;left:0;right:0;overflow:hidden}
 #screen.actual{overflow:auto}
 /* Progress overlay: the VNC desktop is genuinely black whenever no Chrome
@@ -839,7 +839,7 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
 @keyframes sp{to{transform:rotate(360deg)}}
 #phaseText{font-size:15px;color:#cfe0ff;font-weight:600;letter-spacing:.3px;text-align:center;padding:0 20px}
 #phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
-#phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
+#phasePill{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:11;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);background:rgba(16,22,38,.94);
   border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#a9b6cc;display:none}
 #phasePill.show{display:block}
 /* Last-good-frame keeper: when x11vnc legitimately paints an empty desktop
@@ -849,7 +849,8 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
   align-items:center;justify-content:center;background:#000;z-index:4}
 #holdWrap.show{display:flex}
 #holdCanvas{max-width:100%;max-height:100%;filter:saturate(.85) brightness(.8)}
-#holdNote{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+/* Folded into #phasePill - one status label, never two on top of each other. */
+#holdNote{display:none;position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
   background:rgba(16,18,26,.92);border:1px solid #223046;border-radius:20px;
   padding:6px 14px;font-size:12px;color:#a9b6cc;white-space:nowrap}
 </style><link rel="stylesheet" href="/theme.css"></head>
@@ -1148,8 +1149,10 @@ async function pollPhase() {
     // Either a run is live, or we still have a good frame worth keeping on
     // screen after it ended - never cover the picture, just annotate it.
     phaseEl.classList.remove('show');
-    phasePill.textContent = label + (sub ? '  -  ' + sub : '');
-    phasePill.classList.add('show');
+    const held = holdWrap.classList.contains('show');
+    const text = (label || (held ? 'Chrome is painting' : '')) + (sub ? '  -  ' + sub : '') + (held ? '  (showing the last frame)' : '');
+    phasePill.textContent = text;
+    phasePill.classList.toggle('show', !!text.trim());
   }
 }
 window.__setVncConnected = function (v) { vncConnected = v; pollPhase(); };
@@ -1177,7 +1180,7 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
 #connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#233049;color:#8e9ab0;white-space:nowrap}
 #connStatus.on{background:#1a3a1a;color:#34c77b}
 #connStatus.err{background:#3a1a1a;color:#f47a7a}
-#hint{color:#6a7690;margin-left:auto;text-align:right}
+#hint{color:#6a7690;margin-left:auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
 #wrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center}
 canvas{max-width:100%;max-height:100%}
 /* Shown only until the first frame arrives, or when no run is active. Once
@@ -1191,7 +1194,7 @@ canvas{max-width:100%;max-height:100%}
 @keyframes sp{to{transform:rotate(360deg)}}
 #phaseText{font-size:15px;color:#cfe0ff;font-weight:600;text-align:center;padding:0 20px}
 #phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
-#phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
+#phasePill{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:11;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);background:rgba(16,22,38,.94);
   border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#a9b6cc;display:none}
 #phasePill.show{display:block}
 </style><link rel="stylesheet" href="/theme.css"></head>

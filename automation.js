@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import OpenAI from "openai";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import zlib from "zlib";
 import { config } from "dotenv";
@@ -107,6 +108,31 @@ function getProfileDir(n){
   const b = path.join(process.cwd(), "profiles");
   if (!fs.existsSync(b)) fs.mkdirSync(b, { recursive: true });
   return path.join(b, s);
+}
+
+// Chrome locks a profile with SingletonLock -> "<hostname>-<pid>". Every
+// deploy starts a NEW container (new hostname) while the profiles folder is
+// kept, so the old lock makes Chrome stop at "The profile appears to be in
+// use by another Google Chrome process on another computer" and the run hangs
+// at "Launching Chrome...". Remove the lock only when it is stale: written by
+// another host, or by a process on this host that is no longer running. A
+// lock held by a live Chrome here is left alone.
+export function clearStaleProfileLock(dir, logFn){
+  if (process.platform === "win32") return false;  // Windows uses its own lockfile
+  const lock = path.join(dir, "SingletonLock");
+  let target;
+  try { target = fs.readlinkSync(lock); } catch { return false; }  // no lock
+  const m = /^(.*)-(\d+)$/.exec(String(target));
+  let stale = true;
+  if (m && m[1] === os.hostname()) {
+    try { process.kill(Number(m[2]), 0); stale = false; } catch (e) { stale = e.code !== "EPERM"; }
+  }
+  if (!stale) return false;
+  for (const f of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+    try { fs.rmSync(path.join(dir, f), { force: true }); } catch {}
+  }
+  if (logFn) logFn("Cleared an old Chrome profile lock (" + target + ") left by a previous server start.");
+  return true;
 }
 
 const captchaSolver = process.env.TWOCAPTCHA_API_KEY
@@ -7514,6 +7540,7 @@ export async function runAutomation(cl, cfg, onLog){
   let browser;
   try {
     _control.setBrowserStatus("launching");
+    clearStaleProfileLock(userDataDir, log);
     browser = await chromium.launchPersistentContext(userDataDir, launchOptions);
     console.log("Browser launched successfully");
     logMemory("After Chrome launch");
@@ -7541,6 +7568,7 @@ export async function runAutomation(cl, cfg, onLog){
     log("! Chrome crashed or was closed - relaunching browser...");
     _control.setBrowserStatus("launching");
     try { await browser.close(); } catch {}
+    clearStaleProfileLock(userDataDir, log);
     browser = await chromium.launchPersistentContext(userDataDir, launchOptions);
     browserDead = false;
     browser.on("close", () => { browserDead = true; });
