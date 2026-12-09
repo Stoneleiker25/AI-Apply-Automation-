@@ -6434,9 +6434,62 @@ function skipList(v){
 // "dataannotation" are one company.
 const squashName = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const wordsOf = s => " " + String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+// ---- Staffing agencies: NEVER applied to -----------------------------------
+// The firm is itself an employment network; staffing / temp / recruiting
+// agencies are competitors, and a client placed through one is placed by them.
+// Always on - not part of the Dashboard list, so clearing that list does not
+// turn it off.
+//  - Company name containing a staffing word ("ABC Staffing", "XYZ Personnel",
+//    "Elite Recruiting") - whole words, company name only (a job TITLE such as
+//    "Staffing Coordinator" at a hospital is a real job and is not skipped).
+//  - Well-known staffing firms by name, also found in the card/header text when
+//    the company name could not be read.
+//  - The posting text saying it is a staffing job ("on behalf of our client",
+//    "temp-to-hire", "staffing agency").
+const STAFFING_WORDS_RE = /\b(staffing|staff(ing)? (agency|services|solutions)|temps|temporary (services|staffing|employment|help)|temp agency|employment (agency|agencies|professionals|solutions|services group)|personnel|recruiting|recruitment|recruiters|headhunters?|talent (acquisition )?(partners|solutions|agency|group)|labor (ready|finders|smart|source)|placement (services|agency|group))\b/i;
+const STAFFING_FIRMS = [
+  "Robert Half", "Adecco", "Randstad", "Manpower", "ManpowerGroup", "Kelly Services", "Kelly Staffing",
+  "Express Employment", "Express Pros", "ExpressPros", "Aerotek", "Allegis", "TEKsystems", "Insight Global",
+  "Spherion", "Staffmark", "PeopleReady", "People Ready", "Labor Finders", "LaborMAX", "Volt Workforce",
+  "Kforce", "Aston Carter", "Actalent", "Apex Systems", "Beacon Hill", "Michael Page", "Page Personnel",
+  "Hays Recruitment", "Vaco", "Addison Group", "Integrity Staffing", "Snelling", "Westaff", "Trillium Staffing",
+  "Elwood Staffing", "BelFlex", "Surge Staffing", "Pro Staff", "Remedy Intelligent", "Ajilon", "Modis",
+  "Akkodis", "Collabera", "Kavaliro", "Nesco Resource", "EmployBridge", "ResourceMFG", "ProLogistix",
+  "Select Staffing", "HireQuest", "Hire Quest", "Labor Smart", "Tradesmen International", "AppleOne",
+  "Atrium Staffing", "Medix", "LanceSoft", "Judge Group", "System One", "Belcan", "Yoh", "Jobot",
+  "CyberCoders", "Motion Recruitment", "Solomon Page", "Creative Circle", "Onward Search", "TrueBlue",
+  "Instawork", "Wonolo", "Qwick", "ShiftPixy", "GigSmart", "Veritone Hire", "Partners Personnel",
+  "Personnel Plus", "Bluecrew", "Prestige Staffing", "TalentBurst", "Diverse Staffing", "Penmac",
+  "Aequor", "Cross Country Healthcare", "Cross Country Nurses", "AMN Healthcare", "Aya Healthcare", "Maxim Staffing", "Favorite Healthcare Staffing",
+  "Ameriforce Personnel", "Tandym", "Synergis", "Hire Dynamics", "Crown Services",
+  "StaffScapes", "Staff Force", "StaffForce", "Kimco Staffing", "Spectrum Staffing", "TempForce",
+  "Ultimate Staffing", "Elite Staffing", "Malone Workforce", "Personnel Resources", "QPS Employment",
+];
+const STAFFING_TEXT_RE = /\b(on behalf of (our|a) client|our client,? (is|a) (seeking|looking|hiring|leading|growing)|temp[- ]to[- ](hire|perm)|staffing (agency|firm|company|partner)|this is a (temporary|temp|contract) (assignment|position) (with|through)|w-?2 (contract|temporary) (with|through) (us|our))\b/i;
+function staffingReason(job){
+  const coRaw = String(job.company || ""), co = squashName(coRaw);
+  const words = wordsOf(coRaw);
+  if (coRaw && STAFFING_WORDS_RE.test(coRaw)) return "staffing agency " + coRaw.trim();
+  const card = squashName(job.cardText);
+  for (const f of STAFFING_FIRMS) {
+    const k = squashName(f);
+    // Short names (Yoh, Vaco, Medix, Modis...) must be a whole word of the
+    // company name, so look-alikes such as "Vacolux" are not caught, and are
+    // not looked for in card text at all; longer names may appear anywhere.
+    const hit = coRaw
+      ? (k.length <= 6 ? (co === k || words.includes(wordsOf(f))) : co.includes(k))
+      : (k.length > 6 && card.includes(k));
+    if (hit) return "staffing agency " + f;
+  }
+  if (job.description && STAFFING_TEXT_RE.test(job.description)) return "staffing agency (posting says it is a staffing job)";
+  return "";
+}
+
 function skipReason(job, pr){
   pr = pr || {};
   job = job || {};
+  const staffing = staffingReason(job);
+  if (staffing) return staffing;
   const companies = skipList(pr.skipCompanies == null ? DEFAULT_SKIP_COMPANIES : pr.skipCompanies);
   const co = squashName(job.company), card = squashName(job.cardText);
   for (const c of companies) {
@@ -7884,7 +7937,9 @@ async function apply(mp, job, cl, log){
     await mp.evaluate(() => { document.body.style.zoom = "90%"; }).catch(() => {});
     const co = await getCo(mp); r.company = co; log("  at " + co);
     {
-      const why = skipReason({ company: co === "this company" ? "" : co, title: job.title }, cl.profile);
+      // The posting text too: staffing agencies often post as "our client".
+      const description = await mp.evaluate(() => (document.body.innerText || "").slice(0, 8000)).catch(() => "");
+      const why = skipReason({ company: co === "this company" ? "" : co, title: job.title, description }, cl.profile);
       if (why) { r.status = "excluded"; log("  ~ Skip list (" + why + ") - passed over, not counted"); return r; }
     }
 

@@ -25,6 +25,20 @@ check('title words: "AI Trainer" skips "Investment Banking Analyst - AI Trainer"
       !!R({ company: "AfterQuery Experts", title: "Investment Banking Analyst - AI Trainer" }, { skipCompanies: "", skipTitles: "AI Trainer" }));
 check('whole words: "Tutor" does not skip "Tutorial Content Writer"',
       !R({ company: "X", title: "Tutorial Content Writer" }, { skipCompanies: "", skipTitles: "Tutor" }));
+log("=== Staffing agencies: never applied to (always on) ===");
+for (const co of ["Robert Half", "Adecco USA", "Randstad", "ManpowerGroup", "Kelly Services", "Express Employment Professionals",
+                  "Aerotek", "Insight Global", "PeopleReady", "Labor Finders", "Spherion Staffing", "Elite Staffing Inc.",
+                  "ABC Personnel Services", "Lone Star Recruiting", "Yoh", "Medix", "Ameriforce Personnel"])
+  check("staffing agency skipped: " + co, /staffing agency/.test(R({ company: co, title: "Warehouse Associate" }, { skipCompanies: "" })));
+check("blocked even when the Dashboard skip list is cleared", !!R({ company: "Robert Half" }, { skipCompanies: "", skipTitles: "" }));
+check("found in card text when the company name was not readable", !!R({ company: "", cardText: "Easily apply Warehouse Associate Aerotek Fort Worth, TX" }, {}));
+check('posting text "on behalf of our client" is a staffing job', !!R({ company: "Acme Group", description: "We are hiring on behalf of our client, a leading distributor." }, {}));
+check('posting text "temp-to-hire" is a staffing job', !!R({ company: "Acme Group", description: "This is a temp-to-hire position." }, {}));
+for (const [co, title] of [["Texas Health Resources", "Staffing Coordinator"], ["Cross Country Mortgage", "Loan Officer"], ["Trillium Health", "Nurse"],
+                           ["Walmart", "Personnel Manager"], ["Express", "Sales Associate"], ["Kelly Moore Paint", "Clerk"], ["Vacolux", "Clerk"],
+                           ["Deaf Employment & Advocacy Firm", "Job Coach"], ["Home Depot", "Recruiter"]])
+  check("a real employer is NOT skipped: " + co + " / " + title, !R({ company: co, title, description: "Our clients are our priority." }, { skipCompanies: "" }), R({ company: co, title }, { skipCompanies: "" }));
+
 check('"Behavior Analyst" skips "Board-Certified Behavior Analyst"',
       !!R({ company: "Action Behavior Centers", title: "Board-Certified Behavior Analyst" }, { skipTitles: "Behavior Analyst, Tutor" }));
 
