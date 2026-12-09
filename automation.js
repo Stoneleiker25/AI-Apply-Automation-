@@ -664,7 +664,7 @@ export const __testables = {
   installControlWatcher, waitForQuiet, waitForControlChange, controlHits, countUnseenControls,
   // Application-surface resolution (preload iframe / tab handoff / analytics frames).
   isApplyUrl, isBrowsingUrl, isApplicationSurface, hasApplicationControls, resolveApplySurface, urlOfSurface,
-  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, searchTerms, historyEntries, historyDateText, tenureOptionIndex, tenureMonths, historySelectTarget, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
+  scrollAll, pageSignature, waitForAdvance, alreadyAppliedPage, skipReason, skipNote, searchTerms, historyEntries, historyDateText, tenureOptionIndex, tenureMonths, historySelectTarget, fitText, statedCharLimit, boxCharLimit, selectFromOptions, clearanceOptionIndex, selfIdOptionIndex, chooseFromList, describeFlaggedControls, solveMathQuestion, plainAnswerIndex, citizenshipOptionIndex, looksLikeStateList, cleanPhone, endPageKind, languageAnswer, analyzeResumeEvidence,
   verificationWall, __setVerifyWait: ms => { VERIFY_WAIT_MS = ms; },
   // Test-only: drive one whole application against fixture pages.
   apply, __setSpeed: k => { _speed = SPEEDS[k] || SPEEDS.fast; },
@@ -6485,6 +6485,14 @@ function staffingReason(job){
   return "";
 }
 
+// One log line for a skipped posting. Staffing agencies are BANNED, and the
+// log says so plainly so the operator always knows why one was left out.
+function skipNote(why){
+  return /^staffing agency/.test(why)
+    ? "  ~ BANNED - " + why + " (staffing agencies are never applied to)"
+    : "  ~ Skip list (" + why + ") - passed over, not counted";
+}
+
 function skipReason(job, pr){
   pr = pr || {};
   job = job || {};
@@ -7642,8 +7650,11 @@ export async function runAutomation(cl, cfg, onLog){
       {
         const why = {};
         jobs = jobs.filter(j => { const w = skipReason(j, cl.profile); if (w) why[w] = (why[w] || 0) + 1; return !w; });
-        const n = Object.values(why).reduce((a, b) => a + b, 0);
-        if (n) log("  Leaving out " + n + " posting(s) on the skip list: " + Object.keys(why).map(k => k + " (" + why[k] + ")").join(", "));
+        const banned = Object.keys(why).filter(k => /^staffing agency/.test(k));
+        const other = Object.keys(why).filter(k => !/^staffing agency/.test(k));
+        const count = ks => ks.reduce((a, k) => a + why[k], 0);
+        if (banned.length) log("  BANNED - leaving out " + count(banned) + " staffing agency posting(s) (never applied to): " + banned.map(k => k.replace(/^staffing agency /, "") + " (" + why[k] + ")").join(", "));
+        if (other.length) log("  Leaving out " + count(other) + " posting(s) on the skip list: " + other.map(k => k + " (" + why[k] + ")").join(", "));
       }
       // The same posting comes back with a different tracking link on every
       // results page - a live run queued the same 7 jobs 14 times over. One
@@ -7940,7 +7951,7 @@ async function apply(mp, job, cl, log){
       // The posting text too: staffing agencies often post as "our client".
       const description = await mp.evaluate(() => (document.body.innerText || "").slice(0, 8000)).catch(() => "");
       const why = skipReason({ company: co === "this company" ? "" : co, title: job.title, description }, cl.profile);
-      if (why) { r.status = "excluded"; log("  ~ Skip list (" + why + ") - passed over, not counted"); return r; }
+      if (why) { r.status = "excluded"; log(skipNote(why)); return r; }
     }
 
     const isSH = (job.source || "") === "SH";
@@ -8097,7 +8108,7 @@ async function apply(mp, job, cl, log){
         const head = await wt.evaluate(() => (document.body.innerText || "").slice(0, 400)).catch(() => "");
         const why = skipReason({ company: "", cardText: head, title: job.title }, cl.profile);
         if (why) {
-          log("  ~ Skip list (" + why + ") - passed over, not counted");
+          log(skipNote(why));
           r.status = "excluded";
           break;
         }

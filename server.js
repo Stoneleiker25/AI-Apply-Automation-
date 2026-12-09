@@ -1368,7 +1368,7 @@ app.get("/apply", (req, res) => {
           <option value="">Any distance</option><option value="5">Within 5 miles</option><option value="10">Within 10 miles</option>
           <option value="15">Within 15 miles</option><option value="25">Within 25 miles</option><option value="50">Within 50 miles</option></select></div></div>
       <div class="form-row">
-        <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to. Staffing agencies are always skipped.</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
+        <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to. Staffing agencies are BANNED - never applied to, always.</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
         <div class="form-group"><label>Skip job titles containing <span class="avail-hint">comma separated</span></label><input type="text" id="skipTitles" placeholder="e.g. AI Trainer, Behavior Analyst, Tutor"></div>
       </div>
       <div class="form-row">

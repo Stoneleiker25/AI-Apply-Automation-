@@ -39,6 +39,9 @@ for (const [co, title] of [["Texas Health Resources", "Staffing Coordinator"], [
                            ["Deaf Employment & Advocacy Firm", "Job Coach"], ["Home Depot", "Recruiter"]])
   check("a real employer is NOT skipped: " + co + " / " + title, !R({ company: co, title, description: "Our clients are our priority." }, { skipCompanies: "" }), R({ company: co, title }, { skipCompanies: "" }));
 
+check("the run log says BANNED for a staffing agency", /BANNED - staffing agency Robert Half/.test(E.skipNote(R({ company: "Robert Half" }, {}))), E.skipNote(R({ company: "Robert Half" }, {})));
+check("other skips keep the normal skip-list line", /Skip list \(company DataAnnotation\)/.test(E.skipNote(R({ company: "DataAnnotation" }, {}))));
+
 check('"Behavior Analyst" skips "Board-Certified Behavior Analyst"',
       !!R({ company: "Action Behavior Centers", title: "Board-Certified Behavior Analyst" }, { skipTitles: "Behavior Analyst, Tutor" }));
 
