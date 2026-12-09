@@ -7508,7 +7508,9 @@ export async function runAutomation(cl, cfg, onLog){
     channel: "chrome",
     slowMo: _speed.slowMo,
     viewport: { width: 1280, height: 900 },
-    args: ["--disable-blink-features=AutomationControlled", "--no-first-run", "--force-device-scale-factor=0.9"]
+    // --hide-crash-restore-bubble: no "Restore pages? Chrome didn't shut down
+    // correctly" box after a server restart cut a run short.
+    args: ["--disable-blink-features=AutomationControlled", "--no-first-run", "--force-device-scale-factor=0.9", "--hide-crash-restore-bubble"]
   };
   // On the server (Linux virtual display, watched through the live viewer):
   // Chrome fills the whole virtual screen instead of a 1280x900 window in a

@@ -816,8 +816,8 @@ const VIEWER_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>Live Browser - AI Job Automation</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sans-serif}
-#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+html,body{margin:0;height:100%;background:radial-gradient(1200px 700px at 50% -10%,#18264a 0%,#0d1529 50%,#070b16 100%) fixed;font-family:'Inter','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(11,17,32,.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
 #topbar b{color:#5b8cff;white-space:nowrap}
 #connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#233049;color:#8e9ab0;white-space:nowrap}
 #connStatus.on{background:#1a3a1a;color:#34c77b}
@@ -825,8 +825,11 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
 .tbtn{background:#172a4d;color:#5b8cff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit;font-weight:600;white-space:nowrap}
 .tbtn:hover{background:#1e3561}
 #hint{color:#6a7690;margin-left:auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
-#screen{position:absolute;top:40px;bottom:0;left:0;right:0;overflow:hidden}
-#screen.actual{overflow:auto}
+/* Fit: the remote screen sits centred on the dashboard background in a soft
+   frame, with room below for the status label. 1:1 uses the whole area. */
+#screen{position:absolute;top:54px;bottom:58px;left:16px;right:16px;overflow:hidden}
+#screen.actual{overflow:auto;top:40px;bottom:0;left:0;right:0}
+#screen:not(.actual) canvas{border-radius:10px;box-shadow:0 0 0 1px rgba(91,140,255,.22),0 24px 64px rgba(0,0,0,.6)}
 /* Progress overlay: the VNC desktop is genuinely black whenever no Chrome
    window exists (before launch, between jobs, after a run ends). Rather than
    leave the user staring at nothing, say what the run is doing. */
@@ -845,10 +848,10 @@ html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sa
 /* Last-good-frame keeper: when x11vnc legitimately paints an empty desktop
    (Chrome not up yet, mid-relaunch, window gone) cover it with the last frame
    that actually had content, so the view never flashes to black. */
-#holdWrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:none;
-  align-items:center;justify-content:center;background:#000;z-index:4}
+#holdWrap{position:absolute;top:54px;bottom:58px;left:16px;right:16px;display:none;
+  align-items:center;justify-content:center;background:transparent;z-index:4}
 #holdWrap.show{display:flex}
-#holdCanvas{max-width:100%;max-height:100%;filter:saturate(.85) brightness(.8)}
+#holdCanvas{max-width:100%;max-height:100%;filter:saturate(.85) brightness(.8);border-radius:10px;box-shadow:0 0 0 1px rgba(91,140,255,.22),0 24px 64px rgba(0,0,0,.6)}
 /* Folded into #phasePill - one status label, never two on top of each other. */
 #holdNote{display:none;position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
   background:rgba(16,18,26,.92);border:1px solid #223046;border-radius:20px;
@@ -985,6 +988,7 @@ function connect() {
     rfb.qualityLevel = 8;
     rfb.compressionLevel = 1;
     rfb.scaleViewport = fit;
+    rfb.background = 'transparent';  // show the dashboard background, not noVNC grey
     rfb.focusOnClick = true;
     rfb.addEventListener('connect', function () {
       status('connected', 'on');
@@ -1174,15 +1178,15 @@ const VIEWER_LIVE_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>Live View - AI Job Automation</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sans-serif}
-#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+html,body{margin:0;height:100%;background:radial-gradient(1200px 700px at 50% -10%,#18264a 0%,#0d1529 50%,#070b16 100%) fixed;font-family:'Inter','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(11,17,32,.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
 #topbar b{color:#5b8cff;white-space:nowrap}
 #connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#233049;color:#8e9ab0;white-space:nowrap}
 #connStatus.on{background:#1a3a1a;color:#34c77b}
 #connStatus.err{background:#3a1a1a;color:#f47a7a}
 #hint{color:#6a7690;margin-left:auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
-#wrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center}
-canvas{max-width:100%;max-height:100%}
+#wrap{position:absolute;top:54px;bottom:58px;left:16px;right:16px;display:flex;align-items:center;justify-content:center}
+canvas{max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 0 0 1px rgba(91,140,255,.22),0 24px 64px rgba(0,0,0,.6)}
 /* Shown only until the first frame arrives, or when no run is active. Once
    frames flow the canvas keeps the last good frame, so gaps during navigation
    never blank the picture - we just annotate it with a corner pill. */
