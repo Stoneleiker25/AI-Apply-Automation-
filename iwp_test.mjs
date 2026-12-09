@@ -74,6 +74,22 @@ check("fill meter counts what was filled for staff", st.auto >= 12 && st.left ==
 const handForm = (await PDFDocument.load(await iwp.fillPdf(full, ""))).getForm();
 check("hand-written SSN: box left blank, rest filled", handForm.getTextField("ticketholder_ssn").getText() === undefined && handForm.getTextField("ticketholder_name").getText() === "Pat Doe");
 
+// --- Printed form: filled explanation boxes are visible and fit ---
+{
+  const { PDFName } = await import("pdf-lib");
+  const long = "The Ticketholder will need help preparing a resume and practicing for interviews for a Warehouse Associate job, transportation to interviews, job coaching in the first role, and a monthly check-in with the EN to stay on track toward becoming a warehouse lead. ";
+  const vv = { ...full, sup_long_why: long + long };
+  const over = [];
+  const f2 = (await PDFDocument.load(await iwp.fillPdf(vv, "", over))).getForm();
+  const shown = n => f2.getTextField(n).acroField.getWidgets().every(w => { const F = w.dict.get(PDFName.of("F")); const x = F ? F.asNumber() : 0; return !(x & 2) && !(x & 32) && (x & 4); });
+  check("filled explanation box is shown on the printed form (the form hides it by default)", shown("goals_support2-1-1"));
+  const da = f2.getTextField("goals_support2-1-1").acroField.getDefaultAppearance() || "";
+  check("long paragraph is set smaller so it fits its 3-line box", /(\d+(\.\d+)?) Tf/.test(da) && Number(da.match(/(\d+(?:\.\d+)?) Tf/)[1]) < 10 && over.length === 0, { da, over });
+  const over2 = [];
+  await iwp.fillPdf({ ...full, sup_long_why: long.repeat(12) }, "", over2);
+  check("text too long even at the smallest size is reported, not cut off silently", over2.includes("sup_long_why"), over2);
+}
+
 // --- Hand-off to Apply ---
 const a = iwp.applyFields(full);
 check("Apply gets role + search", a.role === "Cashier" && a.searchQuery === "Cashier, Stocker");

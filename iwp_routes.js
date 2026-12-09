@@ -323,8 +323,14 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     if (!handSsn && !ssn) return res.status(400).json({ error: "Enter a valid 9-digit Social Security Number in the SSN box (typed by the person), or download without it and write it by hand.", missing: miss });
     if (miss.length) return res.status(400).json({ error: miss.length + " item(s) still missing. Complete everything before exporting.", missing: miss });
     let pdf;
-    try { pdf = await iwp.fillPdf(rec.values, ssn); }
+    const overflow = [];
+    try { pdf = await iwp.fillPdf(rec.values, ssn, overflow); }
     catch (e) { console.error("[iwp export] " + e.message); return res.status(500).json({ error: "Could not build the PDF: " + e.message }); }
+    // Never hand out a form with text cut off in a box.
+    if (overflow.length) {
+      const long = overflow.map(id => { const f = iwp.fieldById(id) || {}; return { id, label: f.label || id, ref: f.ref || "", problem: "too long to fit its box on the printed form - shorten it (the Shorter button helps)", section: f.ref || "" }; });
+      return res.status(400).json({ error: long.length + " box(es) have more text than fits on the printed form: " + long.map(m => m.label).join("; ") + ". Shorten them, then export again.", missing: long });
+    }
     if (!DONE.includes(rec.status)) rec.status = "exported";
     rec.exportedAt = Date.now();
     iwp.log(rec, who(req), handSsn ? "exported SSA-1370 PDF (SSN box left blank, to be written by hand)" : "exported SSA-1370 PDF");

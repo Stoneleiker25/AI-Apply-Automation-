@@ -565,11 +565,62 @@ export function saveEnDefaults(values) {
 // The official PDF, filled. The SSN goes in here and nowhere else.
 // ---------------------------------------------------------------------------
 const toMDY = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? m[2] + "/" + m[3] + "/" + m[1] : (v || ""); };
-export async function fillPdf(values, ssn) {
-  const { PDFDocument } = await import("pdf-lib");
+// Text has to FIT its box on the printed form. The form's boxes use a fixed
+// 10 pt font, and some are only 3 lines tall, so longer text is set smaller
+// (down to 6 pt). What still does not fit is reported (overflow) so the
+// staff member can shorten it - nothing is cut off silently.
+const MIN_PT = 6, MAX_PT = 10;
+function linesNeeded(font, text, size, width) {
+  let lines = 0;
+  for (const para of String(text).split(/\r?\n/)) {
+    let line = "";
+    lines++;
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const next = line ? line + " " + word : word;
+      if (font.widthOfTextAtSize(next, size) <= width) { line = next; continue; }
+      if (line) lines++;
+      line = word;
+    }
+  }
+  return lines;
+}
+function fitSize(font, text, field) {
+  const r = field.acroField.getWidgets()[0].getRectangle();
+  const w = r.width - 6, h = r.height - 4;
+  for (let size = MAX_PT; size >= MIN_PT; size -= 0.5) {
+    const fits = field.isMultiline()
+      ? linesNeeded(font, text, size, w) * font.heightAtSize(size) * 1.05 <= h
+      : !/\n/.test(text) && font.widthOfTextAtSize(String(text), size) <= w;
+    if (fits) return size;
+  }
+  return null;
+}
+
+// overflow (optional array): ids of the form items too long for their box.
+export async function fillPdf(values, ssn, overflow) {
+  const { PDFDocument, StandardFonts, PDFName, PDFNumber } = await import("pdf-lib");
   const pdf = await PDFDocument.load(fs.readFileSync(FORM_PATH));
   const form = pdf.getForm();
-  const setText = (name, val) => { try { form.getTextField(name).setText(String(val || "")); } catch (e) { console.error("[iwp] text field " + name + ": " + e.message); } };
+  const helv = await pdf.embedFont(StandardFonts.Helvetica);
+  const setText = (name, val, id) => {
+    try {
+      const field = form.getTextField(name), text = String(val || "");
+      field.setText(text);
+      if (!text) return;
+      // The official form HIDES its explanation boxes until a person clicks
+      // "Yes" / ticks the service (the form's own script shows them). We fill
+      // the form directly, so the script never runs: show every box we fill,
+      // or the text would be invisible on screen and on paper.
+      for (const w of field.acroField.getWidgets()) {
+        const F = w.dict.get(PDFName.of("F"));
+        const flags = F ? F.asNumber() : 0;
+        if (flags & (2 | 32) || !(flags & 4)) w.dict.set(PDFName.of("F"), PDFNumber.of((flags & ~2 & ~32) | 4));
+      }
+      const size = fitSize(helv, text, field);
+      field.setFontSize(size || MIN_PT);
+      if (!size && overflow) overflow.push(id || name);
+    } catch (e) { console.error("[iwp] text field " + name + ": " + e.message); }
+  };
   const tick = name => { try { form.getCheckBox(name).check(); } catch (e) { console.error("[iwp] checkbox " + name + ": " + e.message); } };
   const v = values || {};
   for (const f of [...ALL, ...HISTORY_FIELDS]) {
@@ -579,10 +630,11 @@ export async function fillPdf(values, ssn) {
     if (f.type === "radio" || f.type === "yesno") { if (val && f.pdf[val]) tick(f.pdf[val]); continue; }
     if (!val) continue;
     if (f.tickWhenFilled) tick(f.tickWhenFilled);
-    setText(f.pdf, f.type === "date" ? toMDY(val) : (f.fmt === "money" ? "$" + val : val));
+    setText(f.pdf, f.type === "date" ? toMDY(val) : (f.fmt === "money" ? "$" + val : val), f.id);
   }
   const addr = [v.th_street, [v.th_city, [v.th_state, v.th_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(Boolean).join(", ");
-  if (addr) setText("ticketholder_address", addr);
+  if (addr) setText("ticketholder_address", addr, "th_street");
+  form.updateFieldAppearances(helv);
   return Buffer.from(await pdf.save());
 }
 
