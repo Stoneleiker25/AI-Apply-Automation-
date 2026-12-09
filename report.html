@@ -7,54 +7,54 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;600;700&family=Roboto:wght@400;500;700&family=Poppins:wght@400;600;700&family=Montserrat:wght@400;600;700&family=JetBrains+Mono:wght@400;700&family=Merriweather:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
-  :root{--font:'Space Grotesk',sans-serif;--numfont:'Space Grotesk',sans-serif;--text:14px;--num:28px;--accent:#4f8fff;--chartH:280px}
+  :root{--font:'Inter',sans-serif;--numfont:'Inter',sans-serif;--text:14px;--num:28px;--accent:#5b8cff;--chartH:280px}
   *{margin:0;padding:0;box-sizing:border-box}
-  body{font-family:var(--font);font-size:var(--text);background:#0a0a0f;color:#e0e0e0;min-height:100vh}
+  body{font-family:var(--font);font-size:var(--text);background:#0b1120;color:#e6eaf2;min-height:100vh}
   .container{max-width:1180px;margin:0 auto;padding:32px 20px}
   .tabs{display:flex;gap:8px;margin-bottom:14px}
-  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#111118;border:1px solid #1e1e2e;color:#9ab}
-  .tabs a.on{background:#1a2a3a;border-color:#1a2a3a;color:var(--accent);font-weight:700}
+  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
+  .tabs a.on{background:#172a4d;border-color:#172a4d;color:var(--accent);font-weight:700}
   h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:4px}
-  .subtitle{color:#666;font-size:14px;margin-bottom:22px}
-  .card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:18px;margin-bottom:16px}
+  .subtitle{color:#7b87a0;font-size:14px;margin-bottom:22px}
+  .card{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:18px;margin-bottom:16px}
   .card h2{font-size:13px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1px}
   .cardhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
   .cardhead select{width:auto;padding:5px 8px;font-size:12px}
   .filters,.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
-  .f label{display:block;font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}
-  select,input[type=date],input[type=number]{width:100%;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:9px 10px;color:#fff;font-family:inherit;font-size:14px;outline:none;color-scheme:dark}
-  input[type=color]{width:100%;height:38px;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:3px;cursor:pointer}
+  .f label{display:block;font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}
+  select,input[type=date],input[type=number]{width:100%;background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:9px 10px;color:#fff;font-family:inherit;font-size:14px;outline:none;color-scheme:dark}
+  input[type=color]{width:100%;height:38px;background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:3px;cursor:pointer}
   input[type=range]{width:100%;accent-color:var(--accent)}
   select:focus,input:focus{border-color:var(--accent)}
-  .btn{background:#1a2a3a;color:var(--accent);border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px;width:100%}
-  .btn:hover{background:#22344a}
+  .btn{background:#172a4d;color:var(--accent);border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px;width:100%}
+  .btn:hover{background:#1e3561}
   .btn.small{width:auto;padding:6px 12px;font-size:12px}
   #custom{display:none}
-  .active{font-size:12px;color:#8b93a7;margin-top:10px}
+  .active{font-size:12px;color:#93a0b8;margin-top:10px}
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
   .kpi{background:#0d1526;border:1px solid #23395e;border-radius:10px;padding:14px 10px;text-align:center}
   .kpi .n{font-family:var(--numfont);font-size:var(--num);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
-  .kpi .l{font-size:10px;color:#8b93a7;text-transform:uppercase;letter-spacing:1px;margin-top:4px}
+  .kpi .l{font-size:10px;color:#93a0b8;text-transform:uppercase;letter-spacing:1px;margin-top:4px}
   .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
   .chartbox{position:relative;height:var(--chartH)}
   table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
   th,td{padding:9px 8px;border-bottom:1px solid #1a2438;text-align:right;white-space:nowrap}
   td{font-family:var(--numfont)}
-  th{color:#8b93a7;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:600;cursor:pointer;user-select:none}
+  th{color:#93a0b8;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:600;cursor:pointer;user-select:none}
   th:first-child,td:first-child,td.l,th.l{text-align:left;font-family:var(--font)}
   tr:hover td{background:#0d1526}
   .tablewrap{overflow-x:auto}
-  .empty{color:#666;font-size:14px;padding:30px;text-align:center}
-  .note{font-size:12px;color:#666;margin-top:8px;line-height:1.5}
+  .empty{color:#7b87a0;font-size:14px;padding:30px;text-align:center}
+  .note{font-size:12px;color:#7b87a0;margin-top:8px;line-height:1.5}
   details.card>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
   details.card>summary::-webkit-details-marker{display:none}
   details.card>summary h2{margin:0}
-  details.card>summary .hint{font-size:12px;color:#8b93a7}
+  details.card>summary .hint{font-size:12px;color:#93a0b8}
   details[open].card>summary{margin-bottom:14px}
-  .group{font-size:11px;color:#8b93a7;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;grid-column:1/-1;border-top:1px solid #1e1e2e;padding-top:12px}
+  .group{font-size:11px;color:#93a0b8;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;grid-column:1/-1;border-top:1px solid #233049;padding-top:12px}
   @media (max-width:600px){.container{padding:20px 16px}.grid2{grid-template-columns:1fr}}
 </style>
-</head>
+<link rel="stylesheet" href="/theme.css"></head>
 <body>
 <div class="container">
   <div class="tabs"><a href="/">&#8592; Home</a><a href="/report" class="on">2. Dashboard Report</a></div>
@@ -123,13 +123,13 @@
 
   // ---- settings (saved in this browser) --------------------------------------
   var DEFAULTS = {
-    font: "'Space Grotesk', sans-serif", numFont: "'Space Grotesk', sans-serif",
-    textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, accent: '#4f8fff',
+    font: "'Inter', sans-serif", numFont: "'Inter', sans-serif",
+    textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, accent: '#5b8cff',
     measure: 'tried', showValues: 'auto', showTotals: 'yes', legend: 'top',
     valueColor: '#ffffff', valueSize: 12, valueBold: 'yes', axisColor: '#9aa3b5', axes: 'show',
     barRadius: 4, barWidth: 46,
-    c_sent: '#5fd38d', c_saved: '#8fb4ff', c_failed: '#ff8a8a', c_skipped: '#e0b85a', c_external: '#8b93a7',
-    c_Indeed: '#4f8fff', c_SimplyHired: '#8a5cf5', c_Male: '#4f8fff', c_Female: '#e07bb5', c_other: '#8b93a7',
+    c_sent: '#5fd38d', c_saved: '#8fb4ff', c_failed: '#ff8a8a', c_skipped: '#e0b85a', c_external: '#93a0b8',
+    c_Indeed: '#5b8cff', c_SimplyHired: '#8a5cf5', c_Male: '#5b8cff', c_Female: '#e07bb5', c_other: '#93a0b8',
     types: {}
   };
   var S;
@@ -137,7 +137,7 @@
   S.types = S.types || {};
   if (S.showValues === 'yes') S.showValues = 'auto';   // older saved setting
   var saveSettings = function () { try { localStorage.setItem('reportSettings', JSON.stringify(S)); } catch (e) {} };
-  var PALETTE = ['#4f8fff', '#5fd38d', '#e0b85a', '#ff8a8a', '#8a5cf5', '#e07bb5', '#4fd1c5', '#f6a05a', '#a3e05a', '#8fb4ff', '#c58fff', '#ffd36a'];
+  var PALETTE = ['#5b8cff', '#5fd38d', '#e0b85a', '#ff8a8a', '#8a5cf5', '#e07bb5', '#4fd1c5', '#f6a05a', '#a3e05a', '#8fb4ff', '#c58fff', '#ffd36a'];
   var col = function (k) { return S['c_' + k] || DEFAULTS['c_' + k]; };
 
   var FONTS = [["'Space Grotesk', sans-serif", 'Space Grotesk'], ["'Inter', sans-serif", 'Inter'], ["'Roboto', sans-serif", 'Roboto'],
@@ -472,14 +472,14 @@
       // One value per outcome, whatever the type.
       shownLabels = OUT.concat(['external']);
       var vals = shownLabels.map(function (k) { return tallies[0][k]; });
-      datasets = [{ label: 'Applications', data: vals, backgroundColor: shownLabels.map(function (k) { return col(k); }), borderColor: round ? '#111118' : shownLabels.map(function (k) { return col(k); }), borderWidth: round ? 2 : 0, borderRadius: round ? 0 : 4, fill: type === 'area' }];
+      datasets = [{ label: 'Applications', data: vals, backgroundColor: shownLabels.map(function (k) { return col(k); }), borderColor: round ? '#121a2c' : shownLabels.map(function (k) { return col(k); }), borderWidth: round ? 2 : 0, borderRadius: round ? 0 : 4, fill: type === 'area' }];
       shownLabels = shownLabels.map(function (k) { return LABEL[k]; });
     } else if (round || c.rateOnly) {
       // A single number per label.
       var data = tallies.map(function (t) { return t[measure]; });
       var colors = labels.map(labelColor);
       datasets = [{ label: (MEASURES.filter(function (m) { return m[0] === measure; })[0] || [0, ''])[1], data: data, _pct: measure === 'rate',
-        backgroundColor: round ? colors : (c.rateOnly ? col('sent') : colors), borderColor: round ? '#111118' : (c.rateOnly ? col('sent') : colors),
+        backgroundColor: round ? colors : (c.rateOnly ? col('sent') : colors), borderColor: round ? '#121a2c' : (c.rateOnly ? col('sent') : colors),
         borderWidth: round ? 2 : (type === 'line' || type === 'area' ? 2 : 0), borderRadius: round ? 0 : 4, fill: type === 'area', tension: 0.3, maxBarThickness: 46 }];
     } else {
       // One series per outcome.
@@ -492,7 +492,7 @@
     var chartType = { stacked: 'bar', grouped: 'bar', hbar: 'bar', histogram: 'bar', line: 'line', area: 'line', pie: 'pie', doughnut: 'doughnut', polar: 'polarArea' }[type];
     var stack = type === 'stacked' || type === 'hbar' || type === 'histogram' || type === 'area';
     if (!round) datasets.forEach(function (d) { d.borderRadius = +S.barRadius; d.maxBarThickness = +S.barWidth; });
-    if (type === 'histogram') datasets.forEach(function (d) { d.barPercentage = 1; d.categoryPercentage = 1; d.borderRadius = 0; d.borderWidth = 1; d.borderColor = '#111118'; d.maxBarThickness = undefined; });
+    if (type === 'histogram') datasets.forEach(function (d) { d.barPercentage = 1; d.categoryPercentage = 1; d.borderRadius = 0; d.borderWidth = 1; d.borderColor = '#121a2c'; d.maxBarThickness = undefined; });
     var legendPos = S.legend === 'none' ? 'top' : S.legend;
     var opts = {
       responsive: true, maintainAspectRatio: false, animation: { duration: 250 },

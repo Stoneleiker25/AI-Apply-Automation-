@@ -586,14 +586,14 @@ function isAuthed(req) {
 
 const LOGIN_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>AI Job Automation - Login</title>
-<style>body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
-.card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:32px;width:320px}
+<title>AI Job Automation - Login</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.card{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:32px;width:320px}
 h1{font-size:20px;color:#fff;margin:0 0 18px}
-input{width:100%;box-sizing:border-box;background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:12px}
-input:focus{border-color:#4f8fff}
-button{width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff;font-size:15px;font-weight:700;cursor:pointer}
-.err{color:#ff4444;font-size:13px;min-height:18px;margin-bottom:8px}</style></head>
+input{width:100%;box-sizing:border-box;background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:11px 13px;color:#fff;font-size:14px;outline:none;margin-bottom:12px}
+input:focus{border-color:#5b8cff}
+button{width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#5b8cff,#3f6fe0);color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+.err{color:#f05d5d;font-size:13px;min-height:18px;margin-bottom:8px}</style><link rel="stylesheet" href="/theme.css"></head>
 <body><div class="card"><h1>Dashboard Login</h1>
 <div class="err" id="err"></div>
 <input type="text" id="un" placeholder="Username" autocomplete="username" autofocus>
@@ -788,6 +788,14 @@ app.post("/c/api/done", (req, res) => {
   res.json({ ok: true });
 });
 
+// Shared look for the staff pages. Public: the login page uses it too, and it
+// holds nothing but styles.
+app.get("/theme.css", (req, res) => {
+  // no-cache = the browser re-checks each time (a quick 304 when unchanged),
+  // so a new look shows right after a deploy.
+  res.sendFile(path.join(process.cwd(), "theme.css"), { dotfiles: "allow", cacheControl: false, headers: { "Cache-Control": "no-cache" } });
+});
+
 // Gate everything below (dashboard, all APIs, noVNC assets, uploads) and
 // attach the authenticated user to the request.
 app.use((req, res, next) => {
@@ -806,17 +814,17 @@ app.use("/vendor/novnc", express.static(path.join(process.cwd(), "node_modules",
 // never touches Chrome or the run — it is only another pair of eyes/hands.
 const VIEWER_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Live Browser - AI Job Automation</title>
+<title>Live Browser - AI Job Automation</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Segoe UI',sans-serif}
-#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #1e1e2e;color:#ccc;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
-#topbar b{color:#4f8fff;white-space:nowrap}
-#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#1e1e2e;color:#888;white-space:nowrap}
-#connStatus.on{background:#1a3a1a;color:#4caf50}
-#connStatus.err{background:#3a1a1a;color:#ff6666}
-.tbtn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit;font-weight:600;white-space:nowrap}
-.tbtn:hover{background:#22344a}
-#hint{color:#555;margin-left:auto;text-align:right}
+html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+#topbar b{color:#5b8cff;white-space:nowrap}
+#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#233049;color:#8e9ab0;white-space:nowrap}
+#connStatus.on{background:#1a3a1a;color:#34c77b}
+#connStatus.err{background:#3a1a1a;color:#f47a7a}
+.tbtn{background:#172a4d;color:#5b8cff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;font-family:inherit;font-weight:600;white-space:nowrap}
+.tbtn:hover{background:#1e3561}
+#hint{color:#6a7690;margin-left:auto;text-align:right}
 #screen{position:absolute;top:40px;bottom:0;left:0;right:0;overflow:hidden}
 #screen.actual{overflow:auto}
 /* Progress overlay: the VNC desktop is genuinely black whenever no Chrome
@@ -826,13 +834,13 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
   align-items:center;justify-content:center;gap:14px;color:#8aa;z-index:5;pointer-events:none;
   background:radial-gradient(ellipse at center,rgba(20,22,32,.92) 0%,rgba(0,0,0,.97) 70%)}
 #phase.show{display:flex}
-#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#4f8fff;border-radius:50%;
+#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#5b8cff;border-radius:50%;
   animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 #phaseText{font-size:15px;color:#cfe0ff;font-weight:600;letter-spacing:.3px;text-align:center;padding:0 20px}
 #phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
 #phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
-  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#9ab;display:none}
+  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#a9b6cc;display:none}
 #phasePill.show{display:block}
 /* Last-good-frame keeper: when x11vnc legitimately paints an empty desktop
    (Chrome not up yet, mid-relaunch, window gone) cover it with the last frame
@@ -843,8 +851,8 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
 #holdCanvas{max-width:100%;max-height:100%;filter:saturate(.85) brightness(.8)}
 #holdNote{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
   background:rgba(16,18,26,.92);border:1px solid #223046;border-radius:20px;
-  padding:6px 14px;font-size:12px;color:#9ab;white-space:nowrap}
-</style></head>
+  padding:6px 14px;font-size:12px;color:#a9b6cc;white-space:nowrap}
+</style><link rel="stylesheet" href="/theme.css"></head>
 <body>
 <div id="topbar">
   <b>Live Automation Browser</b>
@@ -854,7 +862,7 @@ html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Sego
   <button class="tbtn" onclick="typeClipboard()" title="Type your clipboard into the focused remote field, key by key (for fields that block pasting)">Type clip</button>
   <button class="tbtn" onclick="goFullscreen()" title="Fullscreen + capture all shortcuts (Esc, Ctrl+W...) like a local session">Fullscreen</button>
   <button class="tbtn" onclick="reconnect()">Reconnect</button>
-  <span id="clipNote" style="color:#4caf50;font-size:11px"></span>
+  <span id="clipNote" style="color:#34c77b;font-size:11px"></span>
   <span id="hint">Same Chrome the AI drives &mdash; closing this tab never stops the automation.</span>
 </div>
 <div id="screen"></div>
@@ -1161,15 +1169,15 @@ app.get("/viewer/:runId", (req, res) => res.send(VIEWER_PAGE));
 // relayed through the agent). No input: the owner drives their own Chrome.
 const VIEWER_LIVE_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Live View - AI Job Automation</title>
+<title>Live View - AI Job Automation</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-html,body{margin:0;height:100%;background:#000;font-family:'Space Grotesk','Segoe UI',sans-serif}
-#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #1e1e2e;color:#ccc;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
-#topbar b{color:#4f8fff;white-space:nowrap}
-#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#1e1e2e;color:#888;white-space:nowrap}
-#connStatus.on{background:#1a3a1a;color:#4caf50}
-#connStatus.err{background:#3a1a1a;color:#ff6666}
-#hint{color:#555;margin-left:auto;text-align:right}
+html,body{margin:0;height:100%;background:#000;font-family:'Inter','Segoe UI',sans-serif}
+#topbar{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(10,10,15,.95);border-bottom:1px solid #233049;color:#c9d1df;display:flex;align-items:center;gap:14px;padding:0 14px;z-index:10;font-size:13px}
+#topbar b{color:#5b8cff;white-space:nowrap}
+#connStatus{padding:2px 10px;border-radius:12px;font-size:12px;background:#233049;color:#8e9ab0;white-space:nowrap}
+#connStatus.on{background:#1a3a1a;color:#34c77b}
+#connStatus.err{background:#3a1a1a;color:#f47a7a}
+#hint{color:#6a7690;margin-left:auto;text-align:right}
 #wrap{position:absolute;top:40px;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center}
 canvas{max-width:100%;max-height:100%}
 /* Shown only until the first frame arrives, or when no run is active. Once
@@ -1179,14 +1187,14 @@ canvas{max-width:100%;max-height:100%}
   align-items:center;justify-content:center;gap:14px;z-index:5;pointer-events:none;
   background:radial-gradient(ellipse at center,rgba(20,22,32,.92) 0%,rgba(0,0,0,.97) 70%)}
 #phase.show{display:flex}
-#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#4f8fff;border-radius:50%;animation:sp 1s linear infinite}
+#phaseSpin{width:34px;height:34px;border:3px solid #1e2a3a;border-top-color:#5b8cff;border-radius:50%;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 #phaseText{font-size:15px;color:#cfe0ff;font-weight:600;text-align:center;padding:0 20px}
 #phaseSub{font-size:12px;color:#667;text-align:center;padding:0 20px;max-width:70ch}
 #phasePill{position:fixed;left:14px;bottom:14px;z-index:11;background:rgba(16,18,26,.92);
-  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#9ab;display:none}
+  border:1px solid #223046;border-radius:20px;padding:6px 14px;font-size:12px;color:#a9b6cc;display:none}
 #phasePill.show{display:block}
-</style></head>
+</style><link rel="stylesheet" href="/theme.css"></head>
 <body>
 <div id="topbar">
   <b>Desktop Run - Live View</b>
@@ -1300,18 +1308,18 @@ app.get("/apply", (req, res) => {
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
   <title>AI Job Automation</title>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#666;font-size:14px;margin-bottom:36px}.form-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #1e1e2e}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#4f8fff}input::placeholder{color:#444}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#ff4444,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#ccc}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#4f8fff}.upload-area{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#4f8fff}.upload-area.has-file{border-color:#4caf50;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#888}.upload-filename{font-size:13px;color:#4caf50;font-weight:600;margin-top:4px}.login-note{background:#1a1a2e;border:1px solid #2a2a4a;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#1e1e2e;color:#666}.status-running{background:#1a3a1a;color:#4caf50;animation:pulse 1.5s infinite}.status-done{background:#1a2a3a;color:#4f8fff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#aaa;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#4caf50}#logBox .error{color:#ff4444}#logBox .info{color:#4f8fff}#logBox .warn{color:#ff9800}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#4caf50}.result-number.yellow{color:#ff9800}.result-number.red{color:#ff4444}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#4caf50;display:none}.hint{font-size:11px;color:#555;margin-top:4px}
-    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#ff9800,#cc7000);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#1e1e2e;color:#888;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#4caf50}.viewer-badge.warn{background:#3a2a1a;color:#ff9800}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#1e1e2e;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#4f8fff,#3366cc);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#aaa;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}.mini-btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px;font-family:'Space Grotesk',sans-serif;font-weight:600}.mini-btn:hover{background:#22344a}#timelineBox{font-family:'JetBrains Mono',monospace;font-size:11px;color:#888;max-height:170px;overflow-y:auto;line-height:1.7}#healthGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;font-size:12px;color:#aaa}.health-card{background:#0a0a0f;border:1px solid #1e1e2e;border-radius:8px;padding:12px;line-height:1.7}.health-card b{color:#4f8fff;display:block;margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
+    *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#7b87a0;font-size:14px;margin-bottom:36px}.form-section{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #233049}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Inter',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#5b8cff}input::placeholder{color:#4f5b73}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Inter',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#5b8cff,#3f6fe0);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#f05d5d,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#c9d1df}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#5b8cff}.upload-area{border:2px dashed #2c3a55;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#5b8cff}.upload-area.has-file{border-color:#34c77b;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#8e9ab0}.upload-filename{font-size:13px;color:#34c77b;font-weight:600;margin-top:4px}.login-note{background:#18223a;border:1px solid #2c3a5c;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#233049;color:#7b87a0}.status-running{background:#1a3a1a;color:#34c77b;animation:pulse 1.5s infinite}.status-done{background:#172a4d;color:#5b8cff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#a9b3c6;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#34c77b}#logBox .error{color:#f05d5d}#logBox .info{color:#5b8cff}#logBox .warn{color:#f5a524}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0b1120;border:1px solid #233049;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#7b87a0;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#34c77b}.result-number.yellow{color:#f5a524}.result-number.red{color:#f05d5d}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#34c77b;display:none}.hint{font-size:11px;color:#6a7690;margin-top:4px}
+    .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#f5a524,#d4870f);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#233049;color:#8e9ab0;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#34c77b}.viewer-badge.warn{background:#3a2a1a;color:#f5a524}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#233049;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#5b8cff,#3f6fe0);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#a9b3c6;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}.mini-btn{background:#172a4d;color:#5b8cff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px;font-family:'Inter',sans-serif;font-weight:600}.mini-btn:hover{background:#1e3561}#timelineBox{font-family:'JetBrains Mono',monospace;font-size:11px;color:#8e9ab0;max-height:170px;overflow-y:auto;line-height:1.7}#healthGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;font-size:12px;color:#a9b3c6}.health-card{background:#0b1120;border:1px solid #233049;border-radius:8px;padding:12px;line-height:1.7}.health-card b{color:#5b8cff;display:block;margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
   </style>
-</head>
+<link rel="stylesheet" href="/theme.css"></head>
 <body>
   <div class="container">
-    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">&#8592; Home</a><a href="/apply" style="padding:8px 16px;border-radius:8px;background:#1a2a3a;color:#4f8fff;font-weight:700;text-decoration:none;font-size:14px">1. Apply</a><a href="/iwp" style="padding:8px 16px;border-radius:8px;background:#111118;border:1px solid #1e1e2e;color:#9ab;font-weight:600;text-decoration:none;font-size:14px">3. IWP</a></div>
+    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#121a2c;border:1px solid #233049;color:#a9b6cc;font-weight:600;text-decoration:none;font-size:14px">&#8592; Home</a><a href="/apply" style="padding:8px 16px;border-radius:8px;background:#172a4d;color:#5b8cff;font-weight:700;text-decoration:none;font-size:14px">1. Apply</a><a href="/iwp" style="padding:8px 16px;border-radius:8px;background:#121a2c;border:1px solid #233049;color:#a9b6cc;font-weight:600;text-decoration:none;font-size:14px">3. IWP</a></div>
     <div id="iwpHandoff" style="display:none;background:#132544;border:1px solid #23395e;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#8fb4ff;line-height:1.5"></div>
     <h1>AI Job Automation</h1>
-    <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#4f8fff;font-weight:600"></span> <span id="logoutLink" style="color:#555;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
+    <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#5b8cff;font-weight:600"></span> <span id="logoutLink" style="color:#6a7690;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
     <div id="clientRunning" class="client-running">&#9679; Running for: <strong id="runningName"></strong></div>
     
     <div class="form-section">
@@ -1324,15 +1332,15 @@ app.get("/apply", (req, res) => {
         .cm-sub{font-size:15px;color:#9aa4b8;margin-bottom:14px;line-height:1.55}
         .cm-card select{width:100%;margin-bottom:14px;font-size:16px;padding:13px 14px;border:1px solid #2b4a7a;cursor:pointer}
         .cm-actions{display:flex;gap:10px;flex-wrap:wrap}
-        .cm-btn{flex:1;min-width:170px;padding:14px 16px;border-radius:10px;font-family:'Space Grotesk',sans-serif;font-size:15px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:transform .1s,box-shadow .2s}
+        .cm-btn{flex:1;min-width:170px;padding:14px 16px;border-radius:10px;font-family:'Inter',sans-serif;font-size:15px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:transform .1s,box-shadow .2s}
         .cm-btn:hover{transform:translateY(-1px)}
-        .cm-load{background:#132544;color:#cfe0ff;border:1.5px solid #4f8fff}
+        .cm-load{background:#132544;color:#cfe0ff;border:1.5px solid #5b8cff}
         .cm-load:hover{box-shadow:0 4px 18px rgba(79,143,255,.25)}
         .cm-save{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;border:1.5px solid #27c483}
         .cm-save:hover{box-shadow:0 4px 18px rgba(31,168,112,.3)}
         .cm-new{background:#141821;color:#c9d1e0;border:1.5px solid #3a4560}
         .cm-new:hover{box-shadow:0 4px 18px rgba(120,130,160,.2)}
-        .cm-status{margin-top:14px;font-size:15px;font-weight:600;min-height:22px;color:#4caf50;line-height:1.5}
+        .cm-status{margin-top:14px;font-size:15px;font-weight:600;min-height:22px;color:#34c77b;line-height:1.5}
         .cm-status.warn{color:#ffb74d}
         .cm-status.err{color:#ff6b6b}
         .cr-wrap{margin-top:16px;padding-top:14px;border-top:1px solid #23395e}
@@ -1544,8 +1552,8 @@ are you a veteran | No"></textarea>
       <style>
         .avail-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
         .form-group .avail-chips label.avchip{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;margin:0;border:1px solid #2a3a5a;border-radius:22px;background:#0a0f1a;color:#dfe6f3;font-size:14px;font-weight:600;text-transform:none;letter-spacing:0;cursor:pointer;user-select:none}
-        .form-group .avail-chips label.avchip input{width:16px;height:16px;margin:0;accent-color:#4f8fff;cursor:pointer}
-        .form-group .avail-chips label.avchip:has(input:checked){background:#132544;border-color:#4f8fff;color:#fff}
+        .form-group .avail-chips label.avchip input{width:16px;height:16px;margin:0;accent-color:#5b8cff;cursor:pointer}
+        .form-group .avail-chips label.avchip:has(input:checked){background:#132544;border-color:#5b8cff;color:#fff}
         .avail-hint{font-size:12px;color:#7d8aa5;text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
       </style>
       <div class="form-group"><label>Shifts this client can work <span class="avail-hint">tick all that apply - none ticked means any shift</span></label>
@@ -1574,7 +1582,7 @@ are you a veteran | No"></textarea>
         <div class="form-group"><label>Willing to Travel</label><select id="willingToTravel"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
       </div>
 
-      <div class="section-title">Resume * <span id="resumeClientLabel" style="color:#555;font-size:10px;font-weight:400;text-transform:none;letter-spacing:0">(per client)</span></div>
+      <div class="section-title">Resume * <span id="resumeClientLabel" style="color:#6a7690;font-size:10px;font-weight:400;text-transform:none;letter-spacing:0">(per client)</span></div>
       <div class="upload-area" id="uploadArea" onclick="document.getElementById('resumeFile').click()">
         <input type="file" id="resumeFile" accept=".pdf,.txt,.doc,.docx" onchange="uploadResume(this)">
         <div class="upload-icon" id="uploadIcon">&#128196;</div>
@@ -1585,7 +1593,7 @@ are you a veteran | No"></textarea>
       <div id="aiFillPanel" style="display:none;margin-top:12px;padding:16px;background:#151026;border:1px solid #3d2d6b;border-radius:12px;font-size:14px;color:#e6e0f5;line-height:1.5"></div>
 
       <div class="section-title">Sex Offender Check</div>
-      <div style="font-size:12px;color:#888;margin-bottom:8px">Searches every US sex offender registry using Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.</div>
+      <div style="font-size:12px;color:#8e9ab0;margin-bottom:8px">Searches every US sex offender registry using Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.</div>
       <button class="btn btn-view" id="bgcBtn" style="display:block" onclick="runBgCheck()">&#128269; Run Sex Offender Check</button>
       <div id="bgcResult" style="margin-top:8px"></div>
 
@@ -1622,46 +1630,46 @@ are you a veteran | No"></textarea>
       </div>
       <div class="login-banner" id="loginBanner">&#128272; <b>Login required.</b> Click "Open Browser" to sign in (email, password, 2FA, Cloudflare, CAPTCHA all work there). Automation resumes automatically after login &mdash; you can close the browser tab afterwards.</div>
       <div class="stat-grid">
-        <div class="result-card"><div class="result-number" id="stProgress" style="color:#4f8fff">-</div><div class="result-label">Jobs</div><div class="progress-track"><div class="progress-fill" id="stBar"></div></div></div>
+        <div class="result-card"><div class="result-number" id="stProgress" style="color:#5b8cff">-</div><div class="result-label">Jobs</div><div class="progress-track"><div class="progress-fill" id="stBar"></div></div></div>
         <div class="result-card"><div class="result-number green" id="stSubmitted">0</div><div class="result-label">Submitted</div></div>
         <div class="result-card"><div class="result-number yellow" id="stStuck">0</div><div class="result-label">Stuck</div></div>
         <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped - sign-in</div></div>
         <div class="result-card"><div class="result-number" id="stRuntime" style="color:#8a5cf5">0:00</div><div class="result-label">Runtime</div></div>
-        <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#4f8fff">-</div><div class="result-label">Memory</div></div>
-        <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#4f8fff">-</div><div class="result-label">CPU</div></div>
-        <div class="result-card" title="External company websites and jobs already applied to. Passed over - they do not use a job slot and never count."><div class="result-number stat-small" id="stExternal" style="color:#8b93a7">0</div><div class="result-label">Not counted - external site</div></div>
+        <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#5b8cff">-</div><div class="result-label">Memory</div></div>
+        <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#5b8cff">-</div><div class="result-label">CPU</div></div>
+        <div class="result-card" title="External company websites and jobs already applied to. Passed over - they do not use a job slot and never count."><div class="result-number stat-small" id="stExternal" style="color:#93a0b8">0</div><div class="result-label">Not counted - external site</div></div>
       </div>
       <div class="cur-job" id="curJob"></div>
-      <div id="recentSub" style="font-size:12px;color:#4caf50;line-height:1.7"></div>
+      <div id="recentSub" style="font-size:12px;color:#34c77b;line-height:1.7"></div>
       <div class="section-title" style="margin-top:16px">Run Timeline</div>
       <div id="timelineBox"></div>
     </div>
 
     <div class="form-section">
-      <div class="section-title">Health <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadHealth()">refresh</span></div>
+      <div class="section-title">Health <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadHealth()">refresh</span></div>
       <div id="healthGrid">Loading...</div>
     </div>
 
     <div class="form-section">
-      <div class="section-title">Saved Clients <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadProfiles()">refresh</span></div>
-      <div id="profileList" style="font-size:13px;color:#888">Loading...</div>
+      <div class="section-title">Saved Clients <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadProfiles()">refresh</span></div>
+      <div id="profileList" style="font-size:13px;color:#8e9ab0">Loading...</div>
     </div>
 
     <div class="form-section">
-      <div class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadBgChecks()">refresh</span></div>
-      <div id="bgcList" style="font-size:13px;color:#888">Loading...</div>
+      <div class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadBgChecks()">refresh</span></div>
+      <div id="bgcList" style="font-size:13px;color:#8e9ab0">Loading...</div>
     </div>
 
     <div class="form-section">
-      <div class="section-title">Run History <span style="float:right;font-size:11px;color:#555;cursor:pointer" onclick="loadHistory()">refresh</span></div>
-      <div id="historyList" style="font-size:13px;color:#888">Loading...</div>
+      <div class="section-title">Run History <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadHistory()">refresh</span></div>
+      <div id="historyList" style="font-size:13px;color:#8e9ab0">Loading...</div>
     </div>
 
     <div class="log-section" id="poolSection">
       <div class="log-header"><span class="log-title">Workers</span>
-        <span class="log-title" id="poolSummary" style="color:#666">-</span>
+        <span class="log-title" id="poolSummary" style="color:#7b87a0">-</span>
       </div>
-      <div id="poolBox" style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;color:#aaa"></div>
+      <div id="poolBox" style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;color:#a9b3c6"></div>
     </div>
     <div class="log-section">
       <div class="log-header"><span class="log-title">Live Log</span>
@@ -1678,7 +1686,7 @@ are you a veteran | No"></textarea>
       <div class="result-card"><div class="result-number green" id="resSubmitted">0</div><div class="result-label">Submitted</div></div>
       <div class="result-card"><div class="result-number yellow" id="resStuck">0</div><div class="result-label">Stuck</div></div>
       <div class="result-card"><div class="result-number red" id="resSkipped">0</div><div class="result-label">Skipped</div></div>
-      <div class="result-card"><div class="result-number" id="resExternal" style="color:#8b93a7">0</div><div class="result-label">Not counted</div></div>
+      <div class="result-card"><div class="result-number" id="resExternal" style="color:#93a0b8">0</div><div class="result-label">Not counted</div></div>
     </div>
   </div>
   <script>
@@ -1806,7 +1814,7 @@ are you a veteran | No"></textarea>
       if (!r.ok) {
         const e = aiPanel();
         e.appendChild(aiEl('div', '⚠ ' + (r.error || 'Could not read the resume.'), 'color:#ffb4b4;font-weight:700'));
-        e.appendChild(aiBtn('Close', '#444', () => { e.style.display = 'none'; }));
+        e.appendChild(aiBtn('Close', '#4f5b73', () => { e.style.display = 'none'; }));
         return;
       }
       const byId = {}; for (const el of controls) byId[el.id] = el;
@@ -1850,7 +1858,7 @@ are you a veteran | No"></textarea>
         p.appendChild(aiBtn('Save answer', '#2f6f4f', () => { if (!inp.value.trim()) { inp.focus(); return; } el.value = inp.value.trim(); next(true); }));
         setTimeout(() => inp.focus(), 0);
       }
-      p.appendChild(aiBtn('Skip', '#444', () => next(false)));
+      p.appendChild(aiBtn('Skip', '#4f5b73', () => next(false)));
     }
 
     function aiSummary(tally) {
@@ -1865,10 +1873,10 @@ are you a veteran | No"></textarea>
         d.appendChild(aiEl('div', '✅ Saved ' + name + '. Press ▶ Start Applying when you are ready.', 'font-weight:700;color:#8ee6b0'));
         for (const el of clientControls()) el.style.boxShadow = '';
       }));
-      p.appendChild(aiBtn('✏️ No, let me edit', '#555', () => {
+      p.appendChild(aiBtn('✏️ No, let me edit', '#6a7690', () => {
         const d = aiPanel();
         d.appendChild(aiEl('div', 'OK - change anything in the form, then press Save Client.', 'color:#b9a6f0'));
-        d.appendChild(aiBtn('Close', '#444', () => { d.style.display = 'none'; }));
+        d.appendChild(aiBtn('Close', '#4f5b73', () => { d.style.display = 'none'; }));
       }));
     }
 
@@ -2095,11 +2103,11 @@ are you a veteran | No"></textarea>
                         (pool.failed ? '  |  Failed: ' + pool.failed : '');
       box.innerHTML = pool.workers.map(function (w) {
         const busy = w.state === 'busy';
-        const dot = busy ? '#4caf50' : '#555';
+        const dot = busy ? '#34c77b' : '#6a7690';
         const who = busy ? (w.user || '') : 'Idle';
         const secs = w.runtimeSec != null ? ' (' + Math.floor(w.runtimeSec / 60) + 'm' + (w.runtimeSec % 60) + 's)' : '';
         const link = (busy && w.runId && (w.id === myWorkerId))
-          ? ' <a href="/viewer/' + encodeURIComponent(w.runId) + '" target="_blank" style="color:#4f8fff">view</a>' : '';
+          ? ' <a href="/viewer/' + encodeURIComponent(w.runId) + '" target="_blank" style="color:#5b8cff">view</a>' : '';
         return '<div><span style="color:' + dot + '">&#9679;</span> Worker ' + w.id +
                ' &mdash; ' + (busy ? 'Running' : 'Idle') +
                (busy ? ' &middot; ' + who + secs : '') + link + '</div>';
@@ -2301,11 +2309,11 @@ are you a veteran | No"></textarea>
     // --- Sex offender check (Offenders.io) ---------------------------------
     let BGC_ME = null, BGC_ADMIN = false, BGC_CHECKS = [];
     const BGC_LABEL = {
-      clear: ['Clear - no registry match', '#4caf50'],
-      cleared: ['Cleared by admin', '#4caf50'],
+      clear: ['Clear - no registry match', '#34c77b'],
+      cleared: ['Cleared by admin', '#34c77b'],
       review: ['Possible match - needs review', '#ffb74d'],
-      rejected: ['Rejected', '#ff4444'],
-      error: ['Check failed - blocked', '#ff4444'],
+      rejected: ['Rejected', '#f05d5d'],
+      error: ['Check failed - blocked', '#f05d5d'],
       incomplete: ['Needs first and last name', '#ffb74d']
     };
     function bgcEl(tag, css, text) {
@@ -2317,37 +2325,37 @@ are you a veteran | No"></textarea>
     function bgcLink(url, text) {
       const u = String(url || '');
       if (u.indexOf('https://') !== 0 && u.indexOf('http://') !== 0) return null;
-      const a = bgcEl('a', 'color:#4f8fff;margin-right:10px', text);
+      const a = bgcEl('a', 'color:#5b8cff;margin-right:10px', text);
       a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
       return a;
     }
     function bgcKey(name) { return String(name || '').trim().replace(/[^a-zA-Z0-9]/g,'_').toLowerCase(); }
     function renderBgc(c) {
-      const box = bgcEl('div', 'padding:10px;border:1px solid #2a2a3a;border-radius:8px;margin:6px 0;font-size:13px;color:#bbb');
+      const box = bgcEl('div', 'padding:10px;border:1px solid #2c3a55;border-radius:8px;margin:6px 0;font-size:13px;color:#bbb');
       const lab = BGC_LABEL[c.status] || [c.status, '#bbb'];
       const head = bgcEl('div', 'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap');
       const who = bgcEl('span');
-      who.appendChild(bgcEl('b', 'color:#ddd', c.name));
-      who.appendChild(bgcEl('span', 'color:#666;font-size:11px', ' DOB ' + (c.dob || 'not given') +
+      who.appendChild(bgcEl('b', 'color:#dde3ee', c.name));
+      who.appendChild(bgcEl('span', 'color:#7b87a0;font-size:11px', ' DOB ' + (c.dob || 'not given') +
         (BGC_ADMIN && c.user !== BGC_ME ? ' - user ' + c.user : '') +
         ' - checked ' + (c.checkedAt ? new Date(c.checkedAt).toLocaleString() : '?')));
       head.appendChild(who);
       head.appendChild(bgcEl('b', 'color:' + lab[1], lab[0]));
       box.appendChild(head);
-      if (c.testMode) box.appendChild(bgcEl('div', 'color:#ff9800;font-size:11px;margin-top:4px', 'TEST KEY - these are fake records, not real registry data.'));
-      if (c.error) box.appendChild(bgcEl('div', 'color:#ff6666;margin-top:4px', c.error));
+      if (c.testMode) box.appendChild(bgcEl('div', 'color:#f5a524;font-size:11px;margin-top:4px', 'TEST KEY - these are fake records, not real registry data.'));
+      if (c.error) box.appendChild(bgcEl('div', 'color:#f47a7a;margin-top:4px', c.error));
       if (c.note) box.appendChild(bgcEl('div', 'color:#ffb74d;margin-top:4px', c.note));
-      if (c.capped) box.appendChild(bgcEl('div', 'color:#888;font-size:11px;margin-top:4px', 'Common name: the registry returned its maximum of 50 records for this name.'));
-      if (c.decidedBy) box.appendChild(bgcEl('div', 'color:#888;font-size:11px;margin-top:4px', 'Decided by ' + c.decidedBy + ' on ' + new Date(c.decidedAt).toLocaleString() + (c.decisionNote ? ' - ' + c.decisionNote : '')));
+      if (c.capped) box.appendChild(bgcEl('div', 'color:#8e9ab0;font-size:11px;margin-top:4px', 'Common name: the registry returned its maximum of 50 records for this name.'));
+      if (c.decidedBy) box.appendChild(bgcEl('div', 'color:#8e9ab0;font-size:11px;margin-top:4px', 'Decided by ' + c.decidedBy + ' on ' + new Date(c.decidedAt).toLocaleString() + (c.decisionNote ? ' - ' + c.decisionNote : '')));
       const ms = c.matches || [];
       if (ms.length) {
-        box.appendChild(bgcEl('div', 'color:#888;margin-top:6px', 'Possible matches (' + (c.matchCount || ms.length) + ') - confirm on the official state registry before deciding:'));
+        box.appendChild(bgcEl('div', 'color:#8e9ab0;margin-top:6px', 'Possible matches (' + (c.matchCount || ms.length) + ') - confirm on the official state registry before deciding:'));
         for (const m of ms) {
           const row = bgcEl('div', 'border-left:3px solid #ffb74d;padding:4px 8px;margin:4px 0');
-          row.appendChild(bgcEl('div', 'color:#ddd', m.name + ' - DOB ' + (m.dob || 'unknown') + (m.dobPrecision && m.dobPrecision !== 'exact' ? ' (' + m.dobPrecision + ')' : '') +
+          row.appendChild(bgcEl('div', 'color:#dde3ee', m.name + ' - DOB ' + (m.dob || 'unknown') + (m.dobPrecision && m.dobPrecision !== 'exact' ? ' (' + m.dobPrecision + ')' : '') +
             ' - ' + [m.city, m.state || m.jurisdiction].filter(Boolean).join(', ')));
-          if (m.crime) row.appendChild(bgcEl('div', 'color:#aaa;font-size:12px', m.crime));
-          if (m.riskLevel) row.appendChild(bgcEl('div', 'color:#888;font-size:11px', 'Risk level: ' + m.riskLevel));
+          if (m.crime) row.appendChild(bgcEl('div', 'color:#a9b3c6;font-size:12px', m.crime));
+          if (m.riskLevel) row.appendChild(bgcEl('div', 'color:#8e9ab0;font-size:11px', 'Risk level: ' + m.riskLevel));
           const links = bgcEl('div', 'font-size:12px');
           const l1 = bgcLink(m.offenderUrl, 'Record'); if (l1) links.appendChild(l1);
           for (const src of (m.sources || [])) { const l = bgcLink(src.url, src.name || 'Source'); if (l) links.appendChild(l); }
@@ -2362,9 +2370,9 @@ are you a veteran | No"></textarea>
           b.addEventListener('click', function () { decideBgc(c, decision); });
           btns.appendChild(b);
         };
-        if (c.status !== 'cleared' && c.status !== 'incomplete') mk('Not the same person - clear', '#1a3a2a', '#4caf50', 'cleared');
-        if (c.status !== 'rejected' && c.status !== 'incomplete') mk('Confirmed match - reject', '#3a1a1a', '#ff6666', 'rejected');
-        mk('Reset (check again)', '#1a2a3a', '#4f8fff', 'reset');
+        if (c.status !== 'cleared' && c.status !== 'incomplete') mk('Not the same person - clear', '#1a3a2a', '#34c77b', 'cleared');
+        if (c.status !== 'rejected' && c.status !== 'incomplete') mk('Confirmed match - reject', '#3a1a1a', '#f47a7a', 'rejected');
+        mk('Reset (check again)', '#172a4d', '#5b8cff', 'reset');
         box.appendChild(btns);
       }
       return box;
@@ -2399,17 +2407,17 @@ are you a veteran | No"></textarea>
     async function loadBgChecks(showCurrent) {
       const box = document.getElementById('bgcList');
       const r = await api('/api/background-checks');
-      if (!r.ok) { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; return; }
+      if (!r.ok) { box.innerHTML = '<span style="color:#f05d5d">Could not load</span>'; return; }
       const d = r.data;
       BGC_ADMIN = !!d.admin; BGC_ME = d.me || BGC_ME; BGC_CHECKS = d.checks || [];
       box.innerHTML = '';
       if (!d.enabled) {
-        box.appendChild(bgcEl('span', 'color:#888', 'Check is OFF - set OFFENDERS_IO_API_KEY on the server to turn it on.'));
+        box.appendChild(bgcEl('span', 'color:#8e9ab0', 'Check is OFF - set OFFENDERS_IO_API_KEY on the server to turn it on.'));
         document.getElementById('bgcBtn').style.display = 'none';
         return;
       }
-      if (d.testMode) box.appendChild(bgcEl('div', 'color:#ff9800;font-size:12px;margin-bottom:6px', 'Using an Offenders.io TEST key: results are fake.'));
-      if (!BGC_CHECKS.length) box.appendChild(bgcEl('span', 'color:#555', 'No checks yet.'));
+      if (d.testMode) box.appendChild(bgcEl('div', 'color:#f5a524;font-size:12px;margin-bottom:6px', 'Using an Offenders.io TEST key: results are fake.'));
+      if (!BGC_CHECKS.length) box.appendChild(bgcEl('span', 'color:#6a7690', 'No checks yet.'));
       const order = { review: 0, error: 1, incomplete: 2, rejected: 3, cleared: 4, clear: 5 };
       const sorted = BGC_CHECKS.slice().sort(function (a, b) { return (order[a.status] ?? 9) - (order[b.status] ?? 9); });
       for (const c of sorted) box.appendChild(renderBgc(c));
@@ -2589,7 +2597,7 @@ are you a veteran | No"></textarea>
       saved:   { label: 'Saved - finish by hand', colour: '#8fb4ff', bg: '#132544' },
       skipped: { label: 'Skipped - Indeed sign-in needed', colour: '#e0b85a', bg: '#2e2610' },
       problem: { label: 'Failed on Indeed / SimplyHired', colour: '#ff8a8a', bg: '#2a1418' },
-      external: { label: 'Not counted', colour: '#8b93a7', bg: '#1c2029' }
+      external: { label: 'Not counted', colour: '#93a0b8', bg: '#1c2029' }
     };
     const kindOf = st => RESULT_KIND[st] || 'problem';
 
@@ -2914,7 +2922,7 @@ are you a veteran | No"></textarea>
             code.style.cssText = 'font-size:16px;font-weight:700;letter-spacing:1px;color:#fff;background:#1a2440;padding:3px 10px;border-radius:6px';
             const link = location.origin + '/c/' + p.code;
             const copy = document.createElement('button'); copy.textContent = 'Copy link';
-            copy.style.cssText = 'background:#1a2a3a;color:#8fb4ff;border:1px solid #2b4a7a;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
+            copy.style.cssText = 'background:#172a4d;color:#8fb4ff;border:1px solid #2b4a7a;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
             copy.onclick = async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied!'; } catch { prompt('Copy this link:', link); } setTimeout(() => { copy.textContent = 'Copy link'; }, 1500); };
             const renew = document.createElement('button'); renew.textContent = 'New code';
             renew.title = 'Make a new code - the old one stops working at once';
@@ -2932,7 +2940,7 @@ are you a veteran | No"></textarea>
           right.style.cssText = 'display:flex;gap:10px;flex-shrink:0';
           const useBtn = document.createElement('button');
           useBtn.textContent = p.details ? 'Load' : 'Use';
-          useBtn.style.cssText = 'background:#132544;color:#cfe0ff;border:1.5px solid #4f8fff;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
+          useBtn.style.cssText = 'background:#132544;color:#cfe0ff;border:1.5px solid #5b8cff;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
           useBtn.addEventListener('click', () => useProfile(p.name));
           const delBtn = document.createElement('button');
           delBtn.textContent = 'Remove';
@@ -2942,7 +2950,7 @@ are you a veteran | No"></textarea>
           row.appendChild(left); row.appendChild(right);
           box.appendChild(row);
         }
-      } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
+      } catch { box.innerHTML = '<span style="color:#f05d5d">Could not load</span>'; }
     }
 
     async function useProfile(name) {
@@ -2989,30 +2997,30 @@ are you a veteran | No"></textarea>
       const GRID = 'display:grid;grid-template-columns:1.6fr 1fr .6fr .6fr .6fr;gap:6px;';
       try {
         const d = await (await fetch('/api/history')).json();
-        if (!d.runs || !d.runs.length) { box.innerHTML = '<span style="color:#555">No runs yet.</span>'; return; }
+        if (!d.runs || !d.runs.length) { box.innerHTML = '<span style="color:#6a7690">No runs yet.</span>'; return; }
         box.innerHTML = '';
         const head = document.createElement('div');
-        head.style.cssText = GRID + 'font-size:10px;color:#555;text-transform:uppercase;letter-spacing:1px;padding-bottom:6px;border-bottom:1px solid #1e1e2e';
+        head.style.cssText = GRID + 'font-size:10px;color:#6a7690;text-transform:uppercase;letter-spacing:1px;padding-bottom:6px;border-bottom:1px solid #233049';
         for (const h of ['Client', 'When', 'Sent', 'Stuck', 'Skip']) {
           const c = document.createElement('span'); c.textContent = h; head.appendChild(c);
         }
         box.appendChild(head);
         for (const r of d.runs) {
           const row = document.createElement('div');
-          row.style.cssText = GRID + 'padding:7px 0;border-bottom:1px solid #141420';
+          row.style.cssText = GRID + 'padding:7px 0;border-bottom:1px solid #151e32';
           const cells = [
-            { t: r.client, s: 'color:#ddd' },
-            { t: r.when, s: 'color:#666;font-size:11px' },
-            { t: String(r.submitted), s: 'color:#4caf50;font-weight:700' },
-            { t: String(r.stuck), s: 'color:#ff9800' },
-            { t: String(r.skipped), s: 'color:#ff4444' },
+            { t: r.client, s: 'color:#dde3ee' },
+            { t: r.when, s: 'color:#7b87a0;font-size:11px' },
+            { t: String(r.submitted), s: 'color:#34c77b;font-weight:700' },
+            { t: String(r.stuck), s: 'color:#f5a524' },
+            { t: String(r.skipped), s: 'color:#f05d5d' },
           ];
           for (const c of cells) {
             const el = document.createElement('span'); el.style.cssText = c.s; el.textContent = c.t; row.appendChild(el);
           }
           box.appendChild(row);
         }
-      } catch { box.innerHTML = '<span style="color:#ff4444">Could not load</span>'; }
+      } catch { box.innerHTML = '<span style="color:#f05d5d">Could not load</span>'; }
     }
 
     loadProfiles(); loadHistory(); loadHealth(); loadSavedClients(); loadBgChecks();
@@ -3248,10 +3256,10 @@ app.get("/api/history", (req, res) => {
 // profiles/ keeps the Chrome LOGIN; this keeps the answers.
 
 // ---- Reports tab (home option 2: admin and CEO only) -------------------------
-const NO_REPORT_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Dashboard Report</title></head>
-<body style="font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
-<div style="background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:32px;max-width:380px;text-align:center"><h1 style="font-size:20px;color:#fff;margin:0 0 10px">Admins and CEO only</h1>
-<p style="color:#8b93a7;font-size:14px;line-height:1.5">The Dashboard Report is only available to admin and CEO accounts.</p><p><a href="/" style="color:#4f8fff">&#8592; Back to Home</a></p></div></body></html>`;
+const NO_REPORT_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Dashboard Report</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/theme.css"></head>
+<body style="font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+<div style="background:#121a2c;border:1px solid #233049;border-radius:12px;padding:32px;max-width:380px;text-align:center"><h1 style="font-size:20px;color:#fff;margin:0 0 10px">Admins and CEO only</h1>
+<p style="color:#93a0b8;font-size:14px;line-height:1.5">The Dashboard Report is only available to admin and CEO accounts.</p><p><a href="/" style="color:#5b8cff">&#8592; Back to Home</a></p></div></body></html>`;
 app.get("/api/report", (req, res) => {
   if (!canReport(req.user)) return res.status(403).json({ error: "The Dashboard Report is for admins and the CEO only." });
   if (!db.available()) return res.json({ available: false, rows: [], clients: [] });

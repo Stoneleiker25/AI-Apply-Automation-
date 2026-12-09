@@ -3,29 +3,29 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>IWP (SSA-1370) - AI Job Automation</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
-  body{font-family:'Space Grotesk',sans-serif;background:#0a0a0f;color:#e0e0e0;min-height:100vh}
+  body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;min-height:100vh}
   .container{max-width:1240px;margin:0 auto;padding:32px 20px 80px}
   .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#111118;border:1px solid #1e1e2e;color:#9ab}
+  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
   .tabs a.on{background:#241a3d;border-color:#3d2d6b;color:#b9a6f0;font-weight:700}
   h1{font-size:26px;color:#fff;margin-bottom:4px}
-  .subtitle{color:#666;font-size:14px;margin-bottom:20px}
-  .card{background:#111118;border:1px solid #1e1e2e;border-radius:12px;padding:20px;margin-bottom:16px}
-  .card h2{font-size:13px;font-weight:700;color:#4f8fff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
-  .note{font-size:12px;color:#8b93a7;margin-bottom:12px;line-height:1.5}
+  .subtitle{color:#7b87a0;font-size:14px;margin-bottom:20px}
+  .card{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:20px;margin-bottom:16px}
+  .card h2{font-size:13px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+  .note{font-size:12px;color:#93a0b8;margin-bottom:12px;line-height:1.5}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
   .f{display:flex;flex-direction:column;gap:5px}
   .f.wide{grid-column:1/-1}
-  label.l{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.8px}
-  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0a0a0f;border:1px solid #2a2a3a;border-radius:8px;padding:10px 12px;color:#fff;font-family:inherit;font-size:14px;outline:none;width:100%;color-scheme:dark}
+  label.l{font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:.8px}
+  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:10px 12px;color:#fff;font-family:inherit;font-size:14px;outline:none;width:100%;color-scheme:dark}
   textarea{min-height:64px;resize:vertical}
-  input:focus,textarea:focus{border-color:#4f8fff}
+  input:focus,textarea:focus{border-color:#5b8cff}
   .opts{display:flex;gap:14px;flex-wrap:wrap;padding:4px 0}
-  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:14px;color:#ccc;cursor:pointer}
-  .opts input,.chk input{width:17px;height:17px;accent-color:#4f8fff}
+  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:14px;color:#c9d1df;cursor:pointer}
+  .opts input,.chk input{width:17px;height:17px;accent-color:#5b8cff}
   .sub{margin:2px 0 0 24px}
   .ai{box-shadow:0 0 0 2px #8f6cf0 !important;border-radius:8px}
   .fillstat{margin:-4px 0 10px;font-size:13px}
@@ -44,29 +44,29 @@
   .wsug{margin-top:8px;padding:10px 12px;border-radius:8px;background:#1d1533;border:1px solid #6b4fd0;font-size:13px;line-height:1.5;white-space:pre-wrap;color:#e3dcff}
   .wsug .wnote{color:#f0c24f;font-size:12px;margin-top:6px}
   .miss{border-left:3px solid #ff6b6b;padding-left:8px}
-  .btn{background:#1a2a3a;color:#4f8fff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
+  .btn{background:#172a4d;color:#5b8cff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
   .btn:hover{filter:brightness(1.2)}
   .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
-  .btn.primary{background:linear-gradient(135deg,#4f8fff,#3366cc);color:#fff}
+  .btn.primary{background:linear-gradient(135deg,#5b8cff,#3f6fe0);color:#fff}
   .btn.purple{background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff}
   .btn.green{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff}
   .btn.red{background:#2a1418;color:#ff8a8a}
   .btn.small{padding:6px 10px;font-size:12px}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;text-align:left;padding:6px;border-bottom:1px solid #1e1e2e}
-  td{padding:6px;border-bottom:1px solid #141420;vertical-align:middle}
+  th{font-size:10px;color:#7b87a0;text-transform:uppercase;letter-spacing:1px;text-align:left;padding:6px;border-bottom:1px solid #233049}
+  td{padding:6px;border-bottom:1px solid #151e32;vertical-align:middle}
   td input{padding:7px 8px;font-size:13px}
   .st{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
   .st-draft{background:#2e2610;color:#e0b85a}.st-exported{background:#132544;color:#8fb4ff}.st-sent{background:#132544;color:#8fb4ff}
-  .st-approved{background:#12321f;color:#5fd38d}.st-transferred{background:#1c2029;color:#8b93a7}
+  .st-approved{background:#12321f;color:#5fd38d}.st-transferred{background:#1c2029;color:#93a0b8}
   .layout{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
   @media(max-width:980px){.layout{grid-template-columns:1fr}.side{position:static !important;max-height:none}}
   .side{position:sticky;top:12px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 24px);overflow-y:auto}
   .steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
-  .step{font-size:12px;padding:6px 10px;border-radius:20px;background:#111118;border:1px solid #1e1e2e;color:#666}
-  .step.done{color:#5fd38d;border-color:#1f4a31}.step.now{color:#fff;border-color:#4f8fff;background:#132544}
-  .upload{border:2px dashed #2a2a3a;border-radius:10px;padding:18px;text-align:center;cursor:pointer;font-size:13px;color:#888}
-  .upload:hover{border-color:#8f6cf0}.upload.has{border-color:#4caf50;background:rgba(76,175,80,.07);color:#5fd38d}
+  .step{font-size:12px;padding:6px 10px;border-radius:20px;background:#121a2c;border:1px solid #233049;color:#7b87a0}
+  .step.done{color:#5fd38d;border-color:#1f4a31}.step.now{color:#fff;border-color:#5b8cff;background:#132544}
+  .upload{border:2px dashed #2c3a55;border-radius:10px;padding:18px;text-align:center;cursor:pointer;font-size:13px;color:#8e9ab0}
+  .upload:hover{border-color:#8f6cf0}.upload.has{border-color:#34c77b;background:rgba(76,175,80,.07);color:#5fd38d}
   .chat{height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px;margin-bottom:10px}
   .msg{padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;max-width:92%;white-space:pre-wrap}
   .msg.a{background:#1d1533;border:1px solid #3d2d6b;color:#e3dcff;align-self:flex-start}
@@ -74,9 +74,9 @@
   .msg.w{background:#2a1418;color:#ffb4b4;align-self:flex-start}
   .chatin{display:flex;gap:8px}
   .missing{font-size:13px;max-height:260px;overflow-y:auto}
-  .missing div{padding:5px 0;border-bottom:1px solid #141420;cursor:pointer;color:#ffb4b4}
+  .missing div{padding:5px 0;border-bottom:1px solid #151e32;cursor:pointer;color:#ffb4b4}
   .missing div:hover{color:#fff}
-  .missing .sec{color:#666;font-size:11px}
+  .missing .sec{color:#7b87a0;font-size:11px}
   .ok{color:#5fd38d;font-weight:700}
   .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:10px;padding:14px}
   .ssnbox input{font-size:18px;letter-spacing:2px;max-width:220px}
@@ -84,12 +84,12 @@
   .msgbar.err{display:block;background:#2a1418;color:#ffb4b4;border:1px solid #4a1f26}
   .msgbar.info{display:block;background:#132544;color:#8fb4ff;border:1px solid #23395e}
   .actions{display:flex;flex-direction:column;gap:8px}
-  .muted{color:#666;font-size:12px}
+  .muted{color:#7b87a0;font-size:12px}
   .hidden{display:none !important}
   .row-actions{display:flex;gap:6px;flex-wrap:wrap}
-  .saved{font-size:11px;color:#666;text-align:right}
+  .saved{font-size:11px;color:#7b87a0;text-align:right}
 </style>
-</head>
+<link rel="stylesheet" href="/theme.css"></head>
 <body>
 <div class="container">
   <div class="tabs"><a href="/">&#8592; Home</a><a href="/iwp" class="on">3. IWP</a><a href="/apply">1. Apply</a></div>
@@ -109,7 +109,7 @@
   <!-- One plan -->
   <div id="editView" class="hidden">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-      <div><a href="#" onclick="showList();return false" style="color:#4f8fff;text-decoration:none;font-size:13px">&#8592; All plans</a>
+      <div><a href="#" onclick="showList();return false" style="color:#5b8cff;text-decoration:none;font-size:13px">&#8592; All plans</a>
         <span style="font-size:20px;font-weight:700;color:#fff;margin-left:10px" id="planName"></span>
         <span id="planStatus" class="st" style="margin-left:8px"></span></div>
       <div class="saved" id="savedNote"></div>
@@ -202,7 +202,7 @@ async function showList() {
   if (!plans.length) { box.innerHTML = 'No IWPs yet. Press <b>+ New IWP</b> to start one with a client.'; return; }
   let h = '<table><tr><th>Client</th><th>Status</th><th>Missing</th><th>Resume</th><th>Updated</th><th>By</th><th></th></tr>';
   for (const p of plans) {
-    h += '<tr><td><b style="color:#ddd">' + esc(p.name) + '</b></td><td>' + stBadge(p.status) +
+    h += '<tr><td><b style="color:#dde3ee">' + esc(p.name) + '</b></td><td>' + stBadge(p.status) +
       (p.approvedBy ? ' <span class="muted">by ' + esc(p.approvedBy) + '</span>' : '') + '</td><td>' +
       (p.missing ? '<span style="color:#ffb4b4">' + p.missing + '</span>' : '<span class="ok">0</span>') + '</td><td class="muted">' +
       esc(p.resume || '-') + '</td><td class="muted">' + new Date(p.updatedAt).toLocaleString() + '</td><td class="muted">' + esc(p.createdBy || '') +
@@ -568,7 +568,7 @@ function showDraftButtons() {
 // ---------------- finish ----------------
 function renderFormNote() {
   const c = SCHEMA.formCheck || {}, when = c.checkedAt ? new Date(c.checkedAt).toLocaleDateString() : '';
-  const link = '<a href="' + esc(SCHEMA.formUrl) + '" target="_blank" rel="noopener" style="color:#4f8fff">the official Form SSA-1370 on ssa.gov</a>';
+  const link = '<a href="' + esc(SCHEMA.formUrl) + '" target="_blank" rel="noopener" style="color:#5b8cff">the official Form SSA-1370 on ssa.gov</a>';
   $('formNote').innerHTML = 'Fills ' + link + ' (03-2017) - all 9 pages, every box in its place. ' +
     (c.state === 'same' ? '<span class="ok">&#10003; Same file as that link (checked ' + esc(when) + ').</span>'
       : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA has changed the form at that link (checked ' + esc(when) + ') - tell the admin before sending this one.</span>'
