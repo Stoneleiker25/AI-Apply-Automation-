@@ -309,6 +309,26 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     res.sendFile(iwp.FORM_PATH, { dotfiles: "allow" });
   });
 
+  // Boxes whose text would not come out right on the printed form.
+  const printProblems = (overflow, unprintable) => [
+    ...overflow.map(id => [id, "too long to fit its box on the printed form - shorten it (the Shorter button helps)"]),
+    ...unprintable.map(id => [id, "has letters the form cannot print - type it in English letters"]),
+  ].map(([id, problem]) => { const f = iwp.fieldById(id) || {}; return { id, label: f.label || id, ref: f.ref || "", problem }; });
+
+  // --- See the full IWP on screen: the same filled form the export makes,
+  // read-only, at any time (also while items are missing). Changes nothing on
+  // the plan. The SSN is not sent here: only its last 4 digits, to show that
+  // the box is filled.
+  app.post("/api/iwp/:id/preview", async (req, res) => {
+    const rec = get(req, res); if (!rec) return;
+    const last4 = String((req.body || {}).ssnLast4 || "");
+    const overflow = [], unprintable = [];
+    let pdf;
+    try { pdf = await iwp.fillPdf(rec.values, /^\d{4}$/.test(last4) ? "***-**-" + last4 : "", overflow, { unprintable, readOnly: true }); }
+    catch (e) { console.error("[iwp preview] " + e.message); return res.status(500).json({ error: "Could not build the preview: " + e.message }); }
+    res.json({ pdf: pdf.toString("base64"), missing: iwp.missing(rec.values, { ssnGiven: true }), problems: printProblems(overflow, unprintable) });
+  });
+
   // --- Export: the official SSA-1370, filled. Only when EVERYTHING is filled.
   // The SSN is typed by the person (written into the PDF and nowhere else),
   // or - with { handSsn: true } - left blank on the PDF for them to write by
@@ -323,14 +343,12 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     if (!handSsn && !ssn) return res.status(400).json({ error: "Enter a valid 9-digit Social Security Number in the SSN box (typed by the person), or download without it and write it by hand.", missing: miss });
     if (miss.length) return res.status(400).json({ error: miss.length + " item(s) still missing. Complete everything before exporting.", missing: miss });
     let pdf;
-    const overflow = [];
-    try { pdf = await iwp.fillPdf(rec.values, ssn, overflow); }
+    const overflow = [], unprintable = [];
+    try { pdf = await iwp.fillPdf(rec.values, ssn, overflow, { unprintable }); }
     catch (e) { console.error("[iwp export] " + e.message); return res.status(500).json({ error: "Could not build the PDF: " + e.message }); }
-    // Never hand out a form with text cut off in a box.
-    if (overflow.length) {
-      const long = overflow.map(id => { const f = iwp.fieldById(id) || {}; return { id, label: f.label || id, ref: f.ref || "", problem: "too long to fit its box on the printed form - shorten it (the Shorter button helps)", section: f.ref || "" }; });
-      return res.status(400).json({ error: long.length + " box(es) have more text than fits on the printed form: " + long.map(m => m.label).join("; ") + ". Shorten them, then export again.", missing: long });
-    }
+    // Never hand out a form with text cut off or letters missing in a box.
+    const bad = printProblems(overflow, unprintable);
+    if (bad.length) return res.status(400).json({ error: bad.length + " box(es) would not print right: " + bad.map(m => m.label + " (" + m.problem + ")").join("; ") + ". Fix them, then export again.", missing: bad });
     if (!DONE.includes(rec.status)) rec.status = "exported";
     rec.exportedAt = Date.now();
     iwp.log(rec, who(req), handSsn ? "exported SSA-1370 PDF (SSN box left blank, to be written by hand)" : "exported SSA-1370 PDF");

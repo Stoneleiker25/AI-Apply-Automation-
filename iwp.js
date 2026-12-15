@@ -118,7 +118,7 @@ export const SECTIONS = [
     note: "Your organization's details (the EN). Name and address are the same for every client; the rest is saved once as the team default.",
     fields: [
       { id: "en_name", ref: P1 + ", item 1", label: "1. Employment Network Name", type: "text", pdf: "en_name", req: true, en: true, fixed: FIXED_EN.en_name, grp: "en", ask: "the Employment Network (EN) name" },
-      { id: "en_duns", ref: P1 + ", item 1", label: "DUNS", type: "text", pdf: "employment_duns", en: true },
+      { id: "en_duns", ref: P1 + ", item 1", label: "DUNS", type: "text", fmt: "duns", pdf: "employment_duns", en: true },
       { id: "en_address", ref: P1 + ", item 1", label: "Address (EN)", type: "text", pdf: "employment_address", req: true, en: true, fixed: FIXED_EN.en_address, grp: "en", ask: "the EN's address" },
       { id: "en_phone", ref: P1 + ", item 1", label: "Telephone (EN, including area code)", type: "tel", pdf: "employment_phone", req: true, en: true, fmt: "phone", grp: "en", ask: "the EN's telephone number" },
       { id: "en_email", ref: P1 + ", item 1", label: "Email (EN)", type: "email", pdf: "employment_email", en: true, fmt: "email" },
@@ -276,6 +276,9 @@ const FORMATS = {
     tidy: v => { let d = v.replace(/\D/g, ""); if (d.length === 11 && d[0] === "1") d = d.slice(1); return d.length === 10 ? d.slice(0, 3) + "-" + d.slice(3, 6) + "-" + d.slice(6) : v; },
     check: v => /^\d{3}-\d{3}-\d{4}$/.test(v) ? null : "needs a 10-digit phone number with area code",
   },
+  // A DUNS is 9 digits like an SSN, so a plain one was refused as an SSN.
+  // Kept in the usual DUNS style 12-345-6789; 123-45-6789 is still refused.
+  duns: { tidy: v => /^\d{9}$/.test(v) ? v.slice(0, 2) + "-" + v.slice(2, 5) + "-" + v.slice(5) : v, check: () => null },
   email: { tidy: v => v, check: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? null : "is not a valid email address" },
   state: { tidy: v => v.toUpperCase(), check: v => STATES.has(v) ? null : "needs the 2-letter state (e.g. TX)" },
   zip: { tidy: v => v, check: v => /^\d{5}(-\d{4})?$/.test(v) ? null : "needs a 5-digit ZIP code" },
@@ -596,15 +599,43 @@ function fitSize(font, text, field) {
   return null;
 }
 
+// The form's font prints Western letters only. One other character anywhere (an
+// emoji, an arrow, a Word non-breaking hyphen, "Nguyễn") used to make the whole
+// export fail. Look-alikes are swapped, accents the font lacks are dropped
+// (Nguyễn -> Nguyen), symbols are left out. Letters with no Western form
+// (Chinese, Arabic, Cyrillic...) are returned in `bad`: the staff member must
+// type them in English letters - they are never dropped silently.
+const SWAP = { "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2015": "-", "\u2212": "-", "\u2192": "->", "\u2190": "<-", "\u2265": ">=", "\u2264": "<=",
+  "\u2260": "not equal to", "\u2032": "'", "\u2033": '"', "\u02bc": "'", "\u25cf": "\u2022", "\u25aa": "\u2022", "\u25cb": "\u2022", "\u2713": "", "\u2714": "",
+  "\u0141": "L", "\u0142": "l", "\u0110": "D", "\u0111": "d", "\u0131": "i", "\u0126": "H", "\u0127": "h" };
+export function printableText(text, canPrint) {
+  let out = "", bad = "";
+  const src = String(text || "").normalize("NFC").replace(/\r\n?/g, "\n").replace(/[\t\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ");
+  for (const ch of src) {
+    if (ch === "\n" || canPrint(ch)) { out += ch; continue; }
+    if (ch in SWAP) { out += SWAP[ch]; continue; }
+    const plain = [...ch.normalize("NFKD").replace(/\p{M}/gu, "")];
+    if (plain.length && plain.every(c => canPrint(c))) { out += plain.join(""); continue; }
+    if (/[\p{L}\p{N}]/u.test(ch)) bad += ch;
+  }
+  return { text: out, bad };
+}
+
 // overflow (optional array): ids of the form items too long for their box.
-export async function fillPdf(values, ssn, overflow) {
+// opts.unprintable (array): ids with letters the form cannot print.
+// opts.readOnly: the on-screen preview - nobody can type into it.
+export async function fillPdf(values, ssn, overflow, opts = {}) {
   const { PDFDocument, StandardFonts, PDFName, PDFNumber } = await import("pdf-lib");
   const pdf = await PDFDocument.load(fs.readFileSync(FORM_PATH));
   const form = pdf.getForm();
   const helv = await pdf.embedFont(StandardFonts.Helvetica);
+  const codes = new Set(helv.getCharacterSet());
+  const failed = [];
   const setText = (name, val, id) => {
     try {
-      const field = form.getTextField(name), text = String(val || "");
+      const { text, bad } = printableText(val, ch => codes.has(ch.codePointAt(0)));
+      if (bad && opts.unprintable) opts.unprintable.push(id || name);
+      const field = form.getTextField(name);
       field.setText(text);
       if (!text) return;
       // The official form HIDES its explanation boxes until a person clicks
@@ -619,9 +650,9 @@ export async function fillPdf(values, ssn, overflow) {
       const size = fitSize(helv, text, field);
       field.setFontSize(size || MIN_PT);
       if (!size && overflow) overflow.push(id || name);
-    } catch (e) { console.error("[iwp] text field " + name + ": " + e.message); }
+    } catch (e) { failed.push(id || name); console.error("[iwp] text field " + name + ": " + e.message); }
   };
-  const tick = name => { try { form.getCheckBox(name).check(); } catch (e) { console.error("[iwp] checkbox " + name + ": " + e.message); } };
+  const tick = name => { try { form.getCheckBox(name).check(); } catch (e) { failed.push(name); console.error("[iwp] checkbox " + name + ": " + e.message); } };
   const v = values || {};
   for (const f of [...ALL, ...HISTORY_FIELDS]) {
     if (!f.pdf) continue;
@@ -634,6 +665,9 @@ export async function fillPdf(values, ssn, overflow) {
   }
   const addr = [v.th_street, [v.th_city, [v.th_state, v.th_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter(Boolean).join(", ");
   if (addr) setText("ticketholder_address", addr, "th_street");
+  // Never hand out a form with a box quietly left empty.
+  if (failed.length) throw new Error("these boxes could not be written: " + failed.map(id => (fieldById(id) || {}).label || id).join("; "));
+  if (opts.readOnly) for (const f of form.getFields()) f.enableReadOnly();
   form.updateFieldAppearances(helv);
   return Buffer.from(await pdf.save());
 }

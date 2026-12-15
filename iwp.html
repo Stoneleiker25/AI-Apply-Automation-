@@ -88,6 +88,16 @@
   .hidden{display:none !important}
   .row-actions{display:flex;gap:6px;flex-wrap:wrap}
   .saved{font-size:11px;color:#7b87a0;text-align:right}
+  #fullBtn{width:100%;margin-bottom:12px;padding:13px 14px;font-size:14px}
+  .full{position:fixed;inset:0;z-index:50;background:rgba(5,9,18,.8);display:flex;padding:18px}
+  .fullbox{margin:auto;width:100%;max-width:1100px;height:100%;display:flex;flex-direction:column;background:#121a2c;border:1px solid #233049;border-radius:14px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.6)}
+  .fullhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #233049}
+  .fullhead b{font-size:16px;color:#fff;margin-right:auto}
+  .fullnote{padding:10px 16px;font-size:13px;line-height:1.5;border-bottom:1px solid #233049}
+  .fullnote.good{background:#12321f;color:#8ee6b0}.fullnote.todo{background:#2e2610;color:#e0b85a}
+  .fullnote a{color:inherit;font-weight:700;cursor:pointer;text-decoration:underline}
+  .fullbox iframe{flex:1;width:100%;border:0;background:#525659}
+  @media(max-width:700px){.full{padding:0}.fullbox{border-radius:0;border:0}}
 </style>
 <link rel="stylesheet" href="/theme.css"></head>
 <body>
@@ -135,6 +145,7 @@
 
       <div class="side">
         <div class="card">
+          <button class="btn primary" id="fullBtn" onclick="openFull()">&#128065; See full IWP</button>
           <h2>Still missing</h2>
           <div id="fillStat" class="fillstat"></div>
           <div id="missing" class="missing"></div>
@@ -169,6 +180,19 @@
   </div>
 </div>
 
+<!-- The whole filled form on screen, read-only -->
+<div id="full" class="full hidden" role="dialog" aria-modal="true" aria-labelledby="fullTitle" onclick="if(event.target===this)closeFull()">
+  <div class="fullbox">
+    <div class="fullhead">
+      <b id="fullTitle">Full IWP</b>
+      <button class="btn green" id="fullExport" onclick="closeFull();exportPdf(false)">&#11015; Export PDF</button>
+      <button class="btn" id="fullHand" onclick="closeFull();exportPdf(true)">&#11015; Download, SSN box blank</button>
+      <button class="btn" id="fullClose" onclick="closeFull()">&#10005; Close</button>
+    </div>
+    <div id="fullNote" class="fullnote"></div>
+    <iframe id="fullFrame" title="Filled Form SSA-1370"></iframe>
+  </div>
+</div>
 <script>
 const $ = id => document.getElementById(id);
 const SSN_RE = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/;
@@ -411,6 +435,8 @@ function renderMissing(list) {
   const done = !list.length, doneButSsn = !list.filter(m => m.id !== 'ssn').length;
   $('exportBtn').disabled = !done;
   $('handBtn').disabled = !doneButSsn;
+  $('fullBtn').className = 'btn ' + (done ? 'green' : 'primary');
+  $('fullBtn').textContent = done ? '\u2713 All good to go - see full IWP' : doneButSsn ? '\ud83d\udc41 See full IWP (only the SSN left)' : '\ud83d\udc41 See full IWP (so far)';
   const again = REC && ['exported', 'sent', 'approved', 'transferred'].includes(REC.status);
   $('exportHint').textContent = !doneButSsn ? 'Available when nothing is missing.'
     : done ? 'Downloads the official SSA-1370 filled in, SSN included. Sign it, then email it to the admin.'
@@ -574,6 +600,36 @@ function renderFormNote() {
       : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA has changed the form at that link (checked ' + esc(when) + ') - tell the admin before sending this one.</span>'
       : c.state === 'unreachable' ? '<span class="muted">Could not reach ssa.gov to compare (' + esc(when) + '); the saved copy is used.</span>' : '');
 }
+// The whole IWP on screen, exactly as the export fills it (read-only). The SSN
+// stays in its box: only the last 4 digits are shown.
+let fullUrl = '';
+async function openFull() {
+  if (!REC) return;
+  const btn = $('fullBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Opening the full IWP...';
+  await saveNow();
+  const r = await api('/api/iwp/' + REC.id + '/preview', json({ ssnLast4: ssnOK() ? $('ssnInput').value.replace(/\D/g, '').slice(-4) : '' }));
+  btn.disabled = false; btn.textContent = label; refreshLocal();
+  if (!r.ok) { say(r.error, 'err'); return; }
+  const bytes = Uint8Array.from(atob(r.data.pdf), c => c.charCodeAt(0));
+  if (fullUrl) URL.revokeObjectURL(fullUrl);
+  fullUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const todo = [...r.data.missing, ...r.data.problems], ssn = ssnOK(), note = $('fullNote');
+  $('fullTitle').textContent = 'Full IWP - ' + (REC.values.th_name || 'New IWP');
+  $('fullExport').disabled = !!todo.length || !ssn; $('fullHand').disabled = !!todo.length;
+  note.className = 'fullnote ' + (todo.length || !ssn ? 'todo' : 'good');
+  note.innerHTML = (todo.length
+    ? '&#9888; Not ready yet: ' + todo.length + ' item(s) to fix. ' + todo.slice(0, 6).map((m, i) => '<a data-i="' + i + '">' + esc(m.label) + '</a>' + (m.problem && m.problem !== 'missing' ? ' (' + esc(m.problem) + ')' : '')).join(' &middot; ') + (todo.length > 6 ? ' &middot; and ' + (todo.length - 6) + ' more' : '')
+    : (ssn ? '&#10003; All good to go - ' : '&#10003; Almost done - only the SSN is left. ') + (ssn ? 'every item is filled in and fits the form. ' : 'Every other item is filled in and fits the form. ') + (ssn ? 'The SSN shows its last 4 digits here; the exported PDF has the full number.' : 'Have the person type it before you export, or download with the SSN box blank.'))
+    + (navigator.pdfViewerEnabled === false ? ' <a href="' + fullUrl + '" target="_blank">Open the PDF</a>' : '');
+  note.querySelectorAll('a[data-i]').forEach(a => { a.onclick = () => { closeFull(); goTo(todo[a.dataset.i].id); }; });
+  $('fullFrame').src = fullUrl + '#toolbar=0&navpanes=0&view=FitH';
+  $('full').classList.remove('hidden'); document.body.style.overflow = 'hidden'; $('fullClose').focus();
+}
+function closeFull() {
+  $('full').classList.add('hidden'); document.body.style.overflow = ''; $('fullFrame').src = 'about:blank';
+  if (fullUrl) { URL.revokeObjectURL(fullUrl); fullUrl = ''; }
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('full').classList.contains('hidden')) closeFull(); });
 async function exportPdf(hand) {
   if (!REC) return;
   if (!hand && !ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first - or download with the SSN box blank and write it by hand.', 'err'); goTo('ssn'); return; }

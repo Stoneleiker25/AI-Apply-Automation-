@@ -90,6 +90,25 @@ check("hand-written SSN: box left blank, rest filled", handForm.getTextField("ti
   check("text too long even at the smallest size is reported, not cut off silently", over2.includes("sup_long_why"), over2);
 }
 
+check("a plain 9-digit DUNS is kept (not mistaken for an SSN)", iwp.cleanValues({ en_duns: "123456789" }).en_duns === "12-345-6789");
+check("an SSN typed into the DUNS box is still refused", iwp.cleanValues({ en_duns: "123-45-6789" }).en_duns === undefined);
+
+// --- Any text a person can type or paste still exports ---
+{
+  const un = [];
+  const g = "Full\u2011time job \u2192 lead, \u2265 30 hours \u{1F44D}\u200b\twith \u201cday\u201d shifts";
+  const f3 = (await PDFDocument.load(await iwp.fillPdf({ ...full, th_name: "Nguy\u1ec5n \u0141ukasz Jos\u00e9", goal_long: g }, "", [], { unprintable: un }))).getForm();
+  check("names with accents export", f3.getTextField("ticketholder_name").getText() === "Nguyen Lukasz Jos\u00e9", f3.getTextField("ticketholder_name").getText());
+  check("emoji, arrows, Word hyphens and tabs do not break the export", f3.getTextField("goals_long").getText() === "Full-time job -> lead, >= 30 hours  with \u201cday\u201d shifts" && un.length === 0, f3.getTextField("goals_long").getText());
+  const un2 = [];
+  await iwp.fillPdf({ ...full, th_name: "\u738b\u5c0f\u660e" }, "", [], { unprintable: un2 });
+  check("letters the form cannot print are reported, never dropped silently", un2.includes("th_name"), un2);
+  const ro = (await PDFDocument.load(await iwp.fillPdf(full, "***-**-6789", [], { readOnly: true }))).getForm();
+  check("on-screen preview: read-only, only the last 4 of the SSN", ro.getFields().every(x => x.isReadOnly()) && ro.getTextField("ticketholder_ssn").getText() === "***-**-6789");
+  const ex = (await PDFDocument.load(await iwp.fillPdf(full, "123-45-6789"))).getForm();
+  check("preview and export fill the same boxes", ex.getFields().every(x => { const y = ro.getField(x.getName()); return x.getName() === "ticketholder_ssn" || (x.getText ? x.getText() === y.getText() : x.isChecked() === y.isChecked()); }));
+}
+
 // --- Hand-off to Apply ---
 const a = iwp.applyFields(full);
 check("Apply gets role + search", a.role === "Cashier" && a.searchQuery === "Cashier, Stocker");
