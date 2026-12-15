@@ -13,20 +13,21 @@
   .tabs a.on{background:#241a3d;border-color:#3d2d6b;color:#b9a6f0;font-weight:700}
   h1{font-size:20px;color:#fff;margin-bottom:2px}
   .subtitle{color:#7b87a0;font-size:12px;margin-bottom:10px}
-  .card{background:#121a2c;border:1px solid #233049;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+  .card{background:#121a2c;border:1px solid #233049;border-radius:10px;padding:10px 12px;margin-bottom:8px}
   .card h2{font-size:13px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px}
-  .note{font-size:12px;color:#93a0b8;margin-bottom:8px;line-height:1.4}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 10px}
-  .f{display:flex;flex-direction:column;justify-content:flex-end;gap:3px}
-  .f.wide{grid-column:1/-1}.f.half{grid-column:span 2}@media(max-width:700px){.f.half{grid-column:1/-1}}
-  label.l{font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:.8px}
-  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0b1120;border:1px solid #2c3a55;border-radius:7px;padding:6px 9px;color:#fff;font-family:inherit;font-size:13px;outline:none;width:100%;color-scheme:dark}
-  textarea{min-height:52px;resize:vertical}
+  .note{font-size:11px;color:#93a0b8;margin-bottom:5px;line-height:1.4}
+  .grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:7px 10px}
+  .f{display:flex;flex-direction:column;gap:2px;flex:1 1 160px;max-width:220px;min-width:0}
+  .f.wide{flex:1 1 100%;max-width:none}.f.txt{flex:1 1 220px;max-width:340px}.f.sm{flex:0 1 118px}.f.xs{flex:0 1 62px}.f.long{flex:1 1 230px;max-width:330px}.f.auto{flex:0 1 auto;max-width:none;margin-right:10px}.f.half{flex:0 0 205px}
+  label.l{font-size:10.5px;font-weight:700;color:#9aa6bd}
+  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0b1120;border:1px solid #2c3a55;border-radius:6px;padding:5px 8px;color:#fff;font-family:inherit;font-size:12px;outline:none;width:100%;color-scheme:dark}
+  textarea{min-height:44px;resize:vertical}
   input:focus,textarea:focus{border-color:#5b8cff}
   .opts{display:flex;gap:4px 14px;flex-wrap:wrap;padding:1px 0}
-  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:13px;color:#c9d1df;cursor:pointer}
-  .opts input,.chk input{width:15px;height:15px;accent-color:#5b8cff}
-  .sub{margin:2px 0 0 24px}
+  .opts label,.chk{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:#c9d1df;cursor:pointer}
+  .opts input,.chk input{width:13px;height:13px;accent-color:#5b8cff}
+  .enline{font-size:12px;line-height:1.5;color:#c9d1df}.enline b{color:#fff}.enline .need{color:#ffb4b4}
+  .enhead{display:flex;align-items:center;justify-content:space-between;gap:8px}.enhead h3{margin:0}
   .ai{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #8f6cf0 !important;border-radius:8px}
   .fillstat{margin:0 0 6px;font-size:12px}
   .fillstat .bar{height:8px;border-radius:4px;background:#2a2f45;overflow:hidden;margin:4px 0}
@@ -34,12 +35,12 @@
   input[readonly]{opacity:.85;cursor:default}
   .upd{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #5fd38d !important;border-radius:8px}
   .asking{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #f0c24f !important;border-radius:8px}
-  .card h3{font-size:14px;color:#fff;margin:2px 0 6px}
-  table.jobs{table-layout:fixed;min-width:760px}
+  .card h3{font-size:13px;color:#fff;margin:0 0 6px}.card h3 span{color:#5b8cff}
+  table.jobs{table-layout:fixed;min-width:440px}table.jobs th{letter-spacing:0;padding:3px 4px;text-transform:none;font-size:10.5px}table.jobs td{padding:3px 2px}table.jobs td input{padding:4px 5px;font-size:11.5px}
   .missing .why{color:#e0b85a;font-size:12px}
   .choices{display:flex;gap:6px;flex-wrap:wrap;align-self:flex-start}
-  .wtools{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center}
-  .wtools button{background:#1d1533;border:1px solid #3d2d6b;color:#d9ccff;border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer}
+  .wtools{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px;align-items:center}
+  .wtools button{background:#1d1533;border:1px solid #3d2d6b;color:#d9ccff;border-radius:6px;padding:2px 8px;font-size:11px;cursor:pointer}
   .wtools button:disabled{opacity:.5;cursor:wait}
   .wsug{margin-top:8px;padding:10px 12px;border-radius:8px;background:#1d1533;border:1px solid #6b4fd0;font-size:13px;line-height:1.5;white-space:pre-wrap;color:#e3dcff}
   .wsug .wnote{color:#f0c24f;font-size:12px;margin-top:6px}
@@ -55,18 +56,19 @@
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{font-size:10px;color:#7b87a0;text-transform:uppercase;letter-spacing:1px;text-align:left;padding:6px;border-bottom:1px solid #233049}
   td{padding:3px 4px;border-bottom:1px solid #151e32;vertical-align:middle}
-  td input{padding:5px 7px;font-size:13px}
+  td input{padding:4px 6px;font-size:12px}
   .st{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
   .st-draft{background:#2e2610;color:#e0b85a}.st-exported{background:#132544;color:#8fb4ff}.st-sent{background:#132544;color:#8fb4ff}
   .st-approved{background:#12321f;color:#5fd38d}.st-transferred{background:#1c2029;color:#93a0b8}
-  .layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:10px;align-items:start}
-  @media(max-width:980px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static !important;max-height:none}}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:10px;align-items:start}
+  @media(max-width:980px){.layout{grid-template-columns:minmax(0,1fr) 220px}}
+  @media(max-width:680px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static !important;max-height:none}}
   .side{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 76px);overflow-y:auto}
   .side .card{margin-bottom:0;flex-shrink:0}
   .steps{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
   .step{font-size:11px;padding:3px 9px;border-radius:20px;background:#121a2c;border:1px solid #233049;color:#7b87a0}
   .step.done{color:#5fd38d;border-color:#1f4a31}.step.now{color:#fff;border-color:#5b8cff;background:#132544}
-  .upload{border:2px dashed #2c3a55;border-radius:8px;padding:9px;text-align:center;cursor:pointer;font-size:13px;color:#8e9ab0}
+  .upload{border:2px dashed #2c3a55;border-radius:8px;padding:6px 12px;text-align:center;cursor:pointer;font-size:12px;flex:1 1 200px;color:#8e9ab0}
   .upload:hover{border-color:#8f6cf0}.upload.has{border-color:#34c77b;background:rgba(76,175,80,.07);color:#5fd38d}
   .chat{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px}
   .msg{padding:7px 10px;border-radius:10px;font-size:13px;line-height:1.5;max-width:92%;white-space:pre-wrap}
@@ -89,17 +91,20 @@
   .missing div:hover{color:#fff}
   .missing .sec{color:#7b87a0;font-size:11px}
   .ok{color:#5fd38d;font-weight:700}
-  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:8px;padding:9px 12px}
-  .ssnbox input{font-size:15px;letter-spacing:2px;max-width:220px}
+  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:8px;padding:6px 10px}
+  .ssnbox input{letter-spacing:1px;max-width:130px}
   .msgbar{display:none;padding:7px 11px;border-radius:8px;font-size:13px;margin-bottom:8px}
   .msgbar.err{display:block;background:#2a1418;color:#ffb4b4;border:1px solid #4a1f26}
   .msgbar.info{display:block;background:#132544;color:#8fb4ff;border:1px solid #23395e}
-  .actions{display:flex;flex-direction:column;gap:6px}
+  .actions{display:flex;flex-wrap:wrap;gap:6px}.actions .btn{padding:5px 10px;font-size:12px}.actions .muted{flex:1 1 100%}.actions .muted:empty{display:none}
+  .more{margin-top:8px}.more summary{display:inline-block;list-style:none;cursor:pointer;padding:5px 10px;border-radius:8px;border:1px solid #2c3a55;font-size:12px;font-weight:700;color:#c9d1df}
+  .more summary::-webkit-details-marker{display:none}.more summary::after{content:' \25BE'}.more[open] summary::after{content:' \25B4'}.more summary:hover{border-color:#5b8cff}
+  .more .actions{margin-top:8px}
   .muted{color:#7b87a0;font-size:12px}
   .hidden{display:none !important}
   .row-actions{display:flex;gap:6px;flex-wrap:wrap}
   .saved{font-size:11px;color:#7b87a0;text-align:right}
-  #fullBtn{width:100%;margin-bottom:8px;padding:9px 12px;font-size:13px}
+  #fullBtn{margin-bottom:8px;padding:6px 12px;font-size:12px}
   .full{position:fixed;inset:0;z-index:50;background:rgba(5,9,18,.8);display:flex;padding:18px}
   .fullbox{margin:auto;width:100%;max-width:1100px;height:100%;display:flex;flex-direction:column;background:#121a2c;border:1px solid #233049;border-radius:14px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.6)}
   .fullhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #233049}
@@ -115,7 +120,7 @@
 <div class="container">
   <div class="tabs"><a href="/">&#8592; Home</a><a href="/iwp" class="on">3. IWP</a><a href="/apply">1. Apply</a></div>
   <h1>IWP - Individual Work Plan</h1>
-  <p class="subtitle">Form SSA-1370 (Ticket to Work). The IWP comes before any applications: complete it with the client, export the PDF, email it to the admin, and once approved send it to Apply.</p>
+  <p class="subtitle">Form SSA-1370 (Ticket to Work)</p>
   <div id="msg" class="msgbar"></div>
 
   <!-- List of plans -->
@@ -140,16 +145,16 @@
     <div class="layout">
       <div>
         <div class="card">
-          <h2>Resume</h2>
-          <p class="note">Upload the client's resume (PDF, usually 1-9 pages). <span id="aiNote"></span></p>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2 style="margin:0">Resume</h2>
           <div class="upload" id="upload" onclick="document.getElementById('resumeFile').click()">
             <input type="file" id="resumeFile" accept=".pdf,.txt" class="hidden" onchange="uploadResume(this)">
-            <div id="uploadText">&#128196; Click to upload the resume</div>
+            <div id="uploadText">&#128196; Upload resume (PDF)</div>
           </div>
-          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn purple hidden" id="aiFillBtn" onclick="aiFill()">&#10024; Fill the IWP from the resume (Claude)</button>
-            <a class="btn small hidden" id="resumeLink" target="_blank" style="text-decoration:none">View resume</a>
+            <button class="btn small purple hidden" id="aiFillBtn" onclick="aiFill()" title="Claude reads the resume and fills in what it says">&#10024; Fill from resume</button>
+            <a class="btn small hidden" id="resumeLink" target="_blank" style="text-decoration:none">View</a>
           </div>
+          <div class="note" id="aiNote" style="margin:0"></div>
         </div>
         <div id="form"></div>
       </div>
@@ -164,17 +169,20 @@
         <div class="card">
           <h2>Finish</h2>
           <div class="actions">
-            <button class="btn" onclick="saveNow(true)">&#128190; Save draft</button>
-            <button class="btn primary" id="exportBtn" onclick="exportPdf(false)">&#11015; Export SSA-1370 PDF (SSN typed above)</button>
-            <button class="btn" id="handBtn" onclick="exportPdf(true)">&#11015; Download with the SSN box blank (write it by hand)</button>
+            <button class="btn" onclick="saveNow(true)">Save draft</button>
+            <button class="btn primary" id="exportBtn" onclick="exportPdf(false)">&#11015; Export PDF</button>
+            <button class="btn" id="handBtn" title="The person writes the SSN on the printed form" onclick="exportPdf(true)">&#11015; Export, SSN blank</button>
             <div class="muted" id="exportHint"></div>
             <div class="muted" id="formNote"></div>
-            <button class="btn" id="sentBtn" onclick="markSent()">&#9993; I emailed the PDF to the admin</button>
-            <button class="btn green hidden" id="approveBtn" onclick="approve()">&#10003; Approve this IWP (admin / CEO)</button>
-            <button class="btn green" id="transferBtn" onclick="transfer()">&#10140; Send IWP + resume to Apply</button>
-            <div class="muted" id="transferHint"></div>
-            <button class="btn red small" onclick="delPlan()" style="margin-top:6px">Delete this IWP</button>
           </div>
+          <details class="more" id="moreBox"><summary id="moreBtn">Admin / CEO</summary>
+          <div class="actions">
+            <button class="btn" id="sentBtn" onclick="markSent()">&#9993; Mark as emailed</button>
+            <button class="btn green hidden" id="approveBtn" onclick="approve()">&#10003; Approve (admin)</button>
+            <button class="btn green" id="transferBtn" onclick="transfer()">&#10140; Send to Apply</button>
+            <div class="muted" id="transferHint"></div>
+            <button class="btn red small" onclick="delPlan()">Delete IWP</button>
+          </div></details>
         </div>
       </div>
     </div>
@@ -185,9 +193,9 @@
       <div class="chat" id="chat"></div>
       <div class="aifoot">
         <textarea id="chatIn" aria-label="Your answer or notes" placeholder="Type the client's answer, or your notes for a written box..." onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat()}"></textarea>
-        <p class="note">Enter = Process, Shift+Enter = new line. Never type the SSN here.</p>
+        <p class="note">Never type the SSN here.</p>
         <div class="airow">
-          <button type="button" class="btn" onclick="sendChat(true)" id="askBtn">Ask me the next questions</button>
+          <button type="button" class="btn" onclick="sendChat(true)" id="askBtn">Next questions</button>
           <button type="button" class="btn purple" onclick="sendChat()" id="chatBtn">Process</button>
         </div>
       </div>
@@ -265,43 +273,74 @@ async function openPlan(id, data) {
   say('');
   REC = data; extraRows = 0; closeAssist(); $('aiOpen').classList.remove('new'); $('chatIn').value = '';
   renderForm(); renderFormNote();
+  const added = fillEnBlanks();
   setValues(REC.values || {}, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
+  enLock(true); $('moreBox').open = false;
   renderChat();
   refresh(REC);
+  if (added) saveNow();
   window.scrollTo({ top: 0 });
 }
 
 // ---------------- form ----------------
+// Short wording for the screen only. The official wording stays in iwp.js (the
+// PDF, the checks and the assistant use it) and shows when you hover a label.
+const SHORT = {
+  en_name: 'EN name', en_address: 'EN address', en_phone: 'EN phone', en_email: 'EN email', en_model: 'Business model',
+  th_name: 'Full name', th_street: 'Street', th_city: 'City', th_state: 'State', th_zip: 'ZIP', th_phone: 'Phone', target_roles: 'Jobs to apply for',
+  alt_name: 'Name', alt_relation: 'Relationship', alt_phone: 'Phone',
+  disc_date: '1. Date', disc_modality: '2. How', disc_other: 'Explain', disc_interviewer: '5. Interviewer, position',
+  wh_none: 'No earnings, 18 months', wh_prior_month: 'Earned month before Ticket', wh_3of6: 'Earned 3 of last 6 months', wh_6of12: 'Earned 6 of last 12 months', wh_12of18: 'Earned 12 of last 18 months',
+  goal_long: '2. Long-term goal', exp_long: '3. Past jobs help with this goal?', exp_long_why: 'How?', sup_long_why: '4. Extra supports needed (paragraph)',
+  lt_followup: 'Regular follow-up', svc_accommodation: 'Placement: Accommodation', lt_retention: 'Job retention', lt_advancement: 'Career advancement', lt_followup_why: 'How "Regular follow-up" helps', direct: '3. EN provides these services directly?', providers: '4. Referred to (provider + service)',
+  coord: '5. EN arranges medical/health services?', coord_why: 'Explain', terms_other: '15. Any other terms?', terms_text: 'List them',
+  th_sign_date: 'Client signed', rep_sign_date: 'EN signed',
+};
+const WIDTH = { tel: ' sm', date: ' sm' }, WIDTH_ID = { en_duns: ' sm', th_state: ' xs', th_zip: ' sm', disc_duration: ' sm', alt_relation: ' sm', th_city: ' sm', en_address: ' long', alt_address: ' long', target_roles: ' long', disc_location: ' long' };
+const NOTES = { '1. Employment Network': '', "Section 2: Ticketholder's Recent Work History": 'Check all that apply.', "Section 3: Ticketholder's Employment Goals": 'Rough notes are fine - \u2728 polishes them.', 'Section 4: EN Supports and Services': 'Check what applies and say how it helps.', 'Part Three: IWP Terms and Conditions': 'Signed by hand on the PDF.' };
+const shorten = t => t.replace(/^Career Planning: /, 'Career: ').replace(/^Job Placement Assistance: /, 'Placement: ').replace(/^Explain how (".*") contributes.*$/, 'How $1 helps').replace(/ \((MM|including|2 letters).*\)$/, '');
+const shortLabel = f => SHORT[f.id] || shorten(f.label);
+// An item in the missing list: short name, unless the server wrote a special one.
+function shortMissing(m) {
+  for (const s of SCHEMA.sections) for (const f of s.fields) if (f.id === m.id) {
+    const part = /^Section 1/.test(s.sub || '') || f.en ? '' : /Alternate/.test(s.sub || '') ? 'Alternate: ' : '';
+    return f.label === m.label ? part + shortLabel(f).replace(/^\d+\. /, '') : m.label;
+  }
+  return shorten(m.label);
+}
 function field(f) {
   const wrap = document.createElement('div');
-  wrap.className = 'f' + (f.type === 'check' ? ' half' : f.type === 'textarea' || f.type === 'radio' || f.type === 'yesno' ? ' wide' : '') + (f.sub ? ' sub wide' : '');
-  wrap.dataset.wrap = f.id;
+  wrap.className = 'f' + (f.type === 'check' ? ' half' : f.type === 'textarea' ? ' txt' : f.type === 'radio' || f.type === 'yesno' ? ' auto' : WIDTH_ID[f.id] || WIDTH[f.type] || '');
+  wrap.dataset.wrap = f.id; wrap.title = f.label;
+  const name = esc(shortLabel(f));
   if (f.type === 'ssn') {
     wrap.className = 'f wide';
-    wrap.innerHTML = '<div class="ssnbox"><label class="l">Social Security Number *</label>' +
-      '<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="password" id="ssnInput" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="___-__-____">' +
-      '<label class="chk" style="font-size:12px"><input type="checkbox" onchange="$(\'ssnInput\').type=this.checked?\'text\':\'password\'"> show</label></div>' +
-      '<div class="muted" style="color:#b9a6f0">Must be typed by the person themselves. It is <b>never saved</b>, never sent to the AI, and goes only into the PDF you export. The IWP cannot be completed without it. If you leave this page, type it again before exporting.</div></div>';
+    wrap.innerHTML = '<div class="ssnbox">' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="l" for="ssnInput">SSN *</label><input type="password" id="ssnInput" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="___-__-____">' +
+      '<label class="chk" style="font-size:12px"><input type="checkbox" onchange="$(\'ssnInput\').type=this.checked?\'text\':\'password\'"> show</label>' +
+      '<span class="muted" style="color:#b9a6f0">Client types it. Never saved or sent to AI.</span></div></div>';
+    wrap.title = 'Only goes into the PDF you export. If you leave this page, type it again before exporting.';
     const inp = wrap.querySelector('input');
     inp.addEventListener('input', () => { const d = inp.value.replace(/\D/g, '').slice(0, 9); inp.value = d.length > 5 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : d.length > 3 ? d.slice(0, 3) + '-' + d.slice(3) : d; refreshLocal(); });
     return wrap;
   }
   if (f.type === 'check') {
-    wrap.innerHTML = '<label class="chk"><input type="checkbox" data-id="' + f.id + '"> ' + esc(f.label) + (f.mandatory ? ' <span class="muted">(mandatory)</span>' : '') + '</label>';
+    wrap.innerHTML = '<label class="chk"><input type="checkbox" data-id="' + f.id + '"> ' + name + (f.mandatory ? ' <span class="muted">*</span>' : '') + '</label>';
   } else if (f.type === 'radio' || f.type === 'yesno') {
     const opts = f.type === 'yesno' ? [['yes', 'Yes'], ['no', 'No']] : f.options;
-    wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label><div class="opts">' +
+    wrap.innerHTML = '<label class="l">' + name + (f.req ? ' *' : '') + '</label><div class="opts">' +
       opts.map(o => '<label><input type="radio" name="r_' + f.id + '" value="' + o[0] + '" data-id="' + f.id + '"> ' + esc(o[1]) + '</label>').join('') + '</div>';
   } else if (f.fixed) {
-    wrap.innerHTML = '<label class="l">' + esc(f.label) + ' <span class="muted">(same for every client)</span></label><input type="text" readonly value="' + esc(f.fixed) + '">';
+    wrap.title = f.fixed;
+    wrap.innerHTML = '<label class="l">' + name + '</label><input type="text" readonly value="' + esc(f.fixed) + '">';
   } else {
     const tag = f.type === 'textarea' ? 'textarea' : 'input';
-    wrap.innerHTML = '<label class="l">' + esc(f.label) + (f.req ? ' *' : '') + '</label>' +
+    wrap.innerHTML = '<label class="l">' + name + (f.req ? ' *' : '') + '</label>' +
       '<' + tag + (tag === 'input' ? ' type="' + (f.type || 'text') + '"' : '') + ' data-id="' + f.id + '" autocomplete="off"' +
-      (f.write ? ' placeholder="Your own words - rough notes are fine"' : '') + '></' + tag + '>';
+      (f.write ? ' placeholder="Your notes"' : '') + '></' + tag + '>';
     if (f.write && SCHEMA.aiAvailable) {
       const tools = document.createElement('div'); tools.className = 'wtools';
-      for (const [mode, text] of [['polish', '\u2728 Write it up professionally'], ['longer', 'Longer'], ['shorter', 'Shorter']]) {
+      for (const [mode, text] of [['polish', '\u2728 Polish'], ['longer', 'Longer'], ['shorter', 'Shorter']]) {
         const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
         b.onclick = () => writeBox(f.id, mode, tools);
         tools.appendChild(b);
@@ -315,19 +354,22 @@ function renderForm() {
   const host = $('form'); host.innerHTML = '';
   for (const s of SCHEMA.sections) {
     const card = document.createElement('div'); card.className = 'card';
-    card.innerHTML = '<h2>' + esc(s.title) + '</h2>' + (s.sub ? '<h3>' + esc(s.sub) + '</h3>' : '') + (s.note ? '<p class="note">' + esc(s.note) + '</p>' : '');
+    const key = s.sub || s.title, note = key in NOTES ? NOTES[key] : s.note, part = s.title.split(':')[0];
+    card.innerHTML = '<h3><span>' + esc(part) + '</span> &middot; ' + esc(s.sub ? s.sub.replace("Ticketholder's ", '').replace(/^Section (\d): /, 'Section $1 - ') : s.title.slice(part.length + 2)) + '</h3>' + (note ? '<p class="note">' + esc(note) + '</p>' : '');
     const grid = document.createElement('div'); grid.className = 'grid';
-    for (const f of s.fields) grid.appendChild(field(f));
+    // Checkboxes together first, then the explanation boxes of the ticked ones.
+    const whys = new Set(s.fields.filter(f => f.type === 'check' && f.why).map(f => f.why));
+    const rank = f => f.type === 'check' ? 0 : whys.has(f.id) ? 1 : 2;
+    const fields = whys.size ? [...s.fields].sort((a, b) => rank(a) - rank(b)) : s.fields;
+    fields.forEach((f, i) => {
+      if (i && whys.size && rank(f) !== rank(fields[i - 1])) { const br = document.createElement('div'); br.style.cssText = 'flex:0 0 100%;height:0;margin-bottom:-7px'; grid.appendChild(br); }
+      grid.appendChild(field(f));
+    });
     card.appendChild(grid);
-    if (s.fields.some(f => f.en)) {
-      const b = document.createElement('button'); b.className = 'btn small'; b.style.marginTop = '10px';
-      b.textContent = 'Save these EN details as the default for new IWPs';
-      b.onclick = async () => { const r = await api('/api/iwp-en-defaults', json({ values: collect() })); say(r.ok ? 'EN details saved as the default for new IWPs.' : r.error, r.ok ? 'info' : 'err'); };
-      card.appendChild(b);
-    }
+    if (s.fields.some(f => f.en)) lockable(card, grid, s);
     if (s.history) {
       const b = document.createElement('button'); b.className = 'btn small'; b.style.marginTop = '10px';
-      b.textContent = 'Tick these boxes from the job chart below';
+      b.textContent = 'Auto-tick from jobs below';
       b.title = 'Works out Currently working / No earnings / 3 of 6 / 6 of 12 / 12 of 18 months from the start and end dates. "Month prior to the month Ticket assigned" is left to you.';
       b.onclick = tickEarnings;
       card.appendChild(b);
@@ -336,17 +378,61 @@ function renderForm() {
     host.appendChild(card);
   }
 }
+// The Employment Network is the same for every client: one locked line, with
+// Edit to change it. Done saves it for this plan and every new one.
+let enLock = () => {};
+function lockable(card, grid, s) {
+  const head = document.createElement('div'); head.className = 'enhead'; head.appendChild(card.querySelector('h3'));
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn small'; head.appendChild(btn);
+  const line = document.createElement('div'); line.className = 'enline';
+  card.prepend(head); head.after(line);
+  let locked = true;
+  enLock = on => {
+    if (on !== undefined) locked = on;
+    const v = collect(), need = [];
+    const parts = s.fields.map(f => {
+      const val = f.fixed || v[f.id] || '';
+      if (!val) { if (f.req) need.push(shortLabel(f)); return ''; }
+      const text = esc(f.options ? (f.options.find(o => o[0] === val) || [])[1] : val);
+      return f.id === 'en_name' ? '<b>' + text + '</b>' : f.id === 'en_duns' ? 'DUNS ' + text : text;
+    }).filter(Boolean);
+    line.innerHTML = parts.join(' &middot; ') + (need.length ? ' <span class="need">- add once: ' + esc(need.join(', ')) + '</span>' : '');
+    grid.classList.toggle('hidden', locked); line.classList.toggle('hidden', !locked);
+    grid.style.marginTop = '6px';
+    btn.textContent = locked ? '\ud83d\udd12 Edit' : '\u2713 Done';
+  };
+  btn.onclick = async () => {
+    if (locked) { enLock(false); return; }
+    btn.disabled = true;
+    const r = await api('/api/iwp-en-defaults', json({ values: collect() }));
+    await saveNow();
+    btn.disabled = false;
+    if (!r.ok) { say(r.error, 'err'); return; }
+    SCHEMA.enDefaults = r.data.enDefaults || SCHEMA.enDefaults;
+    enLock(true);
+  };
+}
+// A draft started before the EN details were saved gets them when it is opened.
+function fillEnBlanks() {
+  if (REC.status !== 'draft') return;
+  let n = 0;
+  for (const s of SCHEMA.sections) for (const f of s.fields) {
+    const d = (SCHEMA.enDefaults || {})[f.id];
+    if (f.en && !f.fixed && d && !(REC.values || {})[f.id]) { REC.values = { ...REC.values, [f.id]: d }; n++; }
+  }
+  return n;
+}
 function historyTable() {
   const box = document.createElement('div'); box.style.marginTop = '10px';
-  const W = { employer: '22%', title: '24%', start: '15%', end: '15%', wage: '9%', hours: '9%' };
-  let h = '<label class="l">2. List all work and earnings during the last 18 months (most recent employer first)</label><div style="overflow-x:auto"><table class="jobs"><colgroup><col style="width:4%">' +
+  const W = { employer: '20%', title: '19%', start: '19%', end: '19%', wage: '9%', hours: '10%' };
+  let h = '<label class="l">Jobs, last 18 months (newest first)</label><div style="overflow-x:auto"><table class="jobs"><colgroup><col style="width:4%">' +
     SCHEMA.historyCols.map(c => '<col style="width:' + W[c.col] + '">').join('') + '</colgroup><tr><th>#</th>' +
-    SCHEMA.historyCols.map(c => '<th>' + esc(c.label) + '</th>').join('') + '</tr>';
+    SCHEMA.historyCols.map(c => '<th title="' + esc(c.label) + '">' + ({ title: 'Job title', start: 'Start', end: 'End', wage: '$/hr', hours: 'Hrs' }[c.col] || esc(c.label)) + '</th>').join('') + '</tr>';
   for (let n = 1; n <= SCHEMA.maxJobs; n++) {
     h += '<tr data-row="' + n + '"><td class="muted">' + n + '</td>' + SCHEMA.historyCols.map(c =>
-      '<td data-wrap="h' + n + '_' + c.col + '"><input type="text" data-id="h' + n + '_' + c.col + '" autocomplete="off" placeholder="' + ({ start: 'MM/DD/YYYY', end: 'MM/DD/YYYY or Present', wage: '$ / hour', hours: 'hrs / week' }[c.col] || '') + '"></td>').join('') + '</tr>';
+      '<td data-wrap="h' + n + '_' + c.col + '"><input type="text" data-id="h' + n + '_' + c.col + '" autocomplete="off" placeholder="' + ({ start: 'MM/DD/YYYY', end: 'or Present' }[c.col] || '') + '"></td>').join('') + '</tr>';
   }
-  box.innerHTML = h + '</table></div><button class="btn small" style="margin-top:8px" onclick="showMoreRows()">+ Add another job</button>';
+  box.innerHTML = h + '</table></div><button class="btn small" style="margin-top:8px" onclick="showMoreRows()">+ Add job</button>';
   return box;
 }
 // Filled job rows + one empty row (more with "+ Add another job"), up to 9.
@@ -380,7 +466,7 @@ function setValues(values, marks, cls) {
   });
   document.querySelectorAll('.ai,.upd').forEach(e => { if (!cls || e.classList.contains(cls)) e.classList.remove(cls || 'ai', 'upd'); });
   for (const id of marks || []) { const w = document.querySelector('[data-wrap="' + id + '"]'); if (w) w.classList.add(cls || 'ai'); }
-  toggleSubs(); showRows();
+  toggleSubs(); showRows(); enLock();
 }
 function toggleSubs() {
   const v = collect();
@@ -396,7 +482,7 @@ function onEdit(e) {
   if (el.id === 'ssnInput') return;
   if (el.dataset && el.dataset.id) {
     const w = document.querySelector('[data-wrap="' + el.dataset.id + '"]'); if (w) w.classList.remove('ai', 'upd');
-    if (SSN_RE.test(el.value || '') && !/^h\d_(start|end)$/.test(el.dataset.id) && el.dataset.id !== 'th_zip') {
+    if (SSN_RE.test(el.value || '') && !/^h\d_(start|end)$/.test(el.dataset.id) && el.dataset.id !== 'th_zip' && !(el.dataset.id === 'en_duns' && /^\d{9}$/.test(el.value.trim()))) {
       say('That looks like a Social Security Number. It is only typed in the SSN box, never in other fields, so it was removed here.', 'err');
       el.value = '';
     }
@@ -429,19 +515,20 @@ function refreshLocal() { if (REC) renderMissing(localMissing()); }
 function renderFill() {
   const f = REC && REC.fill; const box = $('fillStat'); if (!box) return;
   if (!f) { box.innerHTML = ''; return; }
-  box.innerHTML = '<b>' + f.pct + '% filled for you</b> <span class="muted">(' + f.auto + ' from the resume, EN details and meeting defaults - outlined in purple, check them with the client)</span>' +
-    '<div class="bar"><i style="width:' + f.pct + '%"></i></div><span class="muted">Typed by you: ' + f.typed + ' &middot; still to do: ' + f.left + ' + the SSN</span>';
+  box.innerHTML = '<b>' + f.pct + '% filled for you</b> <span class="muted">(purple - please check)</span>' +
+    '<div class="bar"><i style="width:' + f.pct + '%"></i></div>';
 }
 function renderMissing(list) {
   renderFill();
   const box = $('missing');
   document.querySelectorAll('.miss').forEach(e => e.classList.remove('miss'));
-  if (!list.length) { box.innerHTML = '<span class="ok">&#10003; Everything is filled in.</span> <span class="muted">Export the PDF.</span>'; }
+  if (!list.length) { box.innerHTML = '<span class="ok">&#10003; All filled in</span>'; }
   else {
-    box.innerHTML = '<div class="muted" style="color:#ffb4b4;cursor:default">' + list.length + ' item(s) still missing or not in the form\'s format - the IWP cannot be completed until all are fixed. Click one to go to it.</div>';
+    box.innerHTML = '<div class="muted" style="color:#ffb4b4;cursor:default">' + list.length + ' left - click one to fix it</div>';
     for (const m of list) {
       const d = document.createElement('div');
-      d.innerHTML = esc(m.label) + (m.problem && m.problem !== 'missing' ? '<br><span class="why">' + esc(m.problem) + '</span>' : '') + '<br><span class="sec">' + esc(m.ref || '') + '</span>';
+      d.title = m.ref || '';
+      d.innerHTML = esc(shortMissing(m)) + (m.problem && m.problem !== 'missing' && m.id !== 'ssn' ? '<br><span class="why">' + esc(m.problem) + '</span>' : '');
       d.onclick = () => goTo(m.id);
       box.appendChild(d);
       const w = document.querySelector('[data-wrap="' + m.id + '"]'); if (w) w.classList.add('miss');
@@ -451,14 +538,15 @@ function renderMissing(list) {
   $('exportBtn').disabled = !done;
   $('handBtn').disabled = !doneButSsn;
   $('fullBtn').className = 'btn ' + (done ? 'green' : 'primary');
-  $('fullBtn').textContent = done ? '\u2713 All good to go - see full IWP' : doneButSsn ? '\ud83d\udc41 See full IWP (only the SSN left)' : '\ud83d\udc41 See full IWP (so far)';
+  $('fullBtn').textContent = done ? '\u2713 See full IWP' : doneButSsn ? '\ud83d\udc41 See full IWP' : '\ud83d\udc41 See full IWP';
   const again = REC && ['exported', 'sent', 'approved', 'transferred'].includes(REC.status);
-  $('exportHint').textContent = !doneButSsn ? 'Available when nothing is missing.'
-    : done ? 'Downloads the official SSA-1370 filled in, SSN included. Sign it, then email it to the admin.'
-    : (again ? 'Already exported - you can download it again at any step. ' : '') + 'The SSN is never saved, so either have the person type it in the SSN box again, or download with the SSN box blank and they write it on the printed form.';
+  $('exportHint').textContent = !doneButSsn ? 'Opens when nothing is missing.'
+    : done ? 'Export, sign, then email it to the admin.'
+    : (again ? 'To export again, type' : 'Type') + ' the SSN, or export it blank.';
 }
 function goTo(id) {
   if (id === 'ssn') { $('ssnInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('ssnInput').focus(); return; }
+  if (/^en_/.test(id)) enLock(false);
   const w = document.querySelector('[data-wrap="' + id + '"]');
   if (w) { const tr = w.closest('tr'); if (tr) tr.classList.remove('hidden'); w.classList.remove('hidden'); w.scrollIntoView({ behavior: 'smooth', block: 'center' }); const el = w.querySelector('input,textarea'); if (el) el.focus(); }
 }
@@ -475,15 +563,16 @@ function refresh(rec) {
     $('upload').classList.add('has');
     $('uploadText').innerHTML = '&#9989; ' + esc(rec.resume.originalName) + (rec.resume.pages ? ' (' + rec.resume.pages + ' page' + (rec.resume.pages > 1 ? 's' : '') + ')' : '') + ' <span class="muted">- click to replace</span>';
     $('resumeLink').href = '/api/iwp/' + rec.id + '/resume'; $('resumeLink').classList.remove('hidden');
-  } else { $('upload').classList.remove('has'); $('uploadText').innerHTML = '&#128196; Click to upload the resume'; $('resumeLink').classList.add('hidden'); }
+  } else { $('upload').classList.remove('has'); $('uploadText').innerHTML = '&#128196; Upload resume (PDF)'; $('resumeLink').classList.add('hidden'); }
   $('aiFillBtn').classList.toggle('hidden', !(SCHEMA.aiAvailable && rec.resume));
+  $('moreBtn').textContent = 'Admin / CEO' + ({ exported: ': email', sent: ': approve', approved: ': send' }[rec.status] || '');
   $('sentBtn').disabled = !['exported', 'sent'].includes(rec.status);
-  $('sentBtn').textContent = rec.status === 'sent' ? '✉ Emailed to admin ✓ (mark again)' : '✉ I emailed the PDF to the admin';
+  $('sentBtn').textContent = rec.status === 'sent' ? '✉ Emailed ✓' : '✉ Mark as emailed';
   $('approveBtn').classList.toggle('hidden', !SCHEMA.canApprove);
   $('approveBtn').disabled = !['exported', 'sent'].includes(rec.status);
   $('transferBtn').disabled = !['approved', 'transferred'].includes(rec.status);
-  $('transferHint').textContent = rec.status === 'transferred' ? 'Already sent to Apply - press again to open it there.' :
-    rec.status === 'approved' ? 'Approved by ' + (rec.approvedBy || 'admin') + '. Ready for Apply.' : 'Unlocks once an admin or the CEO approves the IWP.';
+  $('transferHint').textContent = rec.status === 'transferred' ? 'Already sent - press to open it.' :
+    rec.status === 'approved' ? 'Approved by ' + (rec.approvedBy || 'admin') + '.' : 'Opens after admin approval.';
   renderMissing(localMissing());
 }
 
@@ -501,14 +590,14 @@ async function uploadResume(input) {
 }
 async function aiFill() {
   if (busy) return; busy = true;
-  const b = $('aiFillBtn'); b.disabled = true; b.textContent = '✨ Claude is reading the resume... (10-30 seconds)';
+  const b = $('aiFillBtn'); b.disabled = true; b.textContent = '✨ Reading... (10-30 sec)';
   const r = await api('/api/iwp/' + REC.id + '/ai-fill', json({ values: collect(), ssnGiven: ssnOK() }));
-  busy = false; b.disabled = false; b.textContent = '✨ Fill the IWP from the resume (Claude)';
+  busy = false; b.disabled = false; b.textContent = '✨ Fill from resume';
   if (!r.ok) { say(r.error, 'err'); return; }
   REC = r.data;
   setValues(REC.values, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   refresh(REC);
-  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume - ' + ((r.data.fill || {}).pct || 0) + '% of the form is now filled for you (outlined in purple). Check them with the client; then open the AI assistant (bottom right) - it asks for what is left.', 'info');
+  say('Claude filled ' + (r.data.filled || []).length + ' boxes (purple). Check them, then open the AI assistant for the rest.', 'info');
   sendChat(true);
 }
 // The assistant is a small button; the box opens on click. A yellow dot on the
@@ -526,8 +615,8 @@ function closeAssist() {
 function renderChat() {
   const box = $('chat'); box.innerHTML = '';
   for (const m of (REC.chat || [])) addMsg(m.role === 'assistant' ? 'a' : 'u', m.text);
-  if (!(REC.chat || []).length) addMsg('a', 'Hi! I go through the SSA-1370 in order and ask for exactly what is still missing or not in the form\'s format. Upload the resume first so Claude can fill in what it says, then press "Ask me the next questions". For the boxes you write in Sections 3 and 4, type your notes and I will write them up professionally - ask for longer, shorter or changes before you use it.');
-  if (!SCHEMA.aiAvailable) { addMsg('w', 'Claude is not set up on this server, so typed answers cannot be read - fill the boxes highlighted in yellow, then press "Ask me the next questions".'); $('chatBtn').disabled = $('chatIn').disabled = true; }
+  if (!(REC.chat || []).length) addMsg('a', 'Hi! Press "Next questions" and I will ask for what is missing. For Sections 3 and 4, type rough notes and I will write them up.');
+  if (!SCHEMA.aiAvailable) { addMsg('w', 'Claude is not set up on this server, so fill the yellow boxes by hand, then press "Next questions".'); $('chatBtn').disabled = $('chatIn').disabled = true; }
   else if (REC.draft) showDraftButtons();
 }
 function addMsg(kind, text) { const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; $('chat').appendChild(d); $('chat').scrollTop = 1e9; return d; }
@@ -536,6 +625,7 @@ function showAsk(ask) {
   document.querySelectorAll('.asking').forEach(e => e.classList.remove('asking'));
   document.querySelectorAll('#chat .choices').forEach(e => e.remove());
   if (!ask || !ask.ids) return;
+  if (ask.ids.some(id => /^en_/.test(id))) enLock(false);
   for (const id of ask.ids) {
     const w = document.querySelector('[data-wrap="' + id + '"]');
     if (w) { w.classList.add('asking'); const tr = w.closest('tr'); if (tr) tr.classList.remove('hidden'); w.classList.remove('hidden'); }
@@ -621,11 +711,11 @@ function showDraftButtons() {
 // ---------------- finish ----------------
 function renderFormNote() {
   const c = SCHEMA.formCheck || {}, when = c.checkedAt ? new Date(c.checkedAt).toLocaleDateString() : '';
-  const link = '<a href="' + esc(SCHEMA.formUrl) + '" target="_blank" rel="noopener" style="color:#5b8cff">the official Form SSA-1370 on ssa.gov</a>';
-  $('formNote').innerHTML = 'Fills ' + link + ' (03-2017) - all 9 pages, every box in its place. ' +
-    (c.state === 'same' ? '<span class="ok">&#10003; Same file as that link (checked ' + esc(when) + ').</span>'
-      : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA has changed the form at that link (checked ' + esc(when) + ') - tell the admin before sending this one.</span>'
-      : c.state === 'unreachable' ? '<span class="muted">Could not reach ssa.gov to compare (' + esc(when) + '); the saved copy is used.</span>' : '');
+  const link = '<a href="' + esc(SCHEMA.formUrl) + '" target="_blank" rel="noopener" style="color:#5b8cff">Official SSA-1370</a>';
+  $('formNote').innerHTML = link + ' ' +
+    (c.state === 'same' ? '<span class="ok" title="Same file as ssa.gov, checked ' + esc(when) + '">&#10003; up to date</span>'
+      : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA changed this form (' + esc(when) + '). Tell the admin before sending.</span>'
+      : c.state === 'unreachable' ? '<span class="muted">(could not check ssa.gov)</span>' : '');
 }
 // The whole IWP on screen, exactly as the export fills it (read-only). The SSN
 // stays in its box: only the last 4 digits are shown.
@@ -676,7 +766,7 @@ async function exportPdf(hand) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   const r = await api('/api/iwp/' + REC.id); if (r.ok) { REC = r.data; refresh(REC); }
-  say('PDF exported (' + name + ').' + (hand ? ' The SSN box is blank: the person writes their SSN on the printed form.' : '') + ' Have it signed, then email it to the admin yourself and press "I emailed the PDF to the admin" (skip this if it was already sent).', 'info');
+  say('PDF exported (' + name + ').' + (hand ? ' The person writes their SSN on it.' : '') + ' Sign it, email it to the admin, then press Admin / CEO > "Mark as emailed".', 'info');
 }
 async function markSent() {
   const r = await api('/api/iwp/' + REC.id + '/sent', json({}));
@@ -712,7 +802,7 @@ $('form').addEventListener('change', onEdit);
   const r = await api('/api/iwp/schema');
   if (!r.ok) { say(r.error, 'err'); return; }
   SCHEMA = r.data;
-  $('aiNote').textContent = SCHEMA.aiAvailable ? 'Claude reads it and fills in what it says; you review everything with the client.' : '(AI is not set up on this server - fill the form by hand.)';
+  $('aiNote').textContent = SCHEMA.aiAvailable ? '' : 'AI is not set up - fill the form by hand.';
   const id = location.hash.slice(1);
   if (id) openPlan(id); else showList();
 })();
