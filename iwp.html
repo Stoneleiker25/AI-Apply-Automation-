@@ -7,34 +7,34 @@
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
   body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;min-height:100vh}
-  .container{max-width:1240px;margin:0 auto;padding:32px 20px 80px}
-  .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
+  .container{max-width:1240px;margin:0 auto;padding:16px 16px 72px}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .tabs a{padding:5px 12px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
   .tabs a.on{background:#241a3d;border-color:#3d2d6b;color:#b9a6f0;font-weight:700}
-  h1{font-size:26px;color:#fff;margin-bottom:4px}
-  .subtitle{color:#7b87a0;font-size:14px;margin-bottom:20px}
-  .card{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:20px;margin-bottom:16px}
-  .card h2{font-size:13px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
-  .note{font-size:12px;color:#93a0b8;margin-bottom:12px;line-height:1.5}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
-  .f{display:flex;flex-direction:column;gap:5px}
-  .f.wide{grid-column:1/-1}
+  h1{font-size:20px;color:#fff;margin-bottom:2px}
+  .subtitle{color:#7b87a0;font-size:12px;margin-bottom:10px}
+  .card{background:#121a2c;border:1px solid #233049;border-radius:10px;padding:12px 14px;margin-bottom:10px}
+  .card h2{font-size:13px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px}
+  .note{font-size:12px;color:#93a0b8;margin-bottom:8px;line-height:1.4}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 10px}
+  .f{display:flex;flex-direction:column;justify-content:flex-end;gap:3px}
+  .f.wide{grid-column:1/-1}.f.half{grid-column:span 2}@media(max-width:700px){.f.half{grid-column:1/-1}}
   label.l{font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:.8px}
-  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:10px 12px;color:#fff;font-family:inherit;font-size:14px;outline:none;width:100%;color-scheme:dark}
-  textarea{min-height:64px;resize:vertical}
+  input[type=text],input[type=email],input[type=tel],input[type=date],input[type=password],textarea{background:#0b1120;border:1px solid #2c3a55;border-radius:7px;padding:6px 9px;color:#fff;font-family:inherit;font-size:13px;outline:none;width:100%;color-scheme:dark}
+  textarea{min-height:52px;resize:vertical}
   input:focus,textarea:focus{border-color:#5b8cff}
-  .opts{display:flex;gap:14px;flex-wrap:wrap;padding:4px 0}
-  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:14px;color:#c9d1df;cursor:pointer}
-  .opts input,.chk input{width:17px;height:17px;accent-color:#5b8cff}
+  .opts{display:flex;gap:4px 14px;flex-wrap:wrap;padding:1px 0}
+  .opts label,.chk{display:flex;align-items:center;gap:7px;font-size:13px;color:#c9d1df;cursor:pointer}
+  .opts input,.chk input{width:15px;height:15px;accent-color:#5b8cff}
   .sub{margin:2px 0 0 24px}
-  .ai{box-shadow:0 0 0 2px #8f6cf0 !important;border-radius:8px}
-  .fillstat{margin:-4px 0 10px;font-size:13px}
+  .ai{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #8f6cf0 !important;border-radius:8px}
+  .fillstat{margin:0 0 6px;font-size:12px}
   .fillstat .bar{height:8px;border-radius:4px;background:#2a2f45;overflow:hidden;margin:4px 0}
   .fillstat .bar i{display:block;height:100%;background:#8f6cf0}
   input[readonly]{opacity:.85;cursor:default}
-  .upd{box-shadow:0 0 0 2px #5fd38d !important;border-radius:8px}
-  .asking{box-shadow:0 0 0 2px #f0c24f !important;border-radius:8px}
-  .card h3{font-size:15px;color:#fff;margin:2px 0 6px}
+  .upd{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #5fd38d !important;border-radius:8px}
+  .asking{box-shadow:0 0 0 3px #121a2c,0 0 0 4px #f0c24f !important;border-radius:8px}
+  .card h3{font-size:14px;color:#fff;margin:2px 0 6px}
   table.jobs{table-layout:fixed;min-width:760px}
   .missing .why{color:#e0b85a;font-size:12px}
   .choices{display:flex;gap:6px;flex-wrap:wrap;align-self:flex-start}
@@ -44,51 +44,62 @@
   .wsug{margin-top:8px;padding:10px 12px;border-radius:8px;background:#1d1533;border:1px solid #6b4fd0;font-size:13px;line-height:1.5;white-space:pre-wrap;color:#e3dcff}
   .wsug .wnote{color:#f0c24f;font-size:12px;margin-top:6px}
   .miss{border-left:3px solid #ff6b6b;padding-left:8px}
-  .btn{background:#172a4d;color:#5b8cff;border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
+  .btn{background:#172a4d;color:#5b8cff;border:none;border-radius:8px;padding:7px 12px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px}
   .btn:hover{filter:brightness(1.2)}
   .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
   .btn.primary{background:linear-gradient(135deg,#5b8cff,#3f6fe0);color:#fff}
   .btn.purple{background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff}
   .btn.green{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff}
   .btn.red{background:#2a1418;color:#ff8a8a}
-  .btn.small{padding:6px 10px;font-size:12px}
+  .btn.small{padding:4px 9px;font-size:12px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{font-size:10px;color:#7b87a0;text-transform:uppercase;letter-spacing:1px;text-align:left;padding:6px;border-bottom:1px solid #233049}
-  td{padding:6px;border-bottom:1px solid #151e32;vertical-align:middle}
-  td input{padding:7px 8px;font-size:13px}
+  td{padding:3px 4px;border-bottom:1px solid #151e32;vertical-align:middle}
+  td input{padding:5px 7px;font-size:13px}
   .st{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
   .st-draft{background:#2e2610;color:#e0b85a}.st-exported{background:#132544;color:#8fb4ff}.st-sent{background:#132544;color:#8fb4ff}
   .st-approved{background:#12321f;color:#5fd38d}.st-transferred{background:#1c2029;color:#93a0b8}
-  .layout{display:grid;grid-template-columns:1fr 380px;gap:16px;align-items:start}
-  @media(max-width:980px){.layout{grid-template-columns:1fr}.side{position:static !important;max-height:none}}
-  .side{position:sticky;top:12px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 24px);overflow-y:auto}
-  .steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
-  .step{font-size:12px;padding:6px 10px;border-radius:20px;background:#121a2c;border:1px solid #233049;color:#7b87a0}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:10px;align-items:start}
+  @media(max-width:980px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static !important;max-height:none}}
+  .side{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 76px);overflow-y:auto}
+  .side .card{margin-bottom:0;flex-shrink:0}
+  .steps{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+  .step{font-size:11px;padding:3px 9px;border-radius:20px;background:#121a2c;border:1px solid #233049;color:#7b87a0}
   .step.done{color:#5fd38d;border-color:#1f4a31}.step.now{color:#fff;border-color:#5b8cff;background:#132544}
-  .upload{border:2px dashed #2c3a55;border-radius:10px;padding:18px;text-align:center;cursor:pointer;font-size:13px;color:#8e9ab0}
+  .upload{border:2px dashed #2c3a55;border-radius:8px;padding:9px;text-align:center;cursor:pointer;font-size:13px;color:#8e9ab0}
   .upload:hover{border-color:#8f6cf0}.upload.has{border-color:#34c77b;background:rgba(76,175,80,.07);color:#5fd38d}
-  .chat{height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px;margin-bottom:10px}
-  .msg{padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;max-width:92%;white-space:pre-wrap}
+  .chat{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+  .msg{padding:7px 10px;border-radius:10px;font-size:13px;line-height:1.5;max-width:92%;white-space:pre-wrap}
   .msg.a{background:#1d1533;border:1px solid #3d2d6b;color:#e3dcff;align-self:flex-start}
   .msg.u{background:#132544;color:#cfe0ff;align-self:flex-end}
   .msg.w{background:#2a1418;color:#ffb4b4;align-self:flex-start}
-  .chatin{display:flex;gap:8px}
-  .missing{font-size:13px;max-height:260px;overflow-y:auto}
-  .missing div{padding:5px 0;border-bottom:1px solid #151e32;cursor:pointer;color:#ffb4b4}
+  /* AI assistant: a small button; click it for the big box, Close puts it away. */
+  .aibtn{position:fixed;right:18px;bottom:16px;z-index:40;border:0;border-radius:22px;padding:10px 16px;font-family:inherit;font-size:13px;font-weight:700;color:#fff;background:linear-gradient(135deg,#7a4fd6,#5b36a8);box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:pointer}
+  .aibtn.new::after{content:'';position:absolute;top:-2px;right:2px;width:12px;height:12px;border-radius:50%;background:#f0c24f;border:2px solid #0b1120}
+  .aibox{position:fixed;right:18px;bottom:16px;z-index:41;width:460px;max-width:calc(100vw - 24px);height:600px;max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:#121a2c;border:1px solid #3d2d6b;border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.6);overflow:hidden}
+  .aihead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid #233049;color:#fff;font-size:14px}
+  .aifoot{padding:10px 12px;border-top:1px solid #233049}
+  .aifoot textarea{min-height:84px;max-height:200px;display:block}
+  .aifoot .note{margin:6px 0 8px}
+  .airow{display:flex;gap:8px;flex-wrap:wrap}
+  .airow .purple{margin-left:auto}
+  @media(max-width:700px){.aibtn{right:12px;bottom:12px}.aibox{right:12px;bottom:12px}}
+  .missing{font-size:12px;max-height:240px;overflow-y:auto}
+  .missing div{padding:3px 0;border-bottom:1px solid #151e32;cursor:pointer;color:#ffb4b4}
   .missing div:hover{color:#fff}
   .missing .sec{color:#7b87a0;font-size:11px}
   .ok{color:#5fd38d;font-weight:700}
-  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:10px;padding:14px}
-  .ssnbox input{font-size:18px;letter-spacing:2px;max-width:220px}
-  .msgbar{display:none;padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px}
+  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:8px;padding:9px 12px}
+  .ssnbox input{font-size:15px;letter-spacing:2px;max-width:220px}
+  .msgbar{display:none;padding:7px 11px;border-radius:8px;font-size:13px;margin-bottom:8px}
   .msgbar.err{display:block;background:#2a1418;color:#ffb4b4;border:1px solid #4a1f26}
   .msgbar.info{display:block;background:#132544;color:#8fb4ff;border:1px solid #23395e}
-  .actions{display:flex;flex-direction:column;gap:8px}
+  .actions{display:flex;flex-direction:column;gap:6px}
   .muted{color:#7b87a0;font-size:12px}
   .hidden{display:none !important}
   .row-actions{display:flex;gap:6px;flex-wrap:wrap}
   .saved{font-size:11px;color:#7b87a0;text-align:right}
-  #fullBtn{width:100%;margin-bottom:12px;padding:13px 14px;font-size:14px}
+  #fullBtn{width:100%;margin-bottom:8px;padding:9px 12px;font-size:13px}
   .full{position:fixed;inset:0;z-index:50;background:rgba(5,9,18,.8);display:flex;padding:18px}
   .fullbox{margin:auto;width:100%;max-width:1100px;height:100%;display:flex;flex-direction:column;background:#121a2c;border:1px solid #233049;border-radius:14px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.6)}
   .fullhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #233049}
@@ -118,9 +129,9 @@
 
   <!-- One plan -->
   <div id="editView" class="hidden">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
       <div><a href="#" onclick="showList();return false" style="color:#5b8cff;text-decoration:none;font-size:13px">&#8592; All plans</a>
-        <span style="font-size:20px;font-weight:700;color:#fff;margin-left:10px" id="planName"></span>
+        <span style="font-size:17px;font-weight:700;color:#fff;margin-left:10px" id="planName"></span>
         <span id="planStatus" class="st" style="margin-left:8px"></span></div>
       <div class="saved" id="savedNote"></div>
     </div>
@@ -135,7 +146,7 @@
             <input type="file" id="resumeFile" accept=".pdf,.txt" class="hidden" onchange="uploadResume(this)">
             <div id="uploadText">&#128196; Click to upload the resume</div>
           </div>
-          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn purple hidden" id="aiFillBtn" onclick="aiFill()">&#10024; Fill the IWP from the resume (Claude)</button>
             <a class="btn small hidden" id="resumeLink" target="_blank" style="text-decoration:none">View resume</a>
           </div>
@@ -149,16 +160,6 @@
           <h2>Still missing</h2>
           <div id="fillStat" class="fillstat"></div>
           <div id="missing" class="missing"></div>
-        </div>
-        <div class="card" id="assistCard">
-          <h2>&#10024; AI assistant</h2>
-          <p class="note">Asks for what is missing. Type the client's answers here and it fills them in. Never type the SSN here.</p>
-          <div class="chat" id="chat"></div>
-          <div class="chatin">
-            <input type="text" id="chatIn" placeholder="Type the answer, or your notes for a written box..." onkeydown="if(event.key==='Enter')sendChat()">
-            <button class="btn purple" onclick="sendChat()" id="chatBtn">Send</button>
-          </div>
-          <button class="btn small" style="margin-top:8px" onclick="sendChat(true)" id="askBtn">Ask me the next questions</button>
         </div>
         <div class="card">
           <h2>Finish</h2>
@@ -174,6 +175,20 @@
             <div class="muted" id="transferHint"></div>
             <button class="btn red small" onclick="delPlan()" style="margin-top:6px">Delete this IWP</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <button type="button" class="aibtn" id="aiOpen" onclick="openAssist()" aria-haspopup="dialog" aria-controls="aiBox" aria-expanded="false">&#10024; AI assistant</button>
+    <div class="aibox hidden" id="aiBox" role="dialog" aria-labelledby="aiTitle">
+      <div class="aihead"><b id="aiTitle">&#10024; AI assistant</b><button type="button" class="btn small" onclick="closeAssist()">&#10005; Close</button></div>
+      <div class="chat" id="chat"></div>
+      <div class="aifoot">
+        <textarea id="chatIn" aria-label="Your answer or notes" placeholder="Type the client's answer, or your notes for a written box..." onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat()}"></textarea>
+        <p class="note">Enter = Process, Shift+Enter = new line. Never type the SSN here.</p>
+        <div class="airow">
+          <button type="button" class="btn" onclick="sendChat(true)" id="askBtn">Ask me the next questions</button>
+          <button type="button" class="btn purple" onclick="sendChat()" id="chatBtn">Process</button>
         </div>
       </div>
     </div>
@@ -248,7 +263,7 @@ async function openPlan(id, data) {
   history.replaceState(null, '', '/iwp#' + id);
   $('listView').classList.add('hidden'); $('editView').classList.remove('hidden');
   say('');
-  REC = data; extraRows = 0;
+  REC = data; extraRows = 0; closeAssist(); $('aiOpen').classList.remove('new'); $('chatIn').value = '';
   renderForm(); renderFormNote();
   setValues(REC.values || {}, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   renderChat();
@@ -259,7 +274,7 @@ async function openPlan(id, data) {
 // ---------------- form ----------------
 function field(f) {
   const wrap = document.createElement('div');
-  wrap.className = 'f' + (f.type === 'textarea' || f.type === 'check' || f.type === 'radio' || f.type === 'yesno' ? ' wide' : '') + (f.sub ? ' sub wide' : '');
+  wrap.className = 'f' + (f.type === 'check' ? ' half' : f.type === 'textarea' || f.type === 'radio' || f.type === 'yesno' ? ' wide' : '') + (f.sub ? ' sub wide' : '');
   wrap.dataset.wrap = f.id;
   if (f.type === 'ssn') {
     wrap.className = 'f wide';
@@ -322,7 +337,7 @@ function renderForm() {
   }
 }
 function historyTable() {
-  const box = document.createElement('div'); box.style.marginTop = '14px';
+  const box = document.createElement('div'); box.style.marginTop = '10px';
   const W = { employer: '22%', title: '24%', start: '15%', end: '15%', wage: '9%', hours: '9%' };
   let h = '<label class="l">2. List all work and earnings during the last 18 months (most recent employer first)</label><div style="overflow-x:auto"><table class="jobs"><colgroup><col style="width:4%">' +
     SCHEMA.historyCols.map(c => '<col style="width:' + W[c.col] + '">').join('') + '</colgroup><tr><th>#</th>' +
@@ -493,8 +508,20 @@ async function aiFill() {
   REC = r.data;
   setValues(REC.values, [...(REC.aiFilled || []), ...(REC.prefilled || [])]);
   refresh(REC);
-  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume - ' + ((r.data.fill || {}).pct || 0) + '% of the form is now filled for you (outlined in purple). Check them with the client; the assistant will now ask for what is left.', 'info');
+  say('Claude filled ' + (r.data.filled || []).length + ' field(s) from the resume - ' + ((r.data.fill || {}).pct || 0) + '% of the form is now filled for you (outlined in purple). Check them with the client; then open the AI assistant (bottom right) - it asks for what is left.', 'info');
   sendChat(true);
+}
+// The assistant is a small button; the box opens on click. A yellow dot on the
+// button means it answered or asked something while the box was closed.
+const assistOpen = () => !$('aiBox').classList.contains('hidden');
+function openAssist() {
+  $('aiBox').classList.remove('hidden'); $('aiOpen').classList.add('hidden'); $('aiOpen').classList.remove('new');
+  $('aiOpen').setAttribute('aria-expanded', 'true');
+  $('chat').scrollTop = 1e9; $('chatIn').focus();
+}
+function closeAssist() {
+  $('aiBox').classList.add('hidden'); $('aiOpen').classList.remove('hidden');
+  $('aiOpen').setAttribute('aria-expanded', 'false'); $('aiOpen').focus({ preventScroll: true });
 }
 function renderChat() {
   const box = $('chat'); box.innerHTML = '';
@@ -545,7 +572,7 @@ async function sendChat(askOnly, choice, extra) {
   await saveNow();
   const r = await api('/api/iwp/' + REC.id + '/assist', json({ message: text, choice: choice || null, ...(extra || {}), values: collect(), ssnGiven: ssnOK() }));
   thinking.remove(); busy = false; $('chatBtn').disabled = false;
-  if (!r.ok) { addMsg('w', r.error); return; }
+  if (!r.ok) { addMsg('w', r.error); if (!assistOpen()) $('aiOpen').classList.add('new'); return; }
   REC = r.data;
   const upd = Object.keys(r.data.updates || {});
   if (upd.length) setValues(r.data.updates, upd, 'upd');
@@ -555,7 +582,7 @@ async function sendChat(askOnly, choice, extra) {
   addMsg(r.data.blocked ? 'w' : 'a', r.data.reply || '');
   if (!r.data.blocked) showAsk(r.data.ask);
   if (r.data.draft) showDraftButtons();
-  inp.focus();
+  if (assistOpen()) inp.focus(); else $('aiOpen').classList.add('new');
 }
 
 // ---------------- writing help (Sections 3 and 4) ----------------
@@ -629,7 +656,7 @@ function closeFull() {
   $('full').classList.add('hidden'); document.body.style.overflow = ''; $('fullFrame').src = 'about:blank';
   if (fullUrl) { URL.revokeObjectURL(fullUrl); fullUrl = ''; }
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('full').classList.contains('hidden')) closeFull(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('full').classList.contains('hidden')) closeFull(); else if (REC && assistOpen()) closeAssist(); });
 async function exportPdf(hand) {
   if (!REC) return;
   if (!hand && !ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first - or download with the SSN box blank and write it by hand.', 'err'); goTo('ssn'); return; }
