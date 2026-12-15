@@ -1620,7 +1620,7 @@ are you a veteran | No"></textarea></div>
       <div id="historyList" style="font-size:13px;color:#8e9ab0">Loading...</div>
     </details>
     <details class="form-section grp">
-      <summary class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadBgChecks()">refresh</span></summary>
+      <summary class="section-title">Sex Offender Record <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadBgChecks()">refresh</span></summary>
       <div id="bgcList" style="font-size:13px;color:#8e9ab0">Loading...</div>
     </details>
     <details class="form-section grp">
@@ -1656,6 +1656,7 @@ are you a veteran | No"></textarea></div>
     }
 
     function onNameChange() {
+      showClientBgc();
       const name = document.getElementById('clientName').value.trim();
       const key = name.replace(/[^a-zA-Z0-9]/g,'_').toLowerCase();
       const info = clientResumeMap[key];
@@ -2248,7 +2249,7 @@ are you a veteran | No"></textarea></div>
     }
 
     // --- Sex offender check (Offenders.io) ---------------------------------
-    let BGC_ME = null, BGC_ADMIN = false, BGC_CHECKS = [];
+    let BGC_ME = null, BGC_ADMIN = false, BGC_CHECKS = [], BGC_READY = false;
     const BGC_LABEL = {
       clear: ['Clear - no registry match', '#34c77b'],
       cleared: ['Cleared by admin', '#34c77b'],
@@ -2321,7 +2322,30 @@ are you a veteran | No"></textarea></div>
     function showBgcResult(c) {
       const out = document.getElementById('bgcResult');
       out.innerHTML = '';
-      if (c) out.appendChild(renderBgc(c));
+      // Never under another client's name (the form may have moved on meanwhile).
+      if (c && c.clientKey === openBgcKey()) out.appendChild(renderBgc(c));
+    }
+    function openBgcKey() { return bgcKey(document.getElementById('clientName').value); }
+    // One client's record is only ever shown while THAT client is open.
+    function showClientBgc() {
+      const key = openBgcKey(), side = document.getElementById('bgcResult');
+      if (side.dataset.key !== key) { side.innerHTML = ''; side.dataset.key = key; }
+      if (!BGC_READY) return;
+      const box = document.getElementById('bgcList');
+      box.innerHTML = '';
+      const mine = key ? BGC_CHECKS.filter(function (c) { return c.clientKey === key; }) : [];
+      for (const c of mine) box.appendChild(renderBgc(c));
+      if (!mine.length) box.appendChild(bgcEl('div', 'color:#8e9ab0', key ? 'Not checked yet.' : 'Open a client to see their check.'));
+      // Names of clients waiting for an admin: only with no client open.
+      const waiting = BGC_ADMIN ? BGC_CHECKS.filter(function (c) { return c.status === 'review' && c.clientKey !== key; }) : [];
+      if (!waiting.length) return;
+      const line = bgcEl('div', 'color:#ffb74d;margin-top:6px', key ? waiting.length + ' other client(s) need an admin review. Press New client to see who.' : 'Needs admin review: ');
+      if (!key) for (const c of waiting) {
+        const b = bgcEl('button', 'background:#2a1f0a;color:#ffb74d;border:1px solid #4a3a1a;border-radius:6px;padding:2px 9px;margin:0 4px 4px 0;cursor:pointer;font-size:12px', c.name);
+        b.type = 'button'; b.addEventListener('click', function () { useProfile(c.name); });
+        line.appendChild(b);
+      }
+      box.appendChild(line);
     }
     async function runBgCheck() {
       const name = document.getElementById('clientName').value.trim();
@@ -2360,12 +2384,9 @@ are you a veteran | No"></textarea></div>
         hint.textContent = 'Not set up on the server. Clients are NOT being checked.'; hint.style.color = '#ffb74d';
         return;
       }
-      if (d.testMode) box.appendChild(bgcEl('div', 'color:#f5a524;font-size:12px;margin-bottom:6px', 'Using an Offenders.io TEST key: results are fake.'));
-      if (!BGC_CHECKS.length) box.appendChild(bgcEl('span', 'color:#6a7690', 'No checks yet.'));
-      const order = { review: 0, error: 1, incomplete: 2, rejected: 3, cleared: 4, clear: 5 };
-      const sorted = BGC_CHECKS.slice().sort(function (a, b) { return (order[a.status] ?? 9) - (order[b.status] ?? 9); });
-      for (const c of sorted) box.appendChild(renderBgc(c));
-      const curKey = bgcKey(document.getElementById('clientName').value);
+      BGC_READY = true;
+      showClientBgc();
+      const curKey = openBgcKey();
       const cur = BGC_CHECKS.find(function (c) { return c.clientKey === curKey && c.user === BGC_ME; });
       if (showCurrent || (cur && document.getElementById('bgcResult').children.length)) showBgcResult(cur || null);
     }
