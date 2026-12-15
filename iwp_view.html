@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Full IWP</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;height:100vh;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid #233049;font-size:12px}
+  .bar b{font-size:13px;color:#fff}.bar #note{color:#e0b85a;margin-right:auto}.bar #note.ok{color:#5fd38d}
+  button{background:#172a4d;color:#5b8cff;border:0;border-radius:7px;padding:5px 11px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
+  button.new{background:#f0c24f;color:#1a1400}
+  iframe{flex:1;width:100%;border:0;background:#525659}
+</style>
+<link rel="stylesheet" href="/theme.css"></head>
+<body>
+<div class="bar"><b id="name">Full IWP</b><span id="note">Loading...</span><button id="upd" onclick="load()">&#8635; Update</button></div>
+<iframe id="pdf" title="Filled Form SSA-1370"></iframe>
+<script>
+// Read-only copy of the filled form for one plan. The SSN never leaves the
+// form's own tab, so its box is always blank here.
+const $ = id => document.getElementById(id), id = location.hash.slice(1);
+let url = '';
+async function load() {
+  const post = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, at = '/api/iwp/' + encodeURIComponent(id);
+  let rec, d;
+  try {
+    const [a, b] = await Promise.all([fetch(at), fetch(at + '/preview', post)]);
+    rec = await a.json(); d = await b.json();
+    if (!a.ok || !b.ok) throw new Error(d.error || rec.error);
+  } catch (e) { $('note').className = ''; $('note').textContent = 'Could not open this IWP. ' + (e.message || ''); return; }
+  const name = (rec.values || {}).th_name || 'New IWP', left = d.missing.length + d.problems.length;
+  document.title = 'Full IWP - ' + name; $('name').textContent = name;
+  $('note').className = left ? '' : 'ok';
+  $('note').textContent = (left ? left + ' left to fill' : '\u2713 All filled in') + ' (SSN not shown here)';
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.pdf), c => c.charCodeAt(0))], { type: 'application/pdf' }));
+  $('pdf').src = url + '#navpanes=0&view=FitH';
+  $('upd').className = ''; $('upd').textContent = '\u21bb Update';
+}
+// The form was saved in the other tab: light up Update rather than reload, so
+// the page being read does not jump back to the top.
+if (window.BroadcastChannel) new BroadcastChannel('iwp-view').onmessage = e => { if (e.data === id && url) { $('upd').className = 'new'; $('upd').textContent = '\u21bb Form changed - update'; } };
+load();
+</script>
+</body>
+</html>

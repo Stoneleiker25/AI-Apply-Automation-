@@ -52,6 +52,9 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
 
   app.get("/iwp", (req, res) => res.sendFile(path.join(process.cwd(), "iwp.html"), { dotfiles: "allow" }));
 
+  // The filled form alone, in its own tab (beside the form). See iwp_view.html.
+  app.get("/iwp/view", (req, res) => res.sendFile(path.join(process.cwd(), "iwp_view.html"), { dotfiles: "allow" }));
+
   app.get("/api/iwp/schema", (req, res) => {
     res.json({ ...iwp.schema(), aiAvailable: iwp.aiAvailable(), enDefaults: iwp.enDefaults(), formUrl: iwp.FORM_URL, formCheck: iwp.formCheckStatus(), canApprove: canReport(req.user), user: req.user.user });
   });
@@ -329,7 +332,10 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     res.json({ pdf: pdf.toString("base64"), missing: iwp.missing(rec.values, { ssnGiven: true }), problems: printProblems(overflow, unprintable) });
   });
 
-  // --- Export: the official SSA-1370, filled. Only when EVERYTHING is filled.
+  // --- Export: the official SSA-1370, filled. Final only when EVERYTHING is
+  // filled. With { draft: true } it gives what is filled so far, at any time:
+  // the file is named DRAFT and the plan's status does not move, so an
+  // unfinished IWP still cannot be approved or sent to Apply.
   // The SSN is typed by the person (written into the PDF and nowhere else),
   // or - with { handSsn: true } - left blank on the PDF for them to write by
   // hand. Works at any step, including after it was sent to Apply.
@@ -340,22 +346,25 @@ export function mountIwp(app, { upload, dataOwner, canReport, sess, clientKey, d
     const handSsn = body.handSsn === true;
     const ssn = handSsn ? "" : iwp.normalizeSSN(body.ssn);
     const miss = iwp.missing(rec.values, { ssnGiven: handSsn || !!ssn });
+    const draft = body.draft === true;
     if (!handSsn && !ssn) return res.status(400).json({ error: "Enter a valid 9-digit Social Security Number in the SSN box (typed by the person), or download without it and write it by hand.", missing: miss });
-    if (miss.length) return res.status(400).json({ error: miss.length + " item(s) still missing. Complete everything before exporting.", missing: miss });
+    if (miss.length && !draft) return res.status(400).json({ error: miss.length + " item(s) still missing. Complete everything before exporting.", missing: miss });
     let pdf;
     const overflow = [], unprintable = [];
     try { pdf = await iwp.fillPdf(rec.values, ssn, overflow, { unprintable }); }
     catch (e) { console.error("[iwp export] " + e.message); return res.status(500).json({ error: "Could not build the PDF: " + e.message }); }
     // Never hand out a form with text cut off or letters missing in a box.
     const bad = printProblems(overflow, unprintable);
-    if (bad.length) return res.status(400).json({ error: bad.length + " box(es) would not print right: " + bad.map(m => m.label + " (" + m.problem + ")").join("; ") + ". Fix them, then export again.", missing: bad });
-    if (!DONE.includes(rec.status)) rec.status = "exported";
-    rec.exportedAt = Date.now();
-    iwp.log(rec, who(req), handSsn ? "exported SSA-1370 PDF (SSN box left blank, to be written by hand)" : "exported SSA-1370 PDF");
+    if (bad.length && !draft) return res.status(400).json({ error: bad.length + " box(es) would not print right: " + bad.map(m => m.label + " (" + m.problem + ")").join("; ") + ". Fix them, then export again.", missing: bad });
+    if (!draft) {
+      if (!DONE.includes(rec.status)) rec.status = "exported";
+      rec.exportedAt = Date.now();
+    }
+    iwp.log(rec, who(req), draft ? "exported a DRAFT PDF (" + miss.length + " item(s) missing)" : handSsn ? "exported SSA-1370 PDF (SSN box left blank, to be written by hand)" : "exported SSA-1370 PDF");
     iwp.save(rec);
     const safe = String(rec.values.th_name || "client").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", 'attachment; filename="IWP_SSA-1370_' + safe + '.pdf"');
+    res.setHeader("Content-Disposition", 'attachment; filename="' + (draft ? "DRAFT_" : "") + 'IWP_SSA-1370_' + safe + '.pdf"');
     res.setHeader("Cache-Control", "no-store");
     res.end(pdf);
   });

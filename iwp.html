@@ -91,8 +91,7 @@
   .missing div:hover{color:#fff}
   .missing .sec{color:#7b87a0;font-size:11px}
   .ok{color:#5fd38d;font-weight:700}
-  .ssnbox{background:#160f22;border:1px solid #3d2d6b;border-radius:8px;padding:6px 10px}
-  .ssnbox input{letter-spacing:1px;max-width:130px}
+  .f.ssnf{flex:0 1 auto;max-width:none}.ssnf input[type=password],.ssnf input[type=text]{width:120px;letter-spacing:1px}
   .msgbar{display:none;padding:7px 11px;border-radius:8px;font-size:13px;margin-bottom:8px}
   .msgbar.err{display:block;background:#2a1418;color:#ffb4b4;border:1px solid #4a1f26}
   .msgbar.info{display:block;background:#132544;color:#8fb4ff;border:1px solid #23395e}
@@ -105,15 +104,6 @@
   .row-actions{display:flex;gap:6px;flex-wrap:wrap}
   .saved{font-size:11px;color:#7b87a0;text-align:right}
   #fullBtn{margin-bottom:8px;padding:6px 12px;font-size:12px}
-  .full{position:fixed;inset:0;z-index:50;background:rgba(5,9,18,.8);display:flex;padding:18px}
-  .fullbox{margin:auto;width:100%;max-width:1100px;height:100%;display:flex;flex-direction:column;background:#121a2c;border:1px solid #233049;border-radius:14px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.6)}
-  .fullhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #233049}
-  .fullhead b{font-size:16px;color:#fff;margin-right:auto}
-  .fullnote{padding:10px 16px;font-size:13px;line-height:1.5;border-bottom:1px solid #233049}
-  .fullnote.good{background:#12321f;color:#8ee6b0}.fullnote.todo{background:#2e2610;color:#e0b85a}
-  .fullnote a{color:inherit;font-weight:700;cursor:pointer;text-decoration:underline}
-  .fullbox iframe{flex:1;width:100%;border:0;background:#525659}
-  @media(max-width:700px){.full{padding:0}.fullbox{border-radius:0;border:0}}
 </style>
 <link rel="stylesheet" href="/theme.css"></head>
 <body>
@@ -161,7 +151,7 @@
 
       <div class="side">
         <div class="card">
-          <button class="btn primary" id="fullBtn" onclick="openFull()">&#128065; See full IWP</button>
+          <button class="btn primary" id="fullBtn" onclick="openFull()" title="Opens in a new tab">See full IWP &#8599;</button>
           <h2>Still missing</h2>
           <div id="fillStat" class="fillstat"></div>
           <div id="missing" class="missing"></div>
@@ -170,8 +160,7 @@
           <h2>Finish</h2>
           <div class="actions">
             <button class="btn" onclick="saveNow(true)">Save draft</button>
-            <button class="btn primary" id="exportBtn" onclick="exportPdf(false)">&#11015; Export PDF</button>
-            <button class="btn" id="handBtn" title="The person writes the SSN on the printed form" onclick="exportPdf(true)">&#11015; Export, SSN blank</button>
+            <button class="btn primary" id="exportBtn" onclick="exportPdf()">&#11015; Export PDF</button>
             <div class="muted" id="exportHint"></div>
             <div class="muted" id="formNote"></div>
           </div>
@@ -203,23 +192,10 @@
   </div>
 </div>
 
-<!-- The whole filled form on screen, read-only -->
-<div id="full" class="full hidden" role="dialog" aria-modal="true" aria-labelledby="fullTitle" onclick="if(event.target===this)closeFull()">
-  <div class="fullbox">
-    <div class="fullhead">
-      <b id="fullTitle">Full IWP</b>
-      <button class="btn green" id="fullExport" onclick="closeFull();exportPdf(false)">&#11015; Export PDF</button>
-      <button class="btn" id="fullHand" onclick="closeFull();exportPdf(true)">&#11015; Download, SSN box blank</button>
-      <button class="btn" id="fullClose" onclick="closeFull()">&#10005; Close</button>
-    </div>
-    <div id="fullNote" class="fullnote"></div>
-    <iframe id="fullFrame" title="Filled Form SSA-1370"></iframe>
-  </div>
-</div>
 <script>
 const $ = id => document.getElementById(id);
 const SSN_RE = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/;
-let SCHEMA = null, REC = null, saveTimer = null, busy = false;
+let SCHEMA = null, REC = null, saveTimer = null, busy = false, lastSaved = '';
 
 async function api(path, opts) {
   let r;
@@ -314,11 +290,10 @@ function field(f) {
   wrap.dataset.wrap = f.id; wrap.title = f.label;
   const name = esc(shortLabel(f));
   if (f.type === 'ssn') {
-    wrap.className = 'f wide';
-    wrap.innerHTML = '<div class="ssnbox">' +
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="l" for="ssnInput">SSN *</label><input type="password" id="ssnInput" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="___-__-____">' +
-      '<label class="chk" style="font-size:12px"><input type="checkbox" onchange="$(\'ssnInput\').type=this.checked?\'text\':\'password\'"> show</label>' +
-      '<span class="muted" style="color:#b9a6f0">Client types it. Never saved or sent to AI.</span></div></div>';
+    wrap.className = 'f ssnf';
+    wrap.innerHTML = '<label class="l" for="ssnInput">SSN * <span class="muted" style="color:#b9a6f0;font-size:10.5px;font-weight:400">client types it - never saved or sent to AI</span></label>' +
+      '<div style="display:flex;gap:8px;align-items:center"><input type="password" id="ssnInput" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="___-__-____">' +
+      '<label class="chk"><input type="checkbox" onchange="$(\'ssnInput\').type=this.checked?\'text\':\'password\'"> show</label></div>';
     wrap.title = 'Only goes into the PDF you export. If you leave this page, type it again before exporting.';
     const inp = wrap.querySelector('input');
     inp.addEventListener('input', () => { const d = inp.value.replace(/\D/g, '').slice(0, 9); inp.value = d.length > 5 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : d.length > 3 ? d.slice(0, 3) + '-' + d.slice(3) : d; refreshLocal(); });
@@ -499,6 +474,7 @@ async function saveNow(announce) {
   const r = await api('/api/iwp/' + REC.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: collect(), ssnGiven: ssnOK() }) });
   if (!r.ok) { $('savedNote').textContent = 'Not saved: ' + r.error; return; }
   const before = REC.status; REC = r.data; refresh(REC);
+  const now = JSON.stringify(REC.values); if (viewBus && now !== lastSaved) viewBus.postMessage(REC.id); lastSaved = now;
   $('savedNote').textContent = 'Saved ' + new Date().toLocaleTimeString();
   if (before !== REC.status && REC.status === 'draft') say('The plan changed after it was exported, so it is back to Draft. Export it again and send the new PDF to the admin.', 'info');
   else if (announce) say('Draft saved.', 'info');
@@ -528,21 +504,16 @@ function renderMissing(list) {
     for (const m of list) {
       const d = document.createElement('div');
       d.title = m.ref || '';
-      d.innerHTML = esc(shortMissing(m)) + (m.problem && m.problem !== 'missing' && m.id !== 'ssn' ? '<br><span class="why">' + esc(m.problem) + '</span>' : '');
+      d.innerHTML = esc(shortMissing(m)) + (m.problem && m.problem !== 'missing' && m.id !== 'ssn' ? '<br><span class="why">' + esc(m.problem.replace(/^needs the exact day.*/, 'needs the exact day')) + '</span>' : '');
       d.onclick = () => goTo(m.id);
       box.appendChild(d);
       const w = document.querySelector('[data-wrap="' + m.id + '"]'); if (w) w.classList.add('miss');
     }
   }
   const done = !list.length, doneButSsn = !list.filter(m => m.id !== 'ssn').length;
-  $('exportBtn').disabled = !done;
-  $('handBtn').disabled = !doneButSsn;
   $('fullBtn').className = 'btn ' + (done ? 'green' : 'primary');
-  $('fullBtn').textContent = done ? '\u2713 See full IWP' : doneButSsn ? '\ud83d\udc41 See full IWP' : '\ud83d\udc41 See full IWP';
-  const again = REC && ['exported', 'sent', 'approved', 'transferred'].includes(REC.status);
-  $('exportHint').textContent = !doneButSsn ? 'Opens when nothing is missing.'
-    : done ? 'Export, sign, then email it to the admin.'
-    : (again ? 'To export again, type' : 'Type') + ' the SSN, or export it blank.';
+  $('fullBtn').textContent = (done ? '\u2713 ' : '') + 'See full IWP \u2197';
+  $('exportHint').textContent = done ? '' : doneButSsn ? 'SSN not typed: that box exports blank.' : 'Not finished: exports as a DRAFT.';
 }
 function goTo(id) {
   if (id === 'ssn') { $('ssnInput').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('ssnInput').focus(); return; }
@@ -717,56 +688,44 @@ function renderFormNote() {
       : c.state === 'different' ? '<span style="color:#ffb4b4">&#9888; SSA changed this form (' + esc(when) + '). Tell the admin before sending.</span>'
       : c.state === 'unreachable' ? '<span class="muted">(could not check ssa.gov)</span>' : '');
 }
-// The whole IWP on screen, exactly as the export fills it (read-only). The SSN
-// stays in its box: only the last 4 digits are shown.
-let fullUrl = '';
+// The whole IWP, exactly as the export fills it (read-only), in its own tab so
+// it can sit beside this one. That tab is told each time this plan is saved.
+const viewBus = window.BroadcastChannel ? new BroadcastChannel('iwp-view') : null;
 async function openFull() {
   if (!REC) return;
-  const btn = $('fullBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Opening the full IWP...';
+  const id = REC.id, w = window.open('', 'iwp-view-' + id);   // opened in the click, or the browser blocks it
   await saveNow();
-  const r = await api('/api/iwp/' + REC.id + '/preview', json({ ssnLast4: ssnOK() ? $('ssnInput').value.replace(/\D/g, '').slice(-4) : '' }));
-  btn.disabled = false; btn.textContent = label; refreshLocal();
-  if (!r.ok) { say(r.error, 'err'); return; }
-  const bytes = Uint8Array.from(atob(r.data.pdf), c => c.charCodeAt(0));
-  if (fullUrl) URL.revokeObjectURL(fullUrl);
-  fullUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-  const todo = [...r.data.missing, ...r.data.problems], ssn = ssnOK(), note = $('fullNote');
-  $('fullTitle').textContent = 'Full IWP - ' + (REC.values.th_name || 'New IWP');
-  $('fullExport').disabled = !!todo.length || !ssn; $('fullHand').disabled = !!todo.length;
-  note.className = 'fullnote ' + (todo.length || !ssn ? 'todo' : 'good');
-  note.innerHTML = (todo.length
-    ? '&#9888; Not ready yet: ' + todo.length + ' item(s) to fix. ' + todo.slice(0, 6).map((m, i) => '<a data-i="' + i + '">' + esc(m.label) + '</a>' + (m.problem && m.problem !== 'missing' ? ' (' + esc(m.problem) + ')' : '')).join(' &middot; ') + (todo.length > 6 ? ' &middot; and ' + (todo.length - 6) + ' more' : '')
-    : (ssn ? '&#10003; All good to go - ' : '&#10003; Almost done - only the SSN is left. ') + (ssn ? 'every item is filled in and fits the form. ' : 'Every other item is filled in and fits the form. ') + (ssn ? 'The SSN shows its last 4 digits here; the exported PDF has the full number.' : 'Have the person type it before you export, or download with the SSN box blank.'))
-    + (navigator.pdfViewerEnabled === false ? ' <a href="' + fullUrl + '" target="_blank">Open the PDF</a>' : '');
-  note.querySelectorAll('a[data-i]').forEach(a => { a.onclick = () => { closeFull(); goTo(todo[a.dataset.i].id); }; });
-  $('fullFrame').src = fullUrl + '#toolbar=0&navpanes=0&view=FitH';
-  $('full').classList.remove('hidden'); document.body.style.overflow = 'hidden'; $('fullClose').focus();
+  if (w) { w.location.href = '/iwp/view?t=' + Date.now() + '#' + id; w.focus(); }
+  else say('The browser blocked the new tab - allow pop-ups for this site.', 'err');
 }
-function closeFull() {
-  $('full').classList.add('hidden'); document.body.style.overflow = ''; $('fullFrame').src = 'about:blank';
-  if (fullUrl) { URL.revokeObjectURL(fullUrl); fullUrl = ''; }
-}
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('full').classList.contains('hidden')) closeFull(); else if (REC && assistOpen()) closeAssist(); });
-async function exportPdf(hand) {
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && REC && assistOpen()) closeAssist(); });
+// Always available. Everything filled: the final PDF (SSN box blank if it was not
+// typed). Anything missing: a DRAFT PDF of what is filled so far - the plan
+// itself stays a draft.
+async function exportPdf() {
   if (!REC) return;
-  if (!hand && !ssnOK()) { say('Have the person type their 9-digit SSN in the SSN box first - or download with the SSN box blank and write it by hand.', 'err'); goTo('ssn'); return; }
   await saveNow();
-  const btn = $(hand ? 'handBtn' : 'exportBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Building the PDF...';
-  let res;
-  try { res = await fetch('/api/iwp/' + REC.id + '/export', json(hand ? { values: collect(), handSsn: true } : { values: collect(), ssn: $('ssnInput').value })); }
-  catch { btn.textContent = label; btn.disabled = false; say('Cannot reach the server.', 'err'); return; }
-  btn.textContent = label;
-  if (!res.ok) {
-    let d = {}; try { d = await res.json(); } catch {}
-    if (d.missing) { REC.missing = d.missing.filter(m => m.id !== 'ssn'); renderMissing(localMissing()); }
-    say(d.error || 'Export failed.', 'err'); btn.disabled = false; return;
-  }
+  const btn = $('exportBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Building...';
+  const ssn = ssnOK() ? $('ssnInput').value : '';
+  const send = draft => fetch('/api/iwp/' + REC.id + '/export', json({ values: collect(), ...(ssn ? { ssn } : { handSsn: true }), draft }));
+  let res, draft = (REC.missing || []).some(m => m.id !== 'ssn'), problem = '';
+  try {
+    res = await send(draft);
+    if (!res.ok && !draft) {
+      let d = {}; try { d = await res.json(); } catch {}
+      if (d.missing) { problem = d.error; draft = true; res = await send(true); }   // something would not print right: still give a draft
+      else { btn.textContent = label; btn.disabled = false; say(d.error || 'Export failed.', 'err'); return; }
+    }
+  } catch { btn.textContent = label; btn.disabled = false; say('Cannot reach the server.', 'err'); return; }
+  btn.textContent = label; btn.disabled = false;
+  if (!res.ok) { let d = {}; try { d = await res.json(); } catch {} say(d.error || 'Export failed.', 'err'); return; }
   const blob = await res.blob();
   const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'IWP_SSA-1370.pdf';
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   const r = await api('/api/iwp/' + REC.id); if (r.ok) { REC = r.data; refresh(REC); }
-  say('PDF exported (' + name + ').' + (hand ? ' The person writes their SSN on it.' : '') + ' Sign it, email it to the admin, then press Admin / CEO > "Mark as emailed".', 'info');
+  if (draft) say('DRAFT exported. ' + (problem || localMissing().length + ' item(s) still to fill before it can be approved.'), 'info');
+  else say('PDF exported.' + (ssn ? '' : ' The person writes their SSN on it.') + ' Sign it, email it to the admin, then press Admin / CEO > "Mark as emailed".', 'info');
 }
 async function markSent() {
   const r = await api('/api/iwp/' + REC.id + '/sent', json({}));
