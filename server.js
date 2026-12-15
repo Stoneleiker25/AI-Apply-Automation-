@@ -1319,301 +1319,224 @@ app.get("/apply", (req, res) => {
   <style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Inter',sans-serif;background:#0b1120;color:#e6eaf2;min-height:100vh}.container{max-width:760px;margin:0 auto;padding:40px 24px}h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:6px}.subtitle{color:#7b87a0;font-size:14px;margin-bottom:36px}.form-section{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:28px;margin-bottom:20px}.section-title{font-size:14px;font-weight:700;color:#5b8cff;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;margin-top:10px;padding-bottom:8px;border-bottom:1px solid #233049}.form-row{display:flex;gap:12px;margin-bottom:14px}.form-group{flex:1;display:flex;flex-direction:column}label{font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}input,select{background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:11px 13px;color:#fff;font-family:'Inter',sans-serif;font-size:14px;outline:none}input:focus,select:focus{border-color:#5b8cff}input::placeholder{color:#4f5b73}.btn-row{display:flex;gap:10px;margin-top:4px}.btn{flex:1;padding:14px;border:none;border-radius:10px;font-family:'Inter',sans-serif;font-size:16px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:1px}.btn-start{background:linear-gradient(135deg,#5b8cff,#3f6fe0);color:#fff}.btn-start:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(79,143,255,.3)}.btn-start:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn-stop{background:linear-gradient(135deg,#f05d5d,#cc2222);color:#fff;display:none}.btn-stop:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,68,68,.3)}.checkbox-row{display:flex;gap:16px;margin-bottom:14px}.checkbox-label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;color:#c9d1df}.checkbox-label input[type=checkbox]{width:18px;height:18px;accent-color:#5b8cff}.upload-area{border:2px dashed #2c3a55;border-radius:10px;padding:18px;text-align:center;cursor:pointer;margin-bottom:14px;transition:all .2s}.upload-area:hover{border-color:#5b8cff}.upload-area.has-file{border-color:#34c77b;background:rgba(76,175,80,.08)}.upload-area input[type=file]{display:none}.upload-icon{font-size:28px;margin-bottom:6px}.upload-text{font-size:13px;color:#8e9ab0}.upload-filename{font-size:13px;color:#34c77b;font-weight:600;margin-top:4px}.login-note{background:#18223a;border:1px solid #2c3a5c;border-radius:8px;padding:14px;margin-bottom:14px;font-size:13px;color:#8888cc;line-height:1.5}.log-section{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:20px;margin-top:20px}.log-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.log-title{font-size:14px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px}.status-badge{font-size:12px;padding:4px 10px;border-radius:20px;font-weight:600}.status-idle{background:#233049;color:#7b87a0}.status-running{background:#1a3a1a;color:#34c77b;animation:pulse 1.5s infinite}.status-done{background:#172a4d;color:#5b8cff}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}#logBox{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#a9b3c6;max-height:400px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}#logBox .success{color:#34c77b}#logBox .error{color:#f05d5d}#logBox .info{color:#5b8cff}#logBox .warn{color:#f5a524}.results-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.result-card{background:#0b1120;border:1px solid #233049;border-radius:8px;padding:14px;text-align:center}.result-number{font-size:28px;font-weight:700}.result-label{font-size:10px;color:#7b87a0;text-transform:uppercase;letter-spacing:1px;margin-top:4px}.result-number.green{color:#34c77b}.result-number.yellow{color:#f5a524}.result-number.red{color:#f05d5d}.client-running{background:#1a2a1a;border:1px solid #2a4a2a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#34c77b;display:none}.hint{font-size:11px;color:#6a7690;margin-top:4px}
     .btn-view{background:linear-gradient(135deg,#8a5cf5,#5c3ccc);color:#fff;display:none}.btn-view:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(138,92,245,.3)}.btn-takectl{background:linear-gradient(135deg,#f5a524,#d4870f);color:#fff;display:none}.btn-takectl:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(255,152,0,.3)}.btn-resume{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;display:none}.btn-resume:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(31,168,112,.3)}.viewer-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:#233049;color:#8e9ab0;margin-left:6px}.viewer-badge.on{background:#1a3a1a;color:#34c77b}.viewer-badge.warn{background:#3a2a1a;color:#f5a524}.login-banner{background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;color:#ffb74d;line-height:1.5;display:none}.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:14px}.progress-track{height:6px;background:#233049;border-radius:3px;overflow:hidden;margin-top:8px}.progress-fill{height:100%;background:linear-gradient(90deg,#5b8cff,#3f6fe0);width:0%;transition:width .4s}.btn-glow{animation:pulse 1.5s infinite}.cur-job{font-size:13px;color:#a9b3c6;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat-small{font-size:18px !important;line-height:28px}.mini-btn{background:#172a4d;color:#5b8cff;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:11px;font-family:'Inter',sans-serif;font-weight:600}.mini-btn:hover{background:#1e3561}#timelineBox{font-family:'JetBrains Mono',monospace;font-size:11px;color:#8e9ab0;max-height:170px;overflow-y:auto;line-height:1.7}#healthGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;font-size:12px;color:#a9b3c6}.health-card{background:#0b1120;border:1px solid #233049;border-radius:8px;padding:12px;line-height:1.7}.health-card b{color:#5b8cff;display:block;margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
+    /* Compact layout: form on the left, run controls on the right. Comes after
+       the base rules above, so it only overrides sizes and spacing. */
+    .container{max-width:1240px;padding:16px 16px 40px}h1{font-size:20px;margin-bottom:2px}.subtitle{font-size:12px;margin-bottom:10px}
+    .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}.tabs a{padding:5px 12px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}.tabs a.on{background:#172a4d;border-color:#172a4d;color:#5b8cff;font-weight:700}
+    .apply-layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:8px;align-items:start}.apply-side{position:sticky;top:10px}
+    @media(max-width:980px){.apply-layout{grid-template-columns:minmax(0,1fr) 220px}}@media(max-width:680px){.apply-layout{grid-template-columns:minmax(0,1fr)}.apply-side{position:static}}
+    .form-section,.log-section{border-radius:10px;padding:10px 12px;margin:0 0 8px}
+    .section-title,.log-title{font-size:13px;color:#fff;text-transform:none;letter-spacing:0;margin:0 0 6px;padding:0;border:0;font-weight:700}.log-header{margin-bottom:6px;gap:8px;flex-wrap:wrap}
+    .form-row{flex-wrap:wrap;gap:7px 10px;margin-bottom:7px;align-items:flex-end}.form-row:last-child{margin-bottom:0}
+    .form-group{flex:1 1 150px;max-width:220px;min-width:0}.form-group.sm{flex:0 1 118px}.form-group.xs{flex:0 1 66px}.form-group.md{flex:0 1 160px}.form-group.long{flex:1 1 220px;max-width:340px}.form-group.full{flex:1 1 100%;max-width:560px}.form-group.auto{flex:0 1 auto;max-width:none}
+    label{font-size:10.5px;font-weight:700;color:#9aa6bd;text-transform:none;letter-spacing:0;margin-bottom:2px}
+    input,select,textarea{border-radius:6px;padding:5px 8px;font-size:12px;min-width:0;color-scheme:dark}.form-group input:not([type=checkbox]),.form-group select,.form-group textarea{width:100%}.form-group textarea{padding:5px 8px;font-size:12px;min-height:44px}
+    .avail-hint{font-size:10.5px;color:#7d8aa5;font-weight:400;margin-left:3px}.hint{font-size:10.5px;margin-top:3px}
+    .avail-chips{display:flex;flex-wrap:wrap;gap:5px}.form-group .avail-chips label.avchip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;margin:0;border:1px solid #2a3a5a;border-radius:14px;background:#0a0f1a;color:#dfe6f3;font-size:11.5px;font-weight:600;cursor:pointer;user-select:none}
+    .form-group .avail-chips label.avchip input{width:13px;height:13px;margin:0;accent-color:#5b8cff;cursor:pointer}.form-group .avail-chips label.avchip:has(input:checked){background:#132544;border-color:#5b8cff;color:#fff}
+    details.grp>summary{cursor:pointer;list-style:none;margin:0;display:flex;align-items:center;gap:8px}details.grp>summary::-webkit-details-marker{display:none}details.grp>summary::before{content:'\\25B8';color:#5b8cff}details.grp[open]>summary::before{content:'\\25BE'}details.grp[open]>summary{margin-bottom:6px}
+    details.grp>summary>span:not(.cnt){margin-left:auto}.cnt{font-size:10.5px;font-weight:600;color:#5fd38d}
+    .folds{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 8px;align-items:start}.folds details[open]{grid-column:1/-1}@media(max-width:680px){.folds{grid-template-columns:minmax(0,1fr)}}
+    .checkbox-row{gap:14px;margin-bottom:7px}.checkbox-label{font-size:12px;gap:6px;margin:0}.checkbox-label input[type=checkbox]{width:14px;height:14px}
+    .btn-row{flex-wrap:wrap;gap:6px;margin-top:6px}.btn{flex:1 1 auto;padding:7px 12px;border-radius:8px;font-size:12.5px;text-transform:none;letter-spacing:0}
+    .res-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.res-row .btn{flex:0 0 auto}.upload-area{flex:1 1 220px;padding:6px 12px;margin:0;display:flex;gap:8px;align-items:center;justify-content:center;border-radius:8px;border-width:1px}.upload-icon{font-size:14px;margin:0}.upload-text,.upload-filename{font-size:12px;margin:0}
+    .cm-actions{display:flex;gap:6px;flex-wrap:wrap}.cm-actions select{flex:1 1 180px;max-width:300px}.cm-btn{padding:5px 11px;border-radius:7px;font-family:'Inter',sans-serif;font-size:12px;font-weight:700;cursor:pointer}
+    .cm-load{background:#132544;color:#cfe0ff;border:1px solid #2b4a7a}.cm-save{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;border:1px solid #27c483}.cm-new{background:#141821;color:#c9d1e0;border:1px solid #3a4560}
+    .cm-status{margin-top:6px;font-size:12px;font-weight:600;color:#34c77b;line-height:1.4}.cm-status:empty{display:none}.cm-status.warn{color:#ffb74d}.cm-status.err{color:#ff6b6b}
+    .cr-wrap{margin-top:8px;padding-top:8px;border-top:1px solid #23395e}.cr-title{font-size:12px;font-weight:700;color:#8fb4ff}details.cr-list>summary{cursor:pointer}
+    .cr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px;margin-bottom:6px}.cr-tile{background:#0a0f1a;border:1px solid #23395e;border-radius:8px;padding:5px 6px;text-align:center}.cr-num{font-size:17px;font-weight:700;line-height:1.2}.cr-lbl{font-size:10.5px;color:#8a93a8}
+    .cr-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:5px 0;border-bottom:1px solid #1a2438;font-size:12px}.cr-job{color:#e6ebf5;font-weight:600}.cr-co{color:#8a93a8;font-size:11px}.cr-why{color:#b98a8a;font-size:11px;margin-top:1px}.cr-when{color:#6d7890;font-size:10.5px;margin-top:1px}.cr-badge{flex-shrink:0;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:20px;white-space:nowrap}
+    .stat-grid,.results-grid{grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px;margin:0 0 8px}.result-card{padding:6px}.result-number{font-size:18px}.stat-small{font-size:13px !important;line-height:22px}.result-label{font-size:10.5px;text-transform:none;letter-spacing:0;margin-top:0}
+    .cur-job{font-size:12px;margin-bottom:6px}.viewer-badge{font-size:10.5px;padding:2px 7px;margin-left:3px}.login-banner,.client-running{padding:7px 11px;font-size:12px;margin-bottom:8px}.status-badge{font-size:11px;padding:2px 9px}
+    .health-card{padding:7px 9px;line-height:1.5;font-size:11px}.health-card b{font-size:11px;text-transform:none;letter-spacing:0;margin-bottom:1px}#healthGrid{gap:6px}#logBox{font-size:11px;max-height:300px}
   </style>
 <link rel="stylesheet" href="/theme.css"></head>
 <body>
   <div class="container">
-    <div style="display:flex;gap:8px;margin-bottom:14px"><a href="/" style="padding:8px 16px;border-radius:8px;background:#121a2c;border:1px solid #233049;color:#a9b6cc;font-weight:600;text-decoration:none;font-size:14px">&#8592; Home</a><a href="/apply" style="padding:8px 16px;border-radius:8px;background:#172a4d;color:#5b8cff;font-weight:700;text-decoration:none;font-size:14px">1. Apply</a><a href="/iwp" style="padding:8px 16px;border-radius:8px;background:#121a2c;border:1px solid #233049;color:#a9b6cc;font-weight:600;text-decoration:none;font-size:14px">3. IWP</a></div>
-    <div id="iwpHandoff" style="display:none;background:#132544;border:1px solid #23395e;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#8fb4ff;line-height:1.5"></div>
-    <h1>AI Job Automation</h1>
-    <p class="subtitle">Port ${PORT} — Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#5b8cff;font-weight:600"></span> <span id="logoutLink" style="color:#6a7690;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
+    <div class="tabs"><a href="/">&#8592; Home</a><a href="/apply" class="on">1. Apply</a><a href="/iwp">3. IWP</a></div>
+    <div id="iwpHandoff" style="display:none;background:#132544;border:1px solid #23395e;border-radius:8px;padding:7px 11px;margin-bottom:8px;font-size:12px;color:#8fb4ff;line-height:1.5"></div>
+    <h1>Apply to jobs</h1>
+    <p class="subtitle">Indeed + SimplyHired <span style="float:right"><span id="userChip" style="color:#5b8cff;font-weight:600"></span> <span id="logoutLink" style="color:#6a7690;cursor:pointer;display:none" onclick="logout()">sign out</span></span></p>
     <div id="clientRunning" class="client-running">&#9679; Running for: <strong id="runningName"></strong></div>
     
-    <div class="form-section">
-      <div class="section-title">Client Info</div>
-      <style>
-        /* Saved clients: one obvious place to bring a client back, and one
-           obvious button to keep what was typed for them. */
-        .cm-card{background:#0d1526;border:1px solid #2b4a7a;border-radius:12px;padding:18px 18px 14px;margin:4px 0 22px}
-        .cm-title{font-size:15px;font-weight:700;color:#8fb4ff;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
-        .cm-sub{font-size:15px;color:#9aa4b8;margin-bottom:14px;line-height:1.55}
-        .cm-card select{width:100%;margin-bottom:14px;font-size:16px;padding:13px 14px;border:1px solid #2b4a7a;cursor:pointer}
-        .cm-actions{display:flex;gap:10px;flex-wrap:wrap}
-        .cm-btn{flex:1;min-width:170px;padding:14px 16px;border-radius:10px;font-family:'Inter',sans-serif;font-size:15px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:transform .1s,box-shadow .2s}
-        .cm-btn:hover{transform:translateY(-1px)}
-        .cm-load{background:#132544;color:#cfe0ff;border:1.5px solid #5b8cff}
-        .cm-load:hover{box-shadow:0 4px 18px rgba(79,143,255,.25)}
-        .cm-save{background:linear-gradient(135deg,#1fa870,#177d54);color:#fff;border:1.5px solid #27c483}
-        .cm-save:hover{box-shadow:0 4px 18px rgba(31,168,112,.3)}
-        .cm-new{background:#141821;color:#c9d1e0;border:1.5px solid #3a4560}
-        .cm-new:hover{box-shadow:0 4px 18px rgba(120,130,160,.2)}
-        .cm-status{margin-top:14px;font-size:15px;font-weight:600;min-height:22px;color:#34c77b;line-height:1.5}
-        .cm-status.warn{color:#ffb74d}
-        .cm-status.err{color:#ff6b6b}
-        .cr-wrap{margin-top:16px;padding-top:14px;border-top:1px solid #23395e}
-        .cr-title{font-size:13px;font-weight:700;color:#8fb4ff;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
-        .cr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:12px}
-        .cr-tile{background:#0a0f1a;border:1px solid #23395e;border-radius:10px;padding:10px 8px;text-align:center}
-        .cr-num{font-size:26px;font-weight:700;line-height:1.2}
-        .cr-lbl{font-size:11px;color:#8a93a8;text-transform:uppercase;letter-spacing:.6px;margin-top:2px}
-        .cr-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #1a2438;font-size:14px}
-        .cr-job{color:#e6ebf5;font-weight:600}
-        .cr-co{color:#8a93a8;font-size:13px}
-        .cr-why{color:#b98a8a;font-size:12px;margin-top:3px}
-        .cr-badge{flex-shrink:0;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;white-space:nowrap}
-        .cr-when{color:#6d7890;font-size:12px;margin-top:3px}
-      </style>
-      <div class="cm-card" id="clientMemory">
-        <div class="cm-title">Saved clients</div>
-        <div class="cm-sub">Pick a client to fill in everything saved for them last time - their answers, their resume and their Indeed login all come back together.</div>
-        <select id="savedClientPicker" onchange="loadPickedClient()"><option value="">Choose a saved client...</option></select>
+    <div class="apply-layout">
+    <div class="apply-main">
+      <div class="form-section" id="clientMemory">
+        <div class="section-title">Saved clients</div>
         <div class="cm-actions">
+          <select id="savedClientPicker" onchange="loadPickedClient()"><option value="">Choose a saved client...</option></select>
           <button type="button" class="cm-btn cm-load" onclick="loadPickedClient()">Load client</button>
           <button type="button" class="cm-btn cm-save" onclick="saveClientDetails()">Save details</button>
           <button type="button" class="cm-btn cm-new" onclick="newClient()">New client</button>
-          <button type="button" class="cm-btn cm-load" onclick="checkAgainstResume()">Check against resume</button>
+          <button type="button" class="cm-btn cm-load" onclick="checkAgainstResume()" title="Compare the contact details with the resume">Check against resume</button>
         </div>
         <div class="cm-status" id="savedHint"></div>
         <div id="clientResults"></div>
       </div>
-      <div class="form-row"><div class="form-group"><label>Client Name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div></div>
-      <div class="form-row"><div class="form-group"><label>Job Role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div><div class="form-group"><label>Search Keywords * <span class="avail-hint">several roles: separate with commas</span></label><input type="text" id="searchQuery" placeholder="e.g. Housekeeper, Dishwasher, Food Preparation"></div></div>
-      <div class="form-row"><div class="form-group"><label>Location</label><input type="text" id="location" placeholder="e.g. Austin TX or a zip code like 75240"></div>
-        <div class="form-group" style="max-width:190px"><label>Search distance</label><select id="searchRadius">
-          <option value="">Any distance</option><option value="5">Within 5 miles</option><option value="10">Within 10 miles</option>
-          <option value="15">Within 15 miles</option><option value="25">Within 25 miles</option><option value="50">Within 50 miles</option></select></div></div>
-      <div class="form-row">
-        <div class="form-group"><label>Skip companies <span class="avail-hint">comma separated - never applied to. Staffing agencies are BANNED - never applied to, always.</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
-        <div class="form-group"><label>Skip job titles containing <span class="avail-hint">comma separated</span></label><input type="text" id="skipTitles" placeholder="e.g. AI Trainer, Behavior Analyst, Tutor"></div>
+      <div class="form-section">
+        <div class="section-title">Client Info</div>
+        <div class="form-row">
+          <div class="form-group"><label title="Client Name *" data-full="Client Name *">Client name *</label><input type="text" id="clientName" placeholder="e.g. John Smith" oninput="onNameChange()" list="savedClients"><datalist id="savedClients"></datalist></div>
+          <div class="form-group"><label title="Job Role *" data-full="Job Role *">Job role *</label><input type="text" id="role" placeholder="e.g. warehouse associate"></div>
+          <div class="form-group long"><label title="Search Keywords * several roles: separate with commas" data-full="Search Keywords * several roles: separate with commas">Search keywords * <span class="avail-hint">comma separated</span></label><input type="text" id="searchQuery" placeholder="e.g. Housekeeper, Dishwasher, Food Preparation"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label title="Location" data-full="Location">Location</label><input type="text" id="location" placeholder="e.g. Austin TX or a zip code like 75240"></div>
+          <div class="form-group md"><label title="Search distance" data-full="Search distance">Distance</label><select id="searchRadius"><option value="">Any distance</option><option value="5">Within 5 miles</option><option value="10">Within 10 miles</option><option value="15">Within 15 miles</option><option value="25">Within 25 miles</option><option value="50">Within 50 miles</option></select></div>
+          <div class="form-group sm"><label title="Phone Number" data-full="Phone Number">Phone</label><input type="text" id="phone" placeholder="e.g. 512-368-8090"></div>
+          <div class="form-group"><label title="Email" data-full="Email">Email</label><input type="text" id="email" placeholder="e.g. name@gmail.com"></div>
+          <div class="form-group sm"><label title="Date of Birth" data-full="Date of Birth">Date of birth</label><input type="date" id="dateOfBirth" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label title="Street Address" data-full="Street Address">Street address</label><input type="text" id="address" placeholder="e.g. 123 Main St"></div>
+          <div class="form-group xs"><label title="Zip Code" data-full="Zip Code">ZIP</label><input type="text" id="zip" placeholder="e.g. 76248"></div>
+          <div class="form-group xs"><label title="State / Province" data-full="State / Province">State</label><input type="text" id="state" placeholder="e.g. TX" /></div>
+          <div class="form-group sm"><label title="Country" data-full="Country">Country</label><input type="text" id="country" placeholder="e.g. United States" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group long"><label title="Skip companies comma separated - never applied to. Staffing agencies are BANNED - never applied to, always." data-full="Skip companies comma separated - never applied to. Staffing agencies are BANNED - never applied to, always.">Skip companies <span class="avail-hint">staffing agencies always skipped</span></label><input type="text" id="skipCompanies" value="DataAnnotation" placeholder="e.g. DataAnnotation, Outlier"></div>
+          <div class="form-group long"><label title="Skip job titles containing comma separated" data-full="Skip job titles containing comma separated">Skip job titles with <span class="avail-hint">comma separated</span></label><input type="text" id="skipTitles" placeholder="e.g. AI Trainer, Behavior Analyst, Tutor"></div>
+        </div>
       </div>
-      <div class="form-row">
-        <div class="form-group"><label>Phone Number</label><input type="text" id="phone" placeholder="e.g. 512-368-8090"></div>
-        <div class="form-group"><label>Email</label><input type="text" id="email" placeholder="e.g. name@gmail.com"></div>
+      <div class="form-section">
+        <div class="section-title">Resume * <span id="resumeClientLabel" style="display:none"></span></div>
+        <div class="res-row">
+        <div class="upload-area" id="uploadArea" onclick="document.getElementById('resumeFile').click()">
+        <input type="file" id="resumeFile" accept=".pdf,.txt,.doc,.docx" onchange="uploadResume(this)">
+        <div class="upload-icon" id="uploadIcon">&#128196;</div>
+        <div class="upload-text" id="uploadText">Upload resume (PDF)</div>
+        <div class="upload-filename" id="uploadedName"></div>
       </div>
-      <div class="form-row">
-        <div class="form-group"><label>Street Address</label><input type="text" id="address" placeholder="e.g. 123 Main St"></div>
-        <div class="form-group"><label>Zip Code</label><input type="text" id="zip" placeholder="e.g. 76248"></div>
+        <button class="btn" id="aiFillBtn" onclick="aiFillFromResume()" style="display:none;background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff" title="Claude reads this client's resume and fills in the form. Nothing is saved until you press Yes, save.">&#10024; Fill from resume</button>
+        </div>
+        <div id="aiFillPanel" style="display:none;margin-top:8px;padding:10px 12px;background:#151026;border:1px solid #3d2d6b;border-radius:12px;font-size:12px;color:#e6e0f5;line-height:1.5"></div>
       </div>
-
-      <div class="section-title">Indeed Login</div>
-      <div class="login-note">The bot reuses this client's saved Indeed session — no sign-in needed while it stays valid. If the session has expired, the live browser opens so you can sign in, and automation resumes automatically.</div>
-
-      <div class="section-title">Client Profile (Demographics)</div>
-      <div class="form-row">
-        <div class="form-group"><label>Gender</label><select id="gender"><option value="Male">Male</option><option value="Female">Female</option><option value="decline" selected>Decline</option></select></div>
-        <div class="form-group"><label>US Citizen</label><select id="usCitizen"><option value="yes" selected>Yes</option><option value="no">No</option></select></div>
-        <div class="form-group"><label>Citizenship status</label><select id="citizenshipStatus"><option value="citizen" selected>U.S. citizen or national</option><option value="resident">Permanent resident (green card)</option><option value="refugee">Refugee</option><option value="asylee">Asylee</option><option value="visa">Work visa / needs sponsorship</option></select></div>
-        <div class="form-group"><label>Sponsorship</label><select id="sponsorship"><option value="no" selected>No</option><option value="yes">Yes</option></select></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Race / Ethnicity</label><select id="ethnicity"><option value="decline" selected>Decline to identify</option><option value="Hispanic or Latino">Hispanic or Latino</option><option value="White">White</option><option value="Black or African American">Black or African American</option><option value="Asian">Asian</option><option value="American Indian or Alaska Native">American Indian / Alaska Native</option><option value="Native Hawaiian or Other Pacific Islander">Native Hawaiian / Pacific Islander</option><option value="Two or More Races">Two or More Races</option><option value="Not Hispanic or Latino">Not Hispanic or Latino</option></select></div>
-        <div class="form-group"><label>Veteran</label><select id="veteran"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-      </div>
-
-      <div class="section-title">Additional Profile (Optional)</div>
-      <div class="form-row">
-        <div class="form-group"><label>LinkedIn URL</label><input type="text" id="linkedin" placeholder="https://www.linkedin.com/in/..." /></div>
-        <div class="form-group"><label>GitHub URL</label><input type="text" id="github" placeholder="https://github.com/..." /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Portfolio</label><input type="text" id="portfolio" placeholder="https://..." /></div>
-        <div class="form-group"><label>Personal Website</label><input type="text" id="website" placeholder="https://..." /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Current Employer</label><input type="text" id="currentEmployer" placeholder="e.g. Acme Logistics" /></div>
-        <div class="form-group"><label>Desired Salary</label><input type="text" id="desiredSalary" placeholder="e.g. 60000" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Desired Hourly Rate</label><input type="text" id="desiredHourlyRate" placeholder="e.g. 25" /></div>
-        <div class="form-group"><label>Earliest Start Date</label><input type="text" id="startDate" placeholder="e.g. 2025-09-01" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Notice Period</label><input type="text" id="noticePeriod" placeholder="e.g. 2 weeks" /></div>
-        <div class="form-group"><label>Date Available</label><input type="date" id="dateAvailable" /></div>
-      </div>
-      <!-- Dates the automation may be asked for. Left blank, the engine leaves
-           the matching form field blank and reports it, rather than filling in
-           today's date - which is what it used to do for every date field. -->
-      <div class="form-row">
-        <div class="form-group"><label>Graduation Date</label><input type="date" id="graduationDate" /></div>
-        <div class="form-group"><label>Date of Birth</label><input type="date" id="dateOfBirth" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>License Expiration</label><input type="date" id="licenseExpiration" /></div>
-        <div class="form-group"><label>Certification Expiration</label><input type="date" id="certificationExpiration" /></div>
-      </div>
-
-      <!-- Everything below is read by automation.js. Left unset, the engine
-           either refuses the question and saves the application for manual
-           completion, or falls back to a safe default - so setting these
-           directly raises how many applications finish unattended. -->
-      <div class="form-row">
-        <div class="form-group"><label>Highest Education</label><select id="education">
-          <option value="" selected>Not specified</option>
-          <option value="High school diploma">High school diploma / GED</option>
-          <option value="Associate degree">Associate degree</option>
-          <option value="Bachelor's degree">Bachelor's degree</option>
-          <option value="Master's degree">Master's degree</option>
-          <option value="Doctorate">Doctorate / PhD</option>
-        </select></div>
-        <div class="form-group"><label>Current Job Title</label><input type="text" id="currentTitle" placeholder="e.g. Warehouse Associate" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Desired Job Title</label><input type="text" id="desiredTitle" placeholder="e.g. Shift Lead" /></div>
-        <div class="form-group"><label>Currently Employed</label><select id="currentlyEmployed">
-          <option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
-        </select></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>State / Province</label><input type="text" id="state" placeholder="e.g. TX" /></div>
-        <div class="form-group"><label>Country</label><input type="text" id="country" placeholder="e.g. United States" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Professional License</label><select id="professionalLicense">
-          <option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
-        </select></div>
-        <div class="form-group"><label>Licenses / Certifications</label><input type="text" id="licenses" placeholder="e.g. Forklift, OSHA 10" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Security clearance</label><select id="securityClearance">
-          <option value="none" selected>No clearance</option><option value="public trust">Public Trust</option><option value="confidential">Confidential</option><option value="secret">Secret</option><option value="top secret">Top Secret</option><option value="ts/sci">TS/SCI</option>
-        </select></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Felony / criminal conviction?</label><select id="criminalHistory">
-          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
-        </select></div>
-        <div class="form-group"><label>Illegal Drug Use</label><select id="drugUse">
-          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
-        </select></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Disability Status</label><select id="disability">
-          <option value="decline">Prefer not to answer</option><option value="yes" selected>Yes, I have a disability</option><option value="no">No</option>
-        </select></div>
-        <div class="form-group"><label>Referred by an Employee</label><select id="referred">
-          <option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option>
-        </select></div>
-      </div>
-      <!-- Multi-select answers. Comma separated: the engine ticks only the
-           options a form offers that appear here, never everything on the list
-           and never a first option just to satisfy a required field. -->
-      <div class="form-row">
-        <div class="form-group"><label>Skills (comma separated)</label><input type="text" id="skills" placeholder="e.g. Forklift, RF Scanner, Cycle Counting" /></div>
-        <div class="form-group"><label>Languages (comma separated)</label><input type="text" id="languages" placeholder="e.g. English, Spanish" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Software (comma separated)</label><input type="text" id="software" placeholder="e.g. Excel, SAP, WMS" /></div>
-        <div class="form-group"><label>Industries (comma separated)</label><input type="text" id="industries" placeholder="e.g. Warehousing, Logistics" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Job Categories (comma separated)</label><input type="text" id="jobCategories" placeholder="e.g. Warehouse, Operations" /></div>
-        <div class="form-group"><label>Work Locations (comma separated)</label><input type="text" id="workLocations" placeholder="e.g. Austin, Round Rock" /></div>
-      </div>
-
-      <!-- Repeatable sections. ONE ENTRY PER LINE, fields separated by | .
-           The engine adds exactly as many "Add another" blocks as there are
-           entries; clicking that button speculatively leaves empty required
-           sub-forms that block the application. -->
-      <div class="form-row">
-        <div class="form-group"><label>Employment History (one per line: Employer | Title | Dates)</label>
-          <textarea id="employmentHistory" rows="3" placeholder="Gulf Distribution | Forklift Operator | 2015-2020"></textarea></div>
-        <div class="form-group"><label>Education History (one per line: School | Degree | Year)</label>
-          <textarea id="educationHistory" rows="3" placeholder="Austin High School | High school diploma | 2011"></textarea></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>References (one per line: Name | Relationship | Contact)</label>
-          <textarea id="references" rows="3" placeholder="Jane Smith | Former supervisor | jane@example.com"></textarea></div>
-        <div class="form-group"><label>Cover Letter file path (optional)</label><input type="text" id="coverLetterPath" placeholder="uploads/cover-letter.pdf" /></div>
-      </div>
-
-      <!-- The remaining document slots the engine can fill. Without these the
-           uploader found nothing for a portfolio / certification / licence /
-           transcript request and skipped it, which blocks any form where that
-           upload is required. Leave one blank and that slot is simply skipped,
-           exactly as before. -->
-      <div class="form-row">
-        <div class="form-group"><label>Portfolio / work samples file path (optional)</label><input type="text" id="portfolioPath" placeholder="uploads/portfolio.pdf" /></div>
-        <div class="form-group"><label>Certification file path (optional)</label><input type="text" id="certificationPath" placeholder="uploads/forklift-cert.pdf" /></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Licence file path (optional)</label><input type="text" id="licensePath" placeholder="uploads/cdl.pdf" /></div>
-        <div class="form-group"><label>Transcript file path (optional)</label><input type="text" id="transcriptPath" placeholder="uploads/transcript.pdf" /></div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group"><label>Can Lift 50 lbs</label><select id="canLift">
-          <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
-        </select></div>
-        <div class="form-group"><label>Available All Days / Shifts</label><select id="availabilityAllDays">
-          <option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option>
-        </select></div>
-      </div>
-      <div class="form-group"><label>Custom answers <span class="avail-hint">one per line: words from the question | the answer - these win over everything else</span></label>
-        <textarea id="customAnswers" rows="5" placeholder="felony | No
+      <details class="form-section grp">
+        <summary class="section-title">Demographics <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group sm"><label title="Gender" data-full="Gender">Gender</label><select id="gender"><option value="Male">Male</option><option value="Female">Female</option><option value="decline" selected>Decline</option></select></div>
+          <div class="form-group sm"><label title="US Citizen" data-full="US Citizen">US citizen</label><select id="usCitizen"><option value="yes" selected>Yes</option><option value="no">No</option></select></div>
+          <div class="form-group md"><label title="Citizenship status" data-full="Citizenship status">Citizenship status</label><select id="citizenshipStatus"><option value="citizen" selected>U.S. citizen or national</option><option value="resident">Permanent resident (green card)</option><option value="refugee">Refugee</option><option value="asylee">Asylee</option><option value="visa">Work visa / needs sponsorship</option></select></div>
+          <div class="form-group sm"><label title="Sponsorship" data-full="Sponsorship">Sponsorship</label><select id="sponsorship"><option value="no" selected>No</option><option value="yes">Yes</option></select></div>
+          <div class="form-group md"><label title="Race / Ethnicity" data-full="Race / Ethnicity">Race / ethnicity</label><select id="ethnicity"><option value="decline" selected>Decline to identify</option><option value="Hispanic or Latino">Hispanic or Latino</option><option value="White">White</option><option value="Black or African American">Black or African American</option><option value="Asian">Asian</option><option value="American Indian or Alaska Native">American Indian / Alaska Native</option><option value="Native Hawaiian or Other Pacific Islander">Native Hawaiian / Pacific Islander</option><option value="Two or More Races">Two or More Races</option><option value="Not Hispanic or Latino">Not Hispanic or Latino</option></select></div>
+          <div class="form-group sm"><label title="Veteran" data-full="Veteran">Veteran</label><select id="veteran"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div class="form-group md"><label title="Disability Status" data-full="Disability Status">Disability</label><select id="disability"><option value="decline">Prefer not to answer</option><option value="yes" selected>Yes, I have a disability</option><option value="no">No</option></select></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Screening answers <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group sm"><label title="Driver's License" data-full="Driver's License">Driver's license</label><select id="driversLicense"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div class="form-group sm"><label title="Professional License" data-full="Professional License">Professional license</label><select id="professionalLicense"><option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div class="form-group"><label title="Licenses / Certifications" data-full="Licenses / Certifications">Licenses / certifications</label><input type="text" id="licenses" placeholder="e.g. Forklift, OSHA 10" /></div>
+          <div class="form-group md"><label title="Security clearance" data-full="Security clearance">Security clearance</label><select id="securityClearance"><option value="none" selected>No clearance</option><option value="public trust">Public Trust</option><option value="confidential">Confidential</option><option value="secret">Secret</option><option value="top secret">Top Secret</option><option value="ts/sci">TS/SCI</option></select></div>
+          <div class="form-group sm"><label title="Felony / criminal conviction?" data-full="Felony / criminal conviction?">Felony / conviction</label><select id="criminalHistory"><option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option></select></div>
+          <div class="form-group sm"><label title="Illegal Drug Use" data-full="Illegal Drug Use">Illegal drug use</label><select id="drugUse"><option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option></select></div>
+          <div class="form-group sm"><label title="Can Lift 50 lbs" data-full="Can Lift 50 lbs">Can lift 50 lbs</label><select id="canLift"><option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div class="form-group sm"><label title="Currently Employed" data-full="Currently Employed">Employed now</label><select id="currentlyEmployed"><option value="" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div class="form-group sm"><label title="Referred by an Employee" data-full="Referred by an Employee">Employee referral</label><select id="referred"><option value="" selected>Not specified</option><option value="no">No</option><option value="yes">Yes</option></select></div>
+          <div class="form-group sm"><label title="Willing to Relocate always Yes - use Custom answers for an exception" data-full="Willing to Relocate always Yes - use Custom answers for an exception">Relocate</label><select id="willingToRelocate" disabled><option value="yes" selected>Yes - always</option></select></div>
+          <div class="form-group sm"><label title="Willing to Travel" data-full="Willing to Travel">Travel</label><select id="willingToTravel"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Shifts and days <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group auto"><label data-full="Shifts this client can work">Shifts <span class="avail-hint">none ticked = any</span></label>
+          <div class="avail-chips">
+            <label class="avchip"><input type="checkbox" id="shiftMorning"> Morning</label>
+            <label class="avchip"><input type="checkbox" id="shiftAfternoon"> Afternoon</label>
+            <label class="avchip"><input type="checkbox" id="shiftNight"> Night</label>
+            <label class="avchip"><input type="checkbox" id="shiftOvernight"> Overnight</label>
+            <label class="avchip"><input type="checkbox" id="shiftAny"> Any shift (flexible)</label>
+            </div></div>
+          <div class="form-group auto"><label data-full="Days this client can work">Days <span class="avail-hint">none ticked = any</span></label>
+          <div class="avail-chips">
+            <label class="avchip"><input type="checkbox" id="dayMon"> Mon</label>
+            <label class="avchip"><input type="checkbox" id="dayTue"> Tue</label>
+            <label class="avchip"><input type="checkbox" id="dayWed"> Wed</label>
+            <label class="avchip"><input type="checkbox" id="dayThu"> Thu</label>
+            <label class="avchip"><input type="checkbox" id="dayFri"> Fri</label>
+            <label class="avchip"><input type="checkbox" id="daySat"> Sat</label>
+            <label class="avchip"><input type="checkbox" id="daySun"> Sun</label>
+            </div></div>
+          <div class="form-group sm"><label title="Available All Days / Shifts" data-full="Available All Days / Shifts">All days / shifts</label><select id="availabilityAllDays"><option value="decline" selected>Not specified</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Pay and dates <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group sm"><label title="Desired Salary" data-full="Desired Salary">Salary</label><input type="text" id="desiredSalary" placeholder="e.g. 60000" /></div>
+          <div class="form-group sm"><label title="Desired Hourly Rate" data-full="Desired Hourly Rate">Hourly rate</label><input type="text" id="desiredHourlyRate" placeholder="e.g. 25" /></div>
+          <div class="form-group sm"><label title="Earliest Start Date" data-full="Earliest Start Date">Earliest start</label><input type="text" id="startDate" placeholder="e.g. 2025-09-01" /></div>
+          <div class="form-group sm"><label title="Notice Period" data-full="Notice Period">Notice period</label><input type="text" id="noticePeriod" placeholder="e.g. 2 weeks" /></div>
+          <div class="form-group sm"><label title="Date Available" data-full="Date Available">Date available</label><input type="date" id="dateAvailable" /></div>
+          <div class="form-group sm"><label title="Graduation Date" data-full="Graduation Date">Graduation</label><input type="date" id="graduationDate" /></div>
+          <div class="form-group sm"><label title="License Expiration" data-full="License Expiration">License expires</label><input type="date" id="licenseExpiration" /></div>
+          <div class="form-group sm"><label title="Certification Expiration" data-full="Certification Expiration">Certification expires</label><input type="date" id="certificationExpiration" /></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Jobs, education and skills <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group"><label title="Current Employer" data-full="Current Employer">Current employer</label><input type="text" id="currentEmployer" placeholder="e.g. Acme Logistics" /></div>
+          <div class="form-group"><label title="Current Job Title" data-full="Current Job Title">Current title</label><input type="text" id="currentTitle" placeholder="e.g. Warehouse Associate" /></div>
+          <div class="form-group"><label title="Desired Job Title" data-full="Desired Job Title">Desired title</label><input type="text" id="desiredTitle" placeholder="e.g. Shift Lead" /></div>
+          <div class="form-group md"><label title="Highest Education" data-full="Highest Education">Highest education</label><select id="education"><option value="" selected>Not specified</option><option value="High school diploma">High school diploma / GED</option><option value="Associate degree">Associate degree</option><option value="Bachelor's degree">Bachelor's degree</option><option value="Master's degree">Master's degree</option><option value="Doctorate">Doctorate / PhD</option></select></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group long"><label title="Employment History (one per line: Employer | Title | Dates)" data-full="Employment History (one per line: Employer | Title | Dates)">Past jobs <span class="avail-hint">one per line: Employer | Title | Dates</span></label><textarea id="employmentHistory" rows="3" placeholder="Gulf Distribution | Forklift Operator | 2015-2020"></textarea></div>
+          <div class="form-group long"><label title="Education History (one per line: School | Degree | Year)" data-full="Education History (one per line: School | Degree | Year)">Schools <span class="avail-hint">School | Degree | Year</span></label><textarea id="educationHistory" rows="3" placeholder="Austin High School | High school diploma | 2011"></textarea></div>
+          <div class="form-group long"><label title="References (one per line: Name | Relationship | Contact)" data-full="References (one per line: Name | Relationship | Contact)">References <span class="avail-hint">Name | Relationship | Contact</span></label><textarea id="references" rows="3" placeholder="Jane Smith | Former supervisor | jane@example.com"></textarea></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label title="Skills (comma separated)" data-full="Skills (comma separated)">Skills</label><input type="text" id="skills" placeholder="e.g. Forklift, RF Scanner, Cycle Counting" /></div>
+          <div class="form-group"><label title="Languages (comma separated)" data-full="Languages (comma separated)">Languages</label><input type="text" id="languages" placeholder="e.g. English, Spanish" /></div>
+          <div class="form-group"><label title="Software (comma separated)" data-full="Software (comma separated)">Software</label><input type="text" id="software" placeholder="e.g. Excel, SAP, WMS" /></div>
+          <div class="form-group"><label title="Industries (comma separated)" data-full="Industries (comma separated)">Industries</label><input type="text" id="industries" placeholder="e.g. Warehousing, Logistics" /></div>
+          <div class="form-group"><label title="Job Categories (comma separated)" data-full="Job Categories (comma separated)">Job categories</label><input type="text" id="jobCategories" placeholder="e.g. Warehouse, Operations" /></div>
+          <div class="form-group"><label title="Work Locations (comma separated)" data-full="Work Locations (comma separated)">Work locations</label><input type="text" id="workLocations" placeholder="e.g. Austin, Round Rock" /></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Links and files <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group"><label title="LinkedIn URL" data-full="LinkedIn URL">LinkedIn</label><input type="text" id="linkedin" placeholder="https://www.linkedin.com/in/..." /></div>
+          <div class="form-group"><label title="GitHub URL" data-full="GitHub URL">GitHub</label><input type="text" id="github" placeholder="https://github.com/..." /></div>
+          <div class="form-group"><label title="Portfolio" data-full="Portfolio">Portfolio</label><input type="text" id="portfolio" placeholder="https://..." /></div>
+          <div class="form-group"><label title="Personal Website" data-full="Personal Website">Website</label><input type="text" id="website" placeholder="https://..." /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label title="Cover Letter file path (optional)" data-full="Cover Letter file path (optional)">Cover letter file</label><input type="text" id="coverLetterPath" placeholder="uploads/cover-letter.pdf" /></div>
+          <div class="form-group"><label title="Portfolio / work samples file path (optional)" data-full="Portfolio / work samples file path (optional)">Work samples file</label><input type="text" id="portfolioPath" placeholder="uploads/portfolio.pdf" /></div>
+          <div class="form-group"><label title="Certification file path (optional)" data-full="Certification file path (optional)">Certification file</label><input type="text" id="certificationPath" placeholder="uploads/forklift-cert.pdf" /></div>
+          <div class="form-group"><label title="Licence file path (optional)" data-full="Licence file path (optional)">License file</label><input type="text" id="licensePath" placeholder="uploads/cdl.pdf" /></div>
+          <div class="form-group"><label title="Transcript file path (optional)" data-full="Transcript file path (optional)">Transcript file</label><input type="text" id="transcriptPath" placeholder="uploads/transcript.pdf" /></div>
+        </div>
+      </details>
+      <details class="form-section grp">
+        <summary class="section-title">Custom answers <span class="cnt"></span></summary>
+        <div class="form-row">
+          <div class="form-group full"><label title="Custom answers one per line: words from the question | the answer - these win over everything else" data-full="Custom answers one per line: words from the question | the answer - these win over everything else">One per line <span class="avail-hint">words from the question | the answer - these win over everything else</span></label><textarea id="customAnswers" rows="5" placeholder="felony | No
 drug test | Yes
 background check | Yes
 how did you hear | Indeed
-are you a veteran | No"></textarea>
-      </div>
-      <style>
-        .avail-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
-        .form-group .avail-chips label.avchip{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;margin:0;border:1px solid #2a3a5a;border-radius:22px;background:#0a0f1a;color:#dfe6f3;font-size:14px;font-weight:600;text-transform:none;letter-spacing:0;cursor:pointer;user-select:none}
-        .form-group .avail-chips label.avchip input{width:16px;height:16px;margin:0;accent-color:#5b8cff;cursor:pointer}
-        .form-group .avail-chips label.avchip:has(input:checked){background:#132544;border-color:#5b8cff;color:#fff}
-        .avail-hint{font-size:12px;color:#7d8aa5;text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
-      </style>
-      <div class="form-group"><label>Shifts this client can work <span class="avail-hint">tick all that apply - none ticked means any shift</span></label>
-        <div class="avail-chips">
-          <label class="avchip"><input type="checkbox" id="shiftMorning"> Morning</label>
-          <label class="avchip"><input type="checkbox" id="shiftAfternoon"> Afternoon</label>
-          <label class="avchip"><input type="checkbox" id="shiftNight"> Night</label>
-          <label class="avchip"><input type="checkbox" id="shiftOvernight"> Overnight</label>
-          <label class="avchip"><input type="checkbox" id="shiftAny"> Any shift (flexible)</label>
+are you a veteran | No"></textarea></div>
         </div>
-      </div>
-      <div class="form-group"><label>Days this client can work <span class="avail-hint">none ticked means any day</span></label>
-        <div class="avail-chips">
-          <label class="avchip"><input type="checkbox" id="dayMon"> Mon</label>
-          <label class="avchip"><input type="checkbox" id="dayTue"> Tue</label>
-          <label class="avchip"><input type="checkbox" id="dayWed"> Wed</label>
-          <label class="avchip"><input type="checkbox" id="dayThu"> Thu</label>
-          <label class="avchip"><input type="checkbox" id="dayFri"> Fri</label>
-          <label class="avchip"><input type="checkbox" id="daySat"> Sat</label>
-          <label class="avchip"><input type="checkbox" id="daySun"> Sun</label>
+      </details>
+    </div>
+
+    <div class="apply-side">
+      <div class="form-section">
+        <div class="section-title">Settings</div>
+        <div class="checkbox-row"><label class="checkbox-label"><input type="checkbox" id="cbIndeed" checked> Indeed</label><label class="checkbox-label"><input type="checkbox" id="cbSimplyHired"> SimplyHired</label></div>
+        <div class="form-row">
+          <div class="form-group md"><label title="Speed" data-full="Speed">Speed</label><select id="speed"><option value="fast">Fast - max throughput</option><option value="normal" selected>Normal - balanced</option><option value="safe">Safe - slowest, most human</option></select></div>
+          <div class="form-group xs"><label title="Max Jobs" data-full="Max Jobs">Max jobs</label><select id="maxJobs"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50" selected>50</option><option value="80">80</option></select></div>
+          <div class="form-group md" id="runOnGroup" style="display:none"><label title="Run On" data-full="Run On">Run on</label><select id="runOn"><option value="desktop" selected>My computer (agent)</option><option value="cloud">Cloud (Render)</option></select></div>
         </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label>Driver's License</label><select id="driversLicense"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-        <div class="form-group"><label>Willing to Relocate <span class="avail-hint">always Yes - use Custom answers for an exception</span></label><select id="willingToRelocate" disabled><option value="yes" selected>Yes - always</option></select></div>
-        <div class="form-group"><label>Willing to Travel</label><select id="willingToTravel"><option value="decline" selected>Decline</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-      </div>
-
-      <div class="section-title">Resume * <span id="resumeClientLabel" style="color:#6a7690;font-size:10px;font-weight:400;text-transform:none;letter-spacing:0">(per client)</span></div>
-      <div class="upload-area" id="uploadArea" onclick="document.getElementById('resumeFile').click()">
-        <input type="file" id="resumeFile" accept=".pdf,.txt,.doc,.docx" onchange="uploadResume(this)">
-        <div class="upload-icon" id="uploadIcon">&#128196;</div>
-        <div class="upload-text" id="uploadText">Click to upload resume PDF for this client</div>
-        <div class="upload-filename" id="uploadedName"></div>
-      </div>
-      <button class="btn" id="aiFillBtn" onclick="aiFillFromResume()" style="display:none;width:100%;margin-top:10px;background:linear-gradient(135deg,#7a4fd6,#5b36a8);color:#fff" title="Claude reads this client's resume and fills in the form. Nothing is saved until you press Yes, save.">&#10024; Fill the form from the resume (Claude)</button>
-      <div id="aiFillPanel" style="display:none;margin-top:12px;padding:16px;background:#151026;border:1px solid #3d2d6b;border-radius:12px;font-size:14px;color:#e6e0f5;line-height:1.5"></div>
-
-      <div class="section-title">Sex Offender Check</div>
-      <div style="font-size:12px;color:#8e9ab0;margin-bottom:8px">Searches every US sex offender registry using Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.</div>
-      <button class="btn btn-view" id="bgcBtn" style="display:block" onclick="runBgCheck()">&#128269; Run Sex Offender Check</button>
-      <div id="bgcResult" style="margin-top:8px"></div>
-
-      <div class="section-title">Settings</div>
-      <label>Job Boards</label>
-      <div class="checkbox-row"><label class="checkbox-label"><input type="checkbox" id="cbIndeed" checked> Indeed</label><label class="checkbox-label"><input type="checkbox" id="cbSimplyHired"> SimplyHired</label></div>
-      <div class="form-row">
-        <div class="form-group"><label>Speed</label><select id="speed"><option value="fast">Fast - max throughput</option><option value="normal" selected>Normal - balanced</option><option value="safe">Safe - slowest, most human</option></select><span class="hint">Safe adds longer random gaps between jobs</span></div>
-        <div class="form-group"><label>Max Jobs</label><select id="maxJobs"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50" selected>50</option><option value="80">80</option></select></div>
-        <div class="form-group" id="runOnGroup" style="display:none"><label>Run On</label><select id="runOn"><option value="desktop" selected>My computer (agent)</option><option value="cloud">Cloud (Render)</option></select><span class="hint">Agent connected - browser can run on your own computer</span></div>
-      </div>
-      <div class="btn-row">
-        <button class="btn" id="signInBtn" onclick="signInIndeed()" style="display:block;width:100%;margin-bottom:10px;background:linear-gradient(135deg,#2557a7,#1b3f7a);color:#fff" title="Opens this client's Chrome on Indeed so you can sign in. Nothing is applied to.">&#128273; Sign in to Indeed</button>
+        <div class="btn-row">
+        <button class="btn" id="signInBtn" onclick="signInIndeed()" style="display:block;background:linear-gradient(135deg,#2557a7,#1b3f7a);color:#fff" title="Opens this client's Chrome on Indeed so you can sign in. Nothing is applied to.">&#128273; Sign in to Indeed</button>
         <button class="btn btn-start" id="startBtn" onclick="startApply()">&#9654; Start Applying</button>
         <button class="btn btn-stop" id="stopBtn" onclick="stopApply()">&#9632; Stop</button>
         <button class="btn btn-start" id="continueBtn" onclick="continueAutomation()" style="display:none;background:linear-gradient(135deg,#1fa870,#177d54)">Continue Automation</button>
@@ -1623,7 +1546,15 @@ are you a veteran | No"></textarea>
         <button class="btn btn-takectl" id="pauseBtn" onclick="pauseAI()">&#10074;&#10074; Pause AI</button>
         <button class="btn btn-resume" id="resumeBtn" onclick="resumeAI()">&#9654; Resume AI</button>
       </div>
-      <div id="uiMsg" style="display:none;margin-top:10px;padding:10px 12px;background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;font-size:13px;color:#ffb74d"></div>
+        <div id="uiMsg" style="display:none;margin-top:10px;padding:10px 12px;background:#2a1f0a;border:1px solid #4a3a1a;border-radius:8px;font-size:13px;color:#ffb74d"></div>
+      </div>
+      <div class="form-section">
+        <div class="section-title">Sex Offender Check</div>
+        <button class="btn btn-view" id="bgcBtn" style="display:block" onclick="runBgCheck()" title="Searches every US registry by Client Name and Date of Birth. Start Applying runs it automatically; a possible match blocks applying until an admin reviews it.">&#128269; Run Sex Offender Check</button>
+        <div class="hint" id="bgcHint">Also runs by itself at Start.</div>
+        <div id="bgcResult"></div>
+      </div>
+    </div>
     </div>
 
     <div class="form-section" id="opsPanel" style="display:none">
@@ -1635,16 +1566,16 @@ are you a veteran | No"></textarea>
           <span class="viewer-badge" id="vbConn">viewer: off</span>
         </span>
       </div>
-      <div class="login-banner" id="loginBanner">&#128272; <b>Login required.</b> Click "Open Browser" to sign in (email, password, 2FA, Cloudflare, CAPTCHA all work there). Automation resumes automatically after login &mdash; you can close the browser tab afterwards.</div>
+      <div class="login-banner" id="loginBanner">&#128272; <b>Login required.</b> Click "Open Browser" and sign in. It continues by itself.</div>
       <div class="stat-grid">
         <div class="result-card"><div class="result-number" id="stProgress" style="color:#5b8cff">-</div><div class="result-label">Jobs</div><div class="progress-track"><div class="progress-fill" id="stBar"></div></div></div>
         <div class="result-card"><div class="result-number green" id="stSubmitted">0</div><div class="result-label">Submitted</div></div>
         <div class="result-card"><div class="result-number yellow" id="stStuck">0</div><div class="result-label">Stuck</div></div>
-        <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped - sign-in</div></div>
+        <div class="result-card"><div class="result-number red" id="stSkipped">0</div><div class="result-label">Skipped</div></div>
         <div class="result-card"><div class="result-number" id="stRuntime" style="color:#8a5cf5">0:00</div><div class="result-label">Runtime</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stMem" style="color:#5b8cff">-</div><div class="result-label">Memory</div></div>
         <div class="result-card"><div class="result-number stat-small" id="stCpu" style="color:#5b8cff">-</div><div class="result-label">CPU</div></div>
-        <div class="result-card" title="External company websites and jobs already applied to. Passed over - they do not use a job slot and never count."><div class="result-number stat-small" id="stExternal" style="color:#93a0b8">0</div><div class="result-label">Not counted - external site</div></div>
+        <div class="result-card" title="External company websites and jobs already applied to. Passed over - they do not use a job slot and never count."><div class="result-number stat-small" id="stExternal" style="color:#93a0b8">0</div><div class="result-label">Not counted</div></div>
       </div>
       <div class="cur-job" id="curJob"></div>
       <div id="recentSub" style="font-size:12px;color:#34c77b;line-height:1.7"></div>
@@ -1652,32 +1583,10 @@ are you a veteran | No"></textarea>
       <div id="timelineBox"></div>
     </div>
 
-    <div class="form-section">
-      <div class="section-title">Health <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadHealth()">refresh</span></div>
-      <div id="healthGrid">Loading...</div>
-    </div>
 
-    <div class="form-section">
-      <div class="section-title">Saved Clients <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadProfiles()">refresh</span></div>
-      <div id="profileList" style="font-size:13px;color:#8e9ab0">Loading...</div>
-    </div>
 
-    <div class="form-section">
-      <div class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadBgChecks()">refresh</span></div>
-      <div id="bgcList" style="font-size:13px;color:#8e9ab0">Loading...</div>
-    </div>
 
-    <div class="form-section">
-      <div class="section-title">Run History <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="loadHistory()">refresh</span></div>
-      <div id="historyList" style="font-size:13px;color:#8e9ab0">Loading...</div>
-    </div>
 
-    <div class="log-section" id="poolSection">
-      <div class="log-header"><span class="log-title">Workers</span>
-        <span class="log-title" id="poolSummary" style="color:#7b87a0">-</span>
-      </div>
-      <div id="poolBox" style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;color:#a9b3c6"></div>
-    </div>
     <div class="log-section">
       <div class="log-header"><span class="log-title">Live Log</span>
         <span style="display:flex;gap:8px;align-items:center">
@@ -1694,6 +1603,30 @@ are you a veteran | No"></textarea>
       <div class="result-card"><div class="result-number yellow" id="resStuck">0</div><div class="result-label">Stuck</div></div>
       <div class="result-card"><div class="result-number red" id="resSkipped">0</div><div class="result-label">Skipped</div></div>
       <div class="result-card"><div class="result-number" id="resExternal" style="color:#93a0b8">0</div><div class="result-label">Not counted</div></div>
+    </div>
+    <div class="log-section" id="poolSection">
+      <div class="log-header"><span class="log-title">Workers</span>
+        <span class="log-title" id="poolSummary" style="color:#7b87a0">-</span>
+      </div>
+      <div id="poolBox" style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;color:#a9b3c6"></div>
+    </div>
+    <div class="folds">
+    <details class="form-section grp">
+      <summary class="section-title">Saved Clients <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadProfiles()">refresh</span></summary>
+      <div id="profileList" style="font-size:13px;color:#8e9ab0">Loading...</div>
+    </details>
+    <details class="form-section grp">
+      <summary class="section-title">Run History <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadHistory()">refresh</span></summary>
+      <div id="historyList" style="font-size:13px;color:#8e9ab0">Loading...</div>
+    </details>
+    <details class="form-section grp">
+      <summary class="section-title">Sex Offender Checks <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadBgChecks()">refresh</span></summary>
+      <div id="bgcList" style="font-size:13px;color:#8e9ab0">Loading...</div>
+    </details>
+    <details class="form-section grp">
+      <summary class="section-title">Health <span style="float:right;font-size:11px;color:#6a7690;cursor:pointer" onclick="event.preventDefault();loadHealth()">refresh</span></summary>
+      <div id="healthGrid">Loading...</div>
+    </details>
     </div>
   </div>
   <script>
@@ -1738,7 +1671,7 @@ are you a veteran | No"></textarea>
       } else {
         area.classList.remove('has-file');
         icon.innerHTML = '&#128196;';
-        text.textContent = 'Click to upload resume PDF for this client';
+        text.textContent = 'Upload resume (PDF)';
         fname.textContent = '';
       }
     }
@@ -1792,13 +1725,13 @@ are you a veteran | No"></textarea>
     function fieldLabelOf(el) {
       const g = el.closest('.form-group, .checkbox-label');
       const l = (el.labels && el.labels[0]) || (g && g.querySelector('label'));
-      return ((l && l.textContent) || el.placeholder || el.id).replace(/\\s+/g, ' ').trim();
+      return ((l && (l.dataset.full || l.textContent)) || el.placeholder || el.id).replace(/\\s+/g, ' ').trim();
     }
 
     function aiPanel() { const p = document.getElementById('aiFillPanel'); p.style.display = 'block'; p.innerHTML = ''; return p; }
     function aiEl(tag, text, css) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (css) e.style.cssText = css; return e; }
     function aiBtn(text, bg, onClick) {
-      const b = aiEl('button', text, 'padding:9px 14px;margin:6px 8px 0 0;border:none;border-radius:8px;font-weight:700;cursor:pointer;color:#fff;background:' + bg);
+      const b = aiEl('button', text, 'padding:5px 11px;margin:5px 6px 0 0;border:none;font-size:12px;border-radius:8px;font-weight:700;cursor:pointer;color:#fff;background:' + bg);
       b.type = 'button'; b.onclick = onClick; return b;
     }
 
@@ -1849,7 +1782,7 @@ are you a veteran | No"></textarea>
       const el = byId[id];
       p.appendChild(aiEl('div', '✓ Claude filled ' + tally.filled + ' field(s) from the resume (outlined in purple). A few details are missing:', 'color:#b9a6f0;font-size:12px;margin-bottom:8px'));
       p.appendChild(aiEl('div', 'Question ' + (i + 1) + ' of ' + list.length, 'color:#8a80a8;font-size:12px'));
-      p.appendChild(aiEl('div', question, 'font-size:16px;font-weight:700;margin:4px 0 10px'));
+      p.appendChild(aiEl('div', question, 'font-size:13px;font-weight:700;margin:4px 0 10px'));
       const next = answered => { if (answered) { tally.answered++; el.style.boxShadow = '0 0 0 2px #5fd38d'; } else tally.skipped++; aiAsk(list, i + 1, tally, byId); };
       if (el.tagName === 'SELECT') {
         for (const o of Array.from(el.options)) {
@@ -1869,6 +1802,7 @@ are you a veteran | No"></textarea>
     }
 
     function aiSummary(tally) {
+      updateCounts(true);
       const p = aiPanel();
       const name = document.getElementById('clientName').value.trim();
       p.appendChild(aiEl('div', 'All done for ' + name + '.', 'font-size:16px;font-weight:700;margin-bottom:6px'));
@@ -2420,7 +2354,10 @@ are you a veteran | No"></textarea>
       box.innerHTML = '';
       if (!d.enabled) {
         box.appendChild(bgcEl('span', 'color:#8e9ab0', 'Check is OFF - set OFFENDERS_IO_API_KEY on the server to turn it on.'));
-        document.getElementById('bgcBtn').style.display = 'none';
+        // Keep the button, but never let staff think clients are being checked.
+        const btn = document.getElementById('bgcBtn'), hint = document.getElementById('bgcHint');
+        btn.disabled = true; btn.textContent = 'Check is OFF';
+        hint.textContent = 'Not set up on the server. Clients are NOT being checked.'; hint.style.color = '#ffb74d';
         return;
       }
       if (d.testMode) box.appendChild(bgcEl('div', 'color:#f5a524;font-size:12px;margin-bottom:6px', 'Using an Offenders.io TEST key: results are fake.'));
@@ -2536,7 +2473,21 @@ are you a veteran | No"></textarea>
       return filled;
     }
 
+    // "3 filled" beside each folded section. With open=true, also unfolds the
+    // sections Claude just filled, so they are looked over before saving.
+    function updateCounts(open) {
+      for (const d of document.querySelectorAll('.apply-main details.grp')) {
+        const els = Array.from(d.querySelectorAll('input[id], select[id], textarea[id]'));
+        const n = els.filter(el => !el.disabled && valueOf(el) !== '' && valueOf(el) !== defaultOf(el)).length;
+        d.querySelector('.cnt').textContent = n ? n + ' filled' : '';
+        if (open === true && els.some(el => el.style.boxShadow)) d.open = true;
+      }
+    }
+    document.querySelector('.apply-main').addEventListener('input', updateCounts);
+    document.querySelector('.apply-main').addEventListener('change', updateCounts);
+
     function setStatus(msg, kind) {
+      updateCounts();
       const h = document.getElementById('savedHint');
       if (!h) return;
       h.className = 'cm-status' + (kind ? ' ' + kind : '');
@@ -2610,7 +2561,7 @@ are you a veteran | No"></textarea>
 
     // Which site an application ran on: Indeed or SimplyHired.
     const siteOf = s => /^sh$|simply/i.test(String(s || '')) ? 'SimplyHired' : 'Indeed';
-    let crFilter = 'all', crShowAll = false;
+    let crFilter = 'all', crShowAll = false, crOpen = false;
     try { crFilter = localStorage.getItem('crFilter') || 'all'; } catch {}
 
     async function renderClientResults(name) {
@@ -2643,7 +2594,7 @@ are you a veteran | No"></textarea>
       const wrap = document.createElement('div');
       wrap.className = 'cr-wrap';
       const top = document.createElement('div');
-      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px';
+      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px';
       const title = document.createElement('div');
       title.className = 'cr-title';
       title.style.marginBottom = '0';
@@ -2651,7 +2602,7 @@ are you a veteran | No"></textarea>
       const sel = document.createElement('select');
       sel.id = 'crFilter';
       sel.title = 'Show results for one site or both';
-      sel.style.cssText = 'padding:6px 10px;font-size:13px;width:auto';
+      sel.style.cssText = 'padding:3px 8px;font-size:11.5px;width:auto';
       [['all', 'All sites'], ['Indeed', 'Indeed only'], ['SimplyHired', 'SimplyHired only']].forEach(o => {
         const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1];
         if (o[0] === crFilter) op.selected = true;
@@ -2668,7 +2619,7 @@ are you a veteran | No"></textarea>
         el.textContent = n;
         return el;
       };
-      const extNote = () => note(totals.external + ' not counted: external company websites, jobs already applied to, closed postings, or jobs cut off by Stop / a restart.');
+      const extNote = () => note(totals.external + ' not counted (external sites, already applied, closed or stopped)');
       if (!all) { if (totals.external) wrap.appendChild(extNote()); box.appendChild(wrap); return; }
 
       const tiles = document.createElement('div');
@@ -2693,12 +2644,12 @@ are you a veteran | No"></textarea>
       // Indeed and SimplyHired side by side (only when showing both).
       if (crFilter === 'all') {
         const grid = document.createElement('div');
-        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px';
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin-bottom:6px';
         for (const site of ['Indeed', 'SimplyHired']) {
           const t = count(site);
           const c = document.createElement('div');
           c.className = 'cr-tile';
-          c.style.cssText = 'text-align:left;padding:10px 12px;cursor:pointer';
+          c.style.cssText = 'text-align:left;padding:5px 9px;cursor:pointer;font-size:12px';
           c.title = 'Show ' + site + ' only';
           c.onclick = () => { sel.value = site; sel.onchange(); };
           const h = document.createElement('div'); h.style.cssText = 'font-weight:700;color:#cfd6e4;margin-bottom:4px'; h.textContent = site + '  -  ' + rate(t) + ' success';
@@ -2718,11 +2669,13 @@ are you a veteran | No"></textarea>
       }
 
       const list = (d.recent || []).filter(a => inFilter(a.source));
-      const head = document.createElement('div');
+      const fold = document.createElement('details'); fold.className = 'cr-list'; fold.open = crShowAll || crOpen;
+      fold.ontoggle = () => { crOpen = fold.open; };
+      wrap.appendChild(fold);
+      const head = document.createElement('summary');
       head.className = 'cr-title';
-      head.style.marginTop = '6px';
       head.textContent = (crShowAll ? 'All applications' : 'Recent applications') + ' (' + list.length + ')';
-      wrap.appendChild(head);
+      fold.appendChild(head);
       const shown = crShowAll ? list : list.slice(0, 15);
       for (const a of shown) {
         const k = kindOf(a.status), look = KIND_LOOK[k];
@@ -2744,7 +2697,7 @@ are you a veteran | No"></textarea>
           const note = document.createElement('div');
           note.textContent = '\u{1F916} ' + a.ai_note;
           note.title = 'Explained by Claude from the screenshot';
-          note.style.cssText = 'margin-top:4px;font-size:13px;color:#d6c8ff;line-height:1.4';
+          note.style.cssText = 'margin-top:2px;font-size:11px;color:#d6c8ff;line-height:1.4';
           left.appendChild(note);
         }
         if (a.screenshot_path) {
@@ -2752,7 +2705,7 @@ are you a veteran | No"></textarea>
           shot.href = '/api/screenshots/' + encodeURIComponent(a.screenshot_path);
           shot.target = '_blank'; shot.rel = 'noopener';
           shot.textContent = '\u{1F4F7} View screenshot';
-          shot.style.cssText = 'display:inline-block;margin-top:4px;font-size:13px;color:#8fb4ff;text-decoration:underline';
+          shot.style.cssText = 'display:inline-block;margin-top:2px;font-size:11px;color:#8fb4ff;text-decoration:underline';
           left.appendChild(shot);
         }
         left.appendChild(when);
@@ -2760,7 +2713,7 @@ are you a veteran | No"></textarea>
         badge.style.color = look.colour; badge.style.background = look.bg;
         badge.textContent = k === 'problem' ? 'Failed on ' + siteOf(a.source) : k === 'saved' ? 'Saved on ' + siteOf(a.source) : look.label;
         row.appendChild(left); row.appendChild(badge);
-        wrap.appendChild(row);
+        fold.appendChild(row);
       }
       if (list.length > 15) {
         const more = document.createElement('button');
@@ -2769,7 +2722,7 @@ are you a veteran | No"></textarea>
         more.style.marginTop = '10px';
         more.textContent = crShowAll ? 'Show only the latest 15' : 'Show all ' + list.length;
         more.onclick = () => { crShowAll = !crShowAll; renderClientResults(name); };
-        wrap.appendChild(more);
+        fold.appendChild(more);
       }
       box.appendChild(wrap);
     }
@@ -2890,19 +2843,19 @@ are you a veteran | No"></textarea>
         for (const p of rows) {
           const row = document.createElement('div');
           row.className = 'client-row';
-          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px;margin-bottom:12px;background:#0d1526;border:1px solid #23395e;border-radius:12px';
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;margin-bottom:6px;background:#0d1526;border:1px solid #23395e;border-radius:8px';
 
           const left = document.createElement('div');
           left.style.cssText = 'min-width:0;flex:1';
           const nm = document.createElement('div');
-          nm.style.cssText = 'color:#f2f5fb;font-size:18px;font-weight:700;margin-bottom:8px;word-break:break-word';
+          nm.style.cssText = 'color:#f2f5fb;font-size:13px;font-weight:700;display:inline-block;margin-right:8px;word-break:break-word';
           nm.textContent = p.name;
           left.appendChild(nm);
 
           const tag = document.createElement('span');
           tag.className = 'client-tag';
           const full = p.login && p.details;
-          tag.style.cssText = 'display:inline-block;font-size:13px;font-weight:700;padding:4px 12px;border-radius:20px;' +
+          tag.style.cssText = 'display:inline-block;font-size:10.5px;font-weight:700;padding:1px 8px;border-radius:20px;' +
             (full ? 'background:#12321f;color:#5fd38d;border:1px solid #1f6b3e'
                   : p.details ? 'background:#132544;color:#8fb4ff;border:1px solid #2b4a7a'
                   : 'background:#2e2610;color:#e0b85a;border:1px solid #5a4a1a');
@@ -2911,7 +2864,7 @@ are you a veteran | No"></textarea>
 
           const dates = document.createElement('div');
           dates.className = 'client-dates';
-          dates.style.cssText = 'font-size:14px;color:#9aa4b8;margin-top:8px;line-height:1.7';
+          dates.style.cssText = 'font-size:11px;color:#9aa4b8;margin-top:2px;line-height:1.5';
           const parts = [];
           parts.push(p.savedAt ? 'Details saved ' + when(p.savedAt) : 'No saved details yet');
           if (p.loginUsed) parts.push('Login last used ' + when(p.loginUsed));
@@ -2923,17 +2876,17 @@ are you a veteran | No"></textarea>
           // Indeed themselves; the robot then applies without them seeing it.
           if (p.code) {
             const acc = document.createElement('div');
-            acc.style.cssText = 'margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:#cfd6e4';
+            acc.style.cssText = 'margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:#cfd6e4';
             const lbl = document.createElement('span'); lbl.textContent = '\u{1F511} Client sign-in code:';
             const code = document.createElement('code'); code.textContent = p.code;
-            code.style.cssText = 'font-size:16px;font-weight:700;letter-spacing:1px;color:#fff;background:#1a2440;padding:3px 10px;border-radius:6px';
+            code.style.cssText = 'font-size:12px;font-weight:700;letter-spacing:1px;color:#fff;background:#1a2440;padding:1px 7px;border-radius:5px';
             const link = location.origin + '/c/' + p.code;
             const copy = document.createElement('button'); copy.textContent = 'Copy link';
-            copy.style.cssText = 'background:#172a4d;color:#8fb4ff;border:1px solid #2b4a7a;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
+            copy.style.cssText = 'background:#172a4d;color:#8fb4ff;border:1px solid #2b4a7a;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px';
             copy.onclick = async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied!'; } catch { prompt('Copy this link:', link); } setTimeout(() => { copy.textContent = 'Copy link'; }, 1500); };
             const renew = document.createElement('button'); renew.textContent = 'New code';
             renew.title = 'Make a new code - the old one stops working at once';
-            renew.style.cssText = 'background:transparent;color:#9aa4b8;border:1px solid #333c4d;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px';
+            renew.style.cssText = 'background:transparent;color:#9aa4b8;border:1px solid #333c4d;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px';
             renew.onclick = async () => {
               if (!confirm('Make a new sign-in code for ' + p.name + '? The old code stops working.')) return;
               const r = await api('/api/clients/' + encodeURIComponent(p.name) + '/new-code', { method: 'POST' });
@@ -2947,11 +2900,11 @@ are you a veteran | No"></textarea>
           right.style.cssText = 'display:flex;gap:10px;flex-shrink:0';
           const useBtn = document.createElement('button');
           useBtn.textContent = p.details ? 'Load' : 'Use';
-          useBtn.style.cssText = 'background:#132544;color:#cfe0ff;border:1.5px solid #5b8cff;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
+          useBtn.style.cssText = 'background:#132544;color:#cfe0ff;border:1.5px solid #5b8cff;border-radius:7px;padding:4px 12px;cursor:pointer;font-size:12px;font-weight:700';
           useBtn.addEventListener('click', () => useProfile(p.name));
           const delBtn = document.createElement('button');
           delBtn.textContent = 'Remove';
-          delBtn.style.cssText = 'background:#2a1418;color:#ff8a8a;border:1.5px solid #6b2a33;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px;font-weight:700';
+          delBtn.style.cssText = 'background:#2a1418;color:#ff8a8a;border:1.5px solid #6b2a33;border-radius:7px;padding:4px 12px;cursor:pointer;font-size:12px;font-weight:700';
           delBtn.addEventListener('click', () => removeClient(p));
           right.appendChild(useBtn); right.appendChild(delBtn);
           row.appendChild(left); row.appendChild(right);

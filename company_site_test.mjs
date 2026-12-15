@@ -92,7 +92,7 @@ try {
   check("Skipped - sign-in needed = 1", tiles["Skipped - sign-in needed"] === "1", tiles["Skipped - sign-in needed"]);
   check("Success rate = 83% (5 of 6 tried; already-applied not counted)", tiles["Success rate"] === "83%", tiles["Success rate"]);
   const text = await page.textContent("#clientResults");
-  check("the 12 passed-over postings are noted separately", /12 not counted: external company websites/.test(text), text.slice(0, 200));
+  check("the 12 passed-over postings are noted separately", /12 not counted \(external sites/.test(text), text.slice(0, 200));
   check("no company-site rows in the recent list", !/Company-site job/.test(text));
   check("no script errors at any point", errs.length === 0, errs[0]);
 

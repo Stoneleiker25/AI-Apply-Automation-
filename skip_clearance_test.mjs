@@ -65,6 +65,8 @@ check("a dropdown: pickOptionIndex picks None, not the first level",
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await page.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 try {
   log("\n=== On the page ===");
   E.__setAnswerCtx({ resumeText: "Data analyst.", profile: {} });
@@ -99,6 +101,8 @@ const base = "http://localhost:" + PORT;
 for (let i = 0; i < 60; i++) { try { if ((await fetch(base + "/api/health")).ok) break; } catch {} await new Promise(r => setTimeout(r, 250)); }
 const b2 = await chromium.launch();
 const p2 = await b2.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await p2.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 const errs = []; p2.on("pageerror", e => errs.push(e.message));
 try {
   await p2.goto(base + "/apply", { waitUntil: "domcontentloaded" });

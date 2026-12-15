@@ -35,6 +35,8 @@ check("server booted", up);
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await page.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 
 /** Fill the Dashboard, press Start, and return the payload the server would get. */
 async function payloadFor(values) {

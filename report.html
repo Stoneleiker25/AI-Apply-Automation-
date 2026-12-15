@@ -7,62 +7,63 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;600;700&family=Roboto:wght@400;500;700&family=Poppins:wght@400;600;700&family=Montserrat:wght@400;600;700&family=JetBrains+Mono:wght@400;700&family=Merriweather:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
-  :root{--font:'Inter',sans-serif;--numfont:'Inter',sans-serif;--text:14px;--num:28px;--accent:#5b8cff;--chartH:280px}
+  :root{--font:'Inter',sans-serif;--numfont:'Inter',sans-serif;--text:12px;--num:20px;--accent:#5b8cff;--chartH:190px}
   *{margin:0;padding:0;box-sizing:border-box}
   body{font-family:var(--font);font-size:var(--text);background:#0b1120;color:#e6eaf2;min-height:100vh}
-  .container{max-width:1180px;margin:0 auto;padding:32px 20px}
-  .tabs{display:flex;gap:8px;margin-bottom:14px}
-  .tabs a{padding:8px 16px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
+  .container{max-width:1240px;margin:0 auto;padding:16px 16px 40px}
+  .tabs{display:flex;gap:6px;margin-bottom:10px}
+  .tabs a{padding:5px 12px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;background:#121a2c;border:1px solid #233049;color:#a9b6cc}
   .tabs a.on{background:#172a4d;border-color:#172a4d;color:var(--accent);font-weight:700}
-  h1{font-size:28px;font-weight:700;color:#fff;margin-bottom:4px}
-  .subtitle{color:#7b87a0;font-size:14px;margin-bottom:22px}
-  .card{background:#121a2c;border:1px solid #233049;border-radius:12px;padding:18px;margin-bottom:16px}
-  .card h2{font-size:13px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1px}
-  .cardhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-  .cardhead select{width:auto;padding:5px 8px;font-size:12px}
-  .filters,.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
-  .f label{display:block;font-size:11px;font-weight:600;color:#8e9ab0;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}
-  select,input[type=date],input[type=number]{width:100%;background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:9px 10px;color:#fff;font-family:inherit;font-size:14px;outline:none;color-scheme:dark}
-  input[type=color]{width:100%;height:38px;background:#0b1120;border:1px solid #2c3a55;border-radius:8px;padding:3px;cursor:pointer}
+  h1{font-size:20px;font-weight:700;color:#fff;margin-bottom:2px}
+  .subtitle{color:#7b87a0;font-size:12px;margin-bottom:10px}
+  .card{background:#121a2c;border:1px solid #233049;border-radius:10px;padding:10px 12px;margin-bottom:8px}
+  .card h2{font-size:13px;font-weight:700;color:#fff}
+  .cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .cardhead select{width:auto;padding:2px 6px;font-size:11px;color:#93a0b8}
+  .filters{display:flex;flex-wrap:wrap;gap:7px 10px;align-items:flex-end}.filters .f{flex:1 1 110px;max-width:160px}.filters #custom{flex:0 0 250px;max-width:none}.filters .f:last-child{flex:0 0 auto}
+  .settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:7px 10px;align-items:end}
+  .f label{display:block;font-size:10.5px;font-weight:700;color:#9aa6bd;margin-bottom:2px}
+  select,input[type=date],input[type=number]{width:100%;background:#0b1120;border:1px solid #2c3a55;border-radius:6px;padding:5px 7px;color:#fff;font-family:inherit;font-size:12px;outline:none;color-scheme:dark}
+  input[type=color]{width:100%;height:26px;background:#0b1120;border:1px solid #2c3a55;border-radius:6px;padding:3px;cursor:pointer}
   input[type=range]{width:100%;accent-color:var(--accent)}
   select:focus,input:focus{border-color:var(--accent)}
-  .btn{background:#172a4d;color:var(--accent);border:none;border-radius:8px;padding:10px 14px;cursor:pointer;font-family:inherit;font-weight:700;font-size:13px;width:100%}
+  .btn{background:#172a4d;color:var(--accent);border:none;border-radius:7px;padding:5px 12px;cursor:pointer;font-family:inherit;font-weight:700;font-size:12px}
   .btn:hover{background:#1e3561}
-  .btn.small{width:auto;padding:6px 12px;font-size:12px}
+  .btn.small{padding:4px 10px}
   #custom{display:none}
-  .active{font-size:12px;color:#93a0b8;margin-top:10px}
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
-  .kpi{background:#0d1526;border:1px solid #23395e;border-radius:10px;padding:14px 10px;text-align:center}
+  .active{font-size:11px;color:#93a0b8;margin-top:6px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:8px}
+  .kpi{background:#0d1526;border:1px solid #23395e;border-radius:8px;padding:7px 6px;text-align:center}
   .kpi .n{font-family:var(--numfont);font-size:var(--num);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
-  .kpi .l{font-size:10px;color:#93a0b8;text-transform:uppercase;letter-spacing:1px;margin-top:4px}
-  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+  .kpi .l{font-size:11px;color:#93a0b8}
+  .grid2{display:grid;grid-auto-flow:dense;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}.grid2 .card{margin:0}.grid2 .wide{grid-column:span 2}.grid2 .card:last-child{grid-column:1/-1}
+  @media(max-width:980px){.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .chartbox{position:relative;height:var(--chartH)}
-  table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-  th,td{padding:9px 8px;border-bottom:1px solid #1a2438;text-align:right;white-space:nowrap}
+  table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+  th,td{padding:4px 8px;border-bottom:1px solid #1a2438;text-align:right;white-space:nowrap}
   td{font-family:var(--numfont)}
-  th{color:#93a0b8;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:600;cursor:pointer;user-select:none}
+  th{color:#93a0b8;font-size:11px;font-weight:700;cursor:pointer;user-select:none}
   th:first-child,td:first-child,td.l,th.l{text-align:left;font-family:var(--font)}
   tr:hover td{background:#0d1526}
   .tablewrap{overflow-x:auto}
-  .empty{color:#7b87a0;font-size:14px;padding:30px;text-align:center}
-  .note{font-size:12px;color:#7b87a0;margin-top:8px;line-height:1.5}
+  .empty{color:#7b87a0;font-size:12px;padding:14px;text-align:center}
+  .note{font-size:12px;color:#7b87a0;margin-top:5px;line-height:1.4}
   details.card>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
   details.card>summary::-webkit-details-marker{display:none}
   details.card>summary h2{margin:0}
   details.card>summary .hint{font-size:12px;color:#93a0b8}
-  details[open].card>summary{margin-bottom:14px}
-  .group{font-size:11px;color:#93a0b8;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;grid-column:1/-1;border-top:1px solid #233049;padding-top:12px}
-  @media (max-width:600px){.container{padding:20px 16px}.grid2{grid-template-columns:1fr}}
+  details[open].card>summary{margin-bottom:8px}
+  .group{font-size:11px;color:#93a0b8;text-transform:uppercase;letter-spacing:.5px;margin:4px 0 0;grid-column:1/-1;border-top:1px solid #233049;padding-top:6px}
+  @media (max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}.grid2 .wide{grid-column:auto}}
 </style>
 <link rel="stylesheet" href="/theme.css"></head>
 <body>
 <div class="container">
   <div class="tabs"><a href="/">&#8592; Home</a><a href="/report" class="on">2. Dashboard Report</a></div>
   <h1>Reports</h1>
-  <p class="subtitle">All clients - Indeed + SimplyHired. Applications sent to an external company website, jobs already applied to and jobs cut off by Stop are never counted.</p>
+  <p class="subtitle">All clients - Indeed + SimplyHired</p>
 
   <div class="card">
-    <h2 style="margin-bottom:12px">Filters</h2>
     <div class="filters">
       <div class="f"><label for="fDate">Dates</label>
         <select id="fDate">
@@ -79,17 +80,17 @@
       <div class="f"><label for="fAge">Age group</label><select id="fAge"><option value="all">All ages</option></select></div>
       <div class="f"><label for="fState">State</label><select id="fState"><option value="all">All states</option></select></div>
       <div class="f"><label for="fRegion">Region</label><select id="fRegion"><option value="all">All regions</option></select></div>
-      <div class="f"><button class="btn" id="reset" type="button">Reset filters</button></div>
+      <div class="f"><button class="btn" id="reset" type="button">Reset</button></div>
     </div>
     <div class="active" id="active"></div>
   </div>
 
   <details class="card" id="settingsCard">
-    <summary><h2>Chart settings</h2><span class="hint">Fonts, sizes, colours - click to open</span></summary>
+    <summary><h2>Chart settings</h2><span class="hint">Open</span></summary>
     <div class="settings" id="settings"></div>
-    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+    <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
       <button class="btn small" id="sAllType" type="button">Set every chart to...</button>
-      <select id="sAllTypeSel" style="width:auto;padding:6px 8px;font-size:12px"></select>
+      <select id="sAllTypeSel" style="width:auto"></select>
       <span style="flex:1"></span>
       <button class="btn small" id="sReset" type="button">Reset to defaults</button>
     </div>
@@ -100,9 +101,9 @@
   <div class="grid2" id="charts"></div>
 
   <div class="card">
-    <h2 style="margin-bottom:12px">Clients</h2>
+    <h2 style="margin-bottom:4px">Clients</h2>
     <div class="tablewrap"><table id="tbl"></table></div>
-    <div class="note">Success rate = submitted out of applications tried on Indeed / SimplyHired. Click a column heading to sort.</div>
+    <div class="note">Success = submitted out of tried. Not counted = external sites, already applied, or stopped. Click a heading to sort.</div>
   </div>
 </div>
 
@@ -124,16 +125,22 @@
   // ---- settings (saved in this browser) --------------------------------------
   var DEFAULTS = {
     font: "'Inter', sans-serif", numFont: "'Inter', sans-serif",
-    textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, accent: '#5b8cff',
-    measure: 'tried', showValues: 'auto', showTotals: 'yes', legend: 'top',
-    valueColor: '#ffffff', valueSize: 12, valueBold: 'yes', axisColor: '#9aa3b5', axes: 'show',
+    textSize: 12, numSize: 20, chartText: 11, chartHeight: 190, compact: 1, accent: '#5b8cff',
+    measure: 'tried', showValues: 'auto', showTotals: 'yes', legend: 'bottom',
+    valueColor: '#ffffff', valueSize: 11, valueBold: 'yes', axisColor: '#9aa3b5', axes: 'show',
     barRadius: 4, barWidth: 46,
     c_sent: '#5fd38d', c_saved: '#8fb4ff', c_failed: '#ff8a8a', c_skipped: '#e0b85a', c_external: '#93a0b8',
     c_Indeed: '#5b8cff', c_SimplyHired: '#8a5cf5', c_Male: '#5b8cff', c_Female: '#e07bb5', c_other: '#93a0b8',
     types: {}
   };
   var S;
-  try { S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('reportSettings') || '{}')); } catch (e) { S = Object.assign({}, DEFAULTS); }
+  try {
+    var saved = JSON.parse(localStorage.getItem('reportSettings') || '{}');
+    // Settings saved before the compact look: sizes nobody changed follow the new defaults.
+    var OLD = { textSize: 14, numSize: 28, chartText: 12, chartHeight: 280, valueSize: 12, legend: 'top' };
+    if (!saved.compact) Object.keys(OLD).forEach(function (k) { if (saved[k] === OLD[k]) delete saved[k]; });
+    S = Object.assign({}, DEFAULTS, saved, { compact: 1 });
+  } catch (e) { S = Object.assign({}, DEFAULTS); }
   S.types = S.types || {};
   if (S.showValues === 'yes') S.showValues = 'auto';   // older saved setting
   var saveSettings = function () { try { localStorage.setItem('reportSettings', JSON.stringify(S)); } catch (e) {} };
@@ -175,10 +182,10 @@
     add('<div class="group" style="border:0;padding-top:0;margin-top:0">Text and numbers</div>');
     add(sel('font', 'Font', FONTS));
     add(sel('numFont', 'Number font', FONTS));
-    add(range('textSize', 'Text size', 11, 20));
-    add(range('numSize', 'Big number size', 18, 56));
+    add(range('textSize', 'Text size', 10, 20));
+    add(range('numSize', 'Big number size', 14, 56));
     add(range('chartText', 'Chart text size', 9, 18));
-    add(range('chartHeight', 'Chart height', 200, 520));
+    add(range('chartHeight', 'Chart height', 140, 520));
     add('<div class="group">Charts</div>');
     add(sel('measure', 'Pie / single-value charts show', MEASURES));
     add(sel('legend', 'Legend', [['top', 'Top'], ['right', 'Right'], ['bottom', 'Bottom'], ['none', 'Hidden']]));
@@ -334,7 +341,7 @@
     var box = $('charts'); box.innerHTML = '';
     CHARTS.forEach(function (c) {
       var card = document.createElement('div'); card.className = 'card';
-      if (c.wide) card.style.gridColumn = '1/-1';
+      if (c.wide) card.className += ' wide';
       var head = document.createElement('div'); head.className = 'cardhead';
       var h = document.createElement('h2'); h.id = 'h_' + c.id; h.textContent = c.title;
       var sel = document.createElement('select'); sel.id = 't_' + c.id; sel.title = 'Chart type';
@@ -496,7 +503,7 @@
     var legendPos = S.legend === 'none' ? 'top' : S.legend;
     var opts = {
       responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
-      plugins: { legend: { display: S.legend !== 'none' && (datasets.length > 1 || round), position: round && S.legend === 'top' ? 'right' : legendPos, labels: { boxWidth: 12, padding: 12 } },
+      plugins: { legend: { display: S.legend !== 'none' && (datasets.length > 1 || round), position: round && S.legend === 'bottom' ? 'right' : legendPos, labels: { boxWidth: 9, padding: 7 } },
         tooltip: { callbacks: { label: function (x) { var v = x.raw; return (x.dataset.label ? x.dataset.label + ': ' : '') + v + (x.dataset._pct ? '%' : ''); } } } }
     };
     if (!round) {
@@ -532,8 +539,8 @@
     $('active').textContent = 'Showing ' + on.join('  |  ') + '  -  ' + rows.length + ' records';
 
     var k = [
-      [t.tried, 'Applications tried', '#cfd6e4'], [t.sent, 'Submitted', col('sent')],
-      [t.tried ? t.rate + '%' : '-', 'Success rate', col('sent')], [t.failed, 'Failed on Indeed / SH', col('failed')],
+      [t.tried, 'Tried', '#cfd6e4'], [t.sent, 'Submitted', col('sent')],
+      [t.tried ? t.rate + '%' : '-', 'Success rate', col('sent')], [t.failed, 'Failed', col('failed')],
       [t.saved, 'Saved to finish', col('saved')], [t.external, 'Not counted', col('external')]
     ];
     $('kpis').innerHTML = '';

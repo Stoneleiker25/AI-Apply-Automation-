@@ -30,6 +30,8 @@ check("a question with no custom rule still uses the built-in rules",
 log("\n=== On the page: radio, text box, dropdown ===");
 const browser = await chromium.launch();
 const page = await browser.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await page.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 try {
   await page.setContent(`<main>
     <fieldset><legend>Are you willing to take a drug test? *</legend>
@@ -60,6 +62,8 @@ for (let i = 0; i < 60; i++) { try { if ((await fetch(base + "/api/health")).ok)
 
 const b2 = await chromium.launch();
 const p2 = await b2.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await p2.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 const errs = []; p2.on("pageerror", e => errs.push(e.message));
 let captured = null;
 await p2.route("**/api/start", async r => { captured = JSON.parse(r.request().postData() || "{}"); await r.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });

@@ -29,6 +29,8 @@ const SAVE_BTN = ".cm-save", NEW_BTN = ".cm-new";
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
+// The form's sections are folded on screen: unfold them, as staff do.
+await page.addInitScript(() => addEventListener("DOMContentLoaded", () => document.querySelectorAll("details.grp").forEach(d => { d.open = true; })));
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 let dialogs = [];
